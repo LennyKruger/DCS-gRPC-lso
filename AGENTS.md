@@ -14,8 +14,8 @@
 > tendance restent des diagnostics non bloquants. Les observations unité
 > invalides conservent séquence, horodatage source, côté, statut et réception afin d'être attribuées
 > au vrai segment temporel ; la santé sépare cadence de capture, âge de livraison et pertes de
-> séquence ; une preuve cinématique d'arrestation structurée est exposée à titre diagnostique sans
-> lever `unconfirmed_arrest` ; la timeline de crosse est un ring récent de 2 048 entrées ; et
+> séquence ; une preuve cinématique d'arrestation structurée peut confirmer le repli sur un brin
+> Rust lorsque DCS ne fournit aucun `WIRE#` ; la timeline de crosse est un ring récent de 2 048 entrées ; et
 > `lso.exe groove-ab` compare en lecture seule l'ancien et le nouveau détecteur sur des JSON v3 ;
 > un LQM DCS `GRADE:WO` établit désormais l'issue de la tentative courante afin que son départ ferme
 > la track avant le circuit suivant. La sentinelle vent `180°/0,0 m/s` intermittente de `GetWind`
@@ -111,7 +111,7 @@ Sur le HEAD `e62506d`, qui inclut la correction de segmentation des waveoffs :
 
 Sur le working tree courant :
 
-- `cargo test --locked --no-fail-fast` : **292 réussis, 0 échec** (290 tests du binaire + 2 tests
+- `cargo test --locked --no-fail-fast` : **293 réussis, 0 échec** (291 tests du binaire + 2 tests
   de provenance) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - les tests du grading v7 couvrent les quatre zones et leurs délais post-pic, corrections
@@ -131,7 +131,9 @@ Sur le working tree courant :
   discontinuité temporelle ; la revue visuelle d’un PNG nominal est propre ; le corpus multi-circuits
   historique ne peut pas être rerendu depuis ses JSON, qui ne sérialisent pas `pattern_datums` ;
 - un test dédié couvre le repli de la référence AoA sur la probe haute quand la probe basse reste la
-  sentinelle vent `180°/0,0 m/s` après retry.
+  sentinelle vent `180°/0,0 m/s` après retry ;
+- le repli d'arrêt sans `WIRE#` exige simultanément un brin Rust calculé et une preuve cinématique
+  acceptée ; chacun de ces signaux isolé reste couvert comme insuffisant et sans points.
 
 Le corpus humain `.ignore/tests-20260908-1-humans`, capturé avec le binaire propre au commit
 `42ebdecd499526ef9cbc42d7e7d139d37c388bd4` et les traces `-vv`, contient 28 rapports F-14B(U) de
@@ -618,7 +620,10 @@ l'usage live peut l'émettre. Non revalidé en mission live.
 
 Contact sans arrest confirmé : `UnconfirmedArrest`, aucun point. Le
 câble DCS/LQM confirme seulement une valeur strictement comprise entre 1 et 4 ; 0, >4, overflow,
-négatif ou format mal formé sont rejetés. Câble Rust et DCS restent séparés avec
+négatif ou format mal formé sont rejetés. Quand aucun `WIRE#` valide n'est fourni par DCS, la
+conjonction d'un brin Rust calculé et de la preuve cinématique d'arrêt acceptée confirme le trap
+avec une confiance `medium`, lève `UnconfirmedArrest` et rend la note projet éligible aux points ;
+l'un de ces deux éléments sans l'autre reste insuffisant. Câble Rust et DCS restent séparés avec
 provenance/divergence/confiance ; les surfaces pilote (Discord, PNG, SQLite/board) n'affichent
 jamais l'estimation Rust si elle diverge du câble DCS/LQM affiché — seul le JSON complet garde les
 deux valeurs pour diagnostic. `cable_estimated`/`wire_estimated` (grading) est désormais toujours
@@ -663,16 +668,16 @@ nouvel enregistrement live (ce correctif a été dérivé d'un log déjà captur
 Voir [tasking-roadmap.md](tasking-roadmap.md), P1, pour l'historique complet et ce qui reste à
 confirmer en mission live.
 
-`arrest_confirmation` fournit en plus une preuve cinématique structurée **diagnostique seulement**.
+`arrest_confirmation` fournit en plus une preuve cinématique structurée.
 Elle exige simultanément : contact `Land`/`RunwayTouch` corrélé ; onset de décélération à `<=1,2 s`
 du contact ; vitesse horizontale avion-navire `<=5 m/s` maintenue au moins `2,0 s` et 3 samples ;
 gaps de capture `<=300 ms` ; crosse `<=3 m` au-dessus du pont ; aucun rebond, départ vers l'avant
 (`>10 m/s`) ni verdict Bolter/T&G/WO contradictoire. Le JSON expose mesures, seuils, sources et motif
-d'acceptation/rejet. Sans `WIRE#`, une signature acceptée est `source:
-"kinematic_diagnostic"`, confiance `medium`, `verdict_effect:
-"diagnostic_only_no_grading_change"` : elle ne lève jamais `UnconfirmedArrest`, ne crée aucun brin
-et n'accorde aucun point. Seul un brin DCS/LQM produit `source: "dcs_lqm"`, confiance `high` et une
-confirmation autoritative. La Phase B reste ouverte dans [tasking-roadmap.md](tasking-roadmap.md).
+d'acceptation/rejet. Sans `WIRE#`, une signature acceptée ne suffit seule à rien ; associée à un
+brin Rust calculé, elle produit `source: "rust_wire_with_kinematic_confirmation"`, confiance
+`medium` et `verdict_effect: "confirms_arrest_and_enables_project_points"`. Le brin reste identifié
+comme une estimation Rust. Un brin DCS/LQM conserve la priorité, produit `source: "dcs_lqm"`,
+confiance `high` et constitue la confirmation autoritative.
 
 V/STOL reste AV-8B/Tarawa, spot intentionnel 7.5, formule locale expérimentale décrite dans
 [VSTOL.md](VSTOL.md). Intended spot, nearest active spot et distance sont séparés. Jamais de note

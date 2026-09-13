@@ -7,6 +7,11 @@ This file records user-visible changes. The crate version remains `0.2.0`; chang
 
 ### Changed
 
+- When DCS supplies no valid `WIRE#`, a CATOBAR recovery can now receive its project grade points
+  only when a Rust wire estimate and the guarded kinematic arrest proof are both present. Either
+  signal alone still produces `unconfirmed_arrest`; any DCS wire remains authoritative. The JSON
+  marks the fallback as `rust_wire_with_kinematic_confirmation`, confidence `medium`
+  (`src/track.rs`, `src/tasks/record_recovery.rs`).
 - CASE I CATOBAR grading is versioned `project-derived-v7`: correction quality is measured from
   the deterministic episode peak, uses START/MIDDLE/IN_CLOSE/RAMP deadlines of 3.0/2.5/1.5/0.75 s,
   requires two stabilizing samples, and weights corrected severity by the peak zone. AoA trend and

@@ -367,10 +367,13 @@ l'étape 3, le programme détermine l'issue :
   de détection, sans groove, porte significative ni événement d'issue, ne produit aucun rapport
   pilote.
 
-- **Posé/arrêté ("Recovered")** : un contact `Land`/`RunwayTouch` prouve le toucher, mais seul un
-  message DCS `WIRE#` confirme aujourd'hui l'arrestation pour rendre la passe notable. Sans ce
-  message, le verdict reste techniquement indisponible plutôt que de transformer un simple
-  ralentissement en trap certain. Le programme calcule aussi, de façon indépendante, **quel brin** en regardant
+- **Posé/arrêté ("Recovered")** : un contact `Land`/`RunwayTouch` prouve le toucher. Un message DCS
+  `WIRE#` confirme directement l'arrestation. Si DCS ne fournit aucun brin, le programme prend le
+  relais seulement lorsque deux preuves indépendantes concordent : il calcule un brin Rust et
+  vérifie que l'avion décélère puis reste arrêté par rapport au pont pendant la durée requise. La
+  note projet reçoit alors ses points avec une confiance moyenne. Une seule de ces preuves ne
+  suffit jamais à transformer un ralentissement ou un franchissement de câble en trap certain.
+  Le programme calcule **quel brin** en regardant
   géométriquement où passe la crosse par rapport aux quatre câbles — un peu comme s'il
   chronométrait lui-même à quel endroit exact la crosse a "accroché". Cette estimation est
   ensuite comparée au texte que DCS a envoyé (`WIRE# 3` dans notre exemple), mais **c'est

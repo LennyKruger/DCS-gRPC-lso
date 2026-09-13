@@ -1364,10 +1364,14 @@ pub async fn record_recovery(
         (None, Some(_)) => "rust_estimated",
         (None, None) => "none",
     };
+    let rust_arrest_fallback = wire_dcs.is_none()
+        && wire_estimated.is_some()
+        && track.arrest_confirmation.kinematic.accepted;
     let event_outcome_unavailable = matches!(
         &event_correlation.stream_status,
         super::event_correlator::EventStreamStatus::Unavailable
-    ) && !event_correlation.outcome_confirmed;
+    ) && !event_correlation.outcome_confirmed
+        && !rust_arrest_fallback;
     let confidence = match track.telemetry_quality.completeness {
         _ if event_outcome_unavailable => "insufficient",
         crate::track::Completeness::Complete

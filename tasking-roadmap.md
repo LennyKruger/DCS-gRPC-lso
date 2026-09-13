@@ -20,8 +20,10 @@ bracket de gate ; séries, trous plus longs, gates touchées et bornes indéterm
 bloquants. Le corpus humain propre du 8 septembre confirme que la livraison tardive seule ne rend
 plus la note indisponible : 23 rapports sur 28 restent `available/full` malgré un p95 de livraison
 de 650 à 880 ms et un maximum de 1 030 ms, avec capture continue à 20 Hz et zéro perte lecteur.
-Les cinq autres rapports sont `partial` uniquement faute de confirmation DCS de l'arrêt, jamais à
-cause de la livraison. Une gate ponctuelle absente peut désormais être remplacée comme preuve de
+Les cinq autres rapports historiques sont `partial` uniquement faute de confirmation DCS de
+l'arrêt, jamais à cause de la livraison. Le code courant accepte désormais le repli conjoint sur
+un brin Rust calculé et une preuve cinématique d'arrêt complète ; ce changement attend une
+revalidation live sur les scénarios de la matrice P1. Une gate ponctuelle absente peut désormais être remplacée comme preuve de
 couverture par deux échantillons continus valides, inbound, chronologiques et espacés d'au plus
 300 ms ; sa provenance reste visible. `StreamEvents` est partagé au niveau de la session, se
 reconnecte, journalise 512 événements et laisse deux secondes de grâce aux LQM/contacts tardifs.
@@ -29,14 +31,6 @@ Une finale reconnaissable sans issue prouvée devient `approach_only` et conserv
 points si sa couverture est complète ; un faux départ sans groove, gate 1/2 ou 1/4 NM ni événement
 d'issue reste absent des surfaces pilote. Ces changements et les observations source invalides
 doivent encore être revalidés en mission DCS avant clôture globale du chantier.
-
-Reste à développer :
-
-1. **Phase B de la preuve cinématique d'arrêt.** Ne permettre à une signature cinématique de lever
-   `unconfirmed_arrest` qu’après un corpus live avec vérité indépendante couvrant trap, bolter,
-   T&G, waveoff, rebond, disparition et unité gelée. Même promue, elle resterait de confiance
-   `medium`, sans brin certain ni bonus de câble. Un grade DCS sans `WIRE#` peut être affiché comme
-   fallback DCS, jamais transformé en grade ou points `project-derived-v7`.
 
 Contraintes communes : ne pas relever les seuils 300/1 000 ms, ne pas interpoler une longue
 coupure, ne pas assimiler les évictions internes du ring à une perte lecteur, et n’accorder aucun

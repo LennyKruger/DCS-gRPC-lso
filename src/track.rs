@@ -2710,7 +2710,14 @@ impl Track {
                 .unwrap_or_default(),
             dcs_wire.is_some(),
         );
-        let arrest_confirmation = self.arrest_confirmation_evidence(dcs_wire);
+        let mut arrest_confirmation = self.arrest_confirmation_evidence(dcs_wire);
+        let rust_arrest_fallback = dcs_wire.is_none()
+            && wire_estimation.wire.is_some()
+            && arrest_confirmation.kinematic.accepted;
+        if rust_arrest_fallback {
+            arrest_confirmation.source = "rust_wire_with_kinematic_confirmation";
+            arrest_confirmation.verdict_effect = "confirms_arrest_and_enables_project_points";
+        }
 
         // If DCS grading is set, use its reported wire for arrested recoveries only.
         let grading = if matches!(&self.carrier_info.recovery, CarrierRecovery::Arrested) {
@@ -2861,10 +2868,11 @@ impl Track {
         }
         if matches!(self.carrier_info.recovery, CarrierRecovery::Arrested)
             && matches!(grading, Grading::Recovered { cable: None, .. })
+            && !rust_arrest_fallback
         {
-            // RunwayTouch/Land prove contact, not an arrest. Until sustained
-            // kinematics or a DCS wire/LQM confirms the trap, the pass cannot
-            // receive a favourable grade.
+            // RunwayTouch/Land prove contact, not an arrest. A missing DCS wire can be replaced
+            // only by the conjunction of a Rust wire estimate and the independently guarded
+            // kinematic stop proof; either signal alone remains insufficient.
             self.telemetry_quality
                 .add_unavailability_cause(Completeness::UnconfirmedArrest);
         }
@@ -5827,7 +5835,57 @@ mod tests {
     }
 
     #[test]
-    fn kinematic_diagnostic_never_lifts_unconfirmed_arrest() {
+    fn rust_wire_and_kinematic_stop_replace_a_missing_dcs_wire() {
+        let carrier = CarrierInfo::by_type("CVN_71").unwrap();
+        let plane = AirplaneInfo::by_type("FA-18C_hornet").unwrap();
+        let mut track = Track::new("pilot", carrier, plane);
+        track.grading = Some(Grading::Recovered {
+            cable: None,
+            cable_estimated: None,
+        });
+        track.gate_deviations = GateDeviations {
+            at_three_quarter_nm: Some(gate(1.0)),
+            at_half_nm: Some(gate(2.0)),
+            at_quarter_nm: Some(gate(3.0)),
+            three_quarter_quality: valid_quality(),
+            half_quality: valid_quality(),
+            quarter_quality: valid_quality(),
+        };
+        track.landing_time = Some(10.0);
+        track.arrest_deceleration_onset_time = Some(9.9);
+        track.wire_crossings.push(WireCrossingEvidence {
+            wire: 3,
+            timestamp_dcs: 9.95,
+            bracket_gap_ms: 50.0,
+            method: "hook_plane_crossing",
+        });
+        for index in 0..=21 {
+            observe_kinematic_point(&mut track, 10.0 + index as f64 * 0.1, 2.0, 0.0, 100.0);
+        }
+        let result = track.finish();
+        assert!(result.arrest_confirmation.kinematic.accepted);
+        assert_eq!(result.arrest_confirmation.confidence, "medium");
+        assert_eq!(
+            result.arrest_confirmation.source,
+            "rust_wire_with_kinematic_confirmation"
+        );
+        assert_eq!(
+            result.arrest_confirmation.verdict_effect,
+            "confirms_arrest_and_enables_project_points"
+        );
+        assert!(!result
+            .telemetry_quality
+            .unavailability_causes
+            .contains(&Completeness::UnconfirmedArrest));
+        assert_eq!(
+            result.telemetry_quality.completeness,
+            Completeness::Complete
+        );
+        assert_eq!(result.grade_points, result.pass_grade.points());
+    }
+
+    #[test]
+    fn kinematic_stop_without_a_rust_wire_remains_unconfirmed() {
         let carrier = CarrierInfo::by_type("CVN_71").unwrap();
         let plane = AirplaneInfo::by_type("FA-18C_hornet").unwrap();
         let mut track = Track::new("pilot", carrier, plane);
@@ -5840,9 +5898,10 @@ mod tests {
         for index in 0..=21 {
             observe_kinematic_point(&mut track, 10.0 + index as f64 * 0.1, 2.0, 0.0, 100.0);
         }
+
         let result = track.finish();
         assert!(result.arrest_confirmation.kinematic.accepted);
-        assert_eq!(result.arrest_confirmation.confidence, "medium");
+        assert_eq!(result.wire_estimation.wire, None);
         assert!(result
             .telemetry_quality
             .unavailability_causes
