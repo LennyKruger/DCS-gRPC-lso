@@ -153,12 +153,15 @@ corpus puis en mission selon sa portée.
   `180°/0,0 m/s` est la traduction fidèle d'un vecteur vent DCS `(0,0)`, pas un bug de calcul du
   fork ni de LSO — le moteur DCS lui-même renvoie intermittemment un vecteur nul près du niveau de
   la mer, et cette sortie est mathématiquement indiscernable d'un vrai vent calme (aucun rejet
-  possible à l'aveugle sur la seule valeur). Chaque appel `GetWind` (probe basse d'entrée en
-  groove, requête de fin de tentative) est désormais retenté une seule fois — jamais en boucle —
+possible à l'aveugle sur la seule valeur). Chaque appel `GetWind` (probe basse de référence,
+requête de fin de tentative) est désormais retenté une seule fois — jamais en boucle —
   s'il reproduit exactement cette sentinelle. Si la probe basse reste suspecte après retry, la
   référence AoA réutilise la valeur de la probe haute (restée cohérente sur tout le corpus revu)
   pour les deux points d'interpolation ; la requête de fin de tentative retombe sur cette même
-  probe haute si elle est encore suspecte après son propre retry. `wind_reference_probes.low`
+  probe haute si elle est encore suspecte après son propre retry. Le déclencheur nominal reste
+  l'entrée en groove ; une gate 1/2 NM valide sert de secours aux straight-in sans dernier virage
+  observé, et une probe haute encore sentinelle interdit l'établissement de la référence.
+  `wind_reference_probes.low`
   continue toujours d'exposer la lecture brute réellement observée (jamais falsifiée) et
   `wind_reference_probes.low_reading_overridden_by_high`/`wind_reading_is_groove_entry_fallback`
   signalent chaque repli dans le JSON. Reste à revalider en mission live qu'une nouvelle occurrence

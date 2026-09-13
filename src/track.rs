@@ -1775,10 +1775,18 @@ impl Track {
         self.entered_groove
     }
 
+    /// Whether a valid inbound bracket has captured the 1/2 NM gate. This is a conservative
+    /// fallback trigger for output-only context such as wind when a straight-in approach has no
+    /// observable Case I final turn and therefore never sets `entered_groove`.
+    pub fn has_valid_half_nm_gate(&self) -> bool {
+        self.gate_deviations.at_half_nm.is_some()
+            && self.gate_deviations.half_quality.status == GateStatus::Valid
+    }
+
     /// Supply the two altitude/wind samples used to correct the AoA approximation from now on
-    /// (see `WindReference`). Call once, as soon as `entered_groove()` becomes `true`; a second
-    /// call is a no-op only in the sense that it simply replaces the reference — in practice the
-    /// caller should only ever call this once per recovery.
+    /// (see `WindReference`). Call once, as soon as `entered_groove()` becomes `true`, or at the
+    /// valid 1/2 NM gate fallback for a straight-in; a second call replaces the reference, so the
+    /// caller must guard it to one query per recovery.
     pub fn set_wind_reference(&mut self, alt_a_m: f64, wind_a: DVec3, alt_b_m: f64, wind_b: DVec3) {
         self.wind_reference = Some(WindReference {
             alt_a_m,

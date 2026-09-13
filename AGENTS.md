@@ -111,7 +111,7 @@ Sur le HEAD `e62506d`, qui inclut la correction de segmentation des waveoffs :
 
 Sur le working tree courant :
 
-- `cargo test --locked --no-fail-fast` : **293 réussis, 0 échec** (291 tests du binaire + 2 tests
+- `cargo test --locked --no-fail-fast` : **295 réussis, 0 échec** (293 tests du binaire + 2 tests
   de provenance) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - les tests du grading v7 couvrent les quatre zones et leurs délais post-pic, corrections
@@ -132,6 +132,9 @@ Sur le working tree courant :
   historique ne peut pas être rerendu depuis ses JSON, qui ne sérialisent pas `pattern_datums` ;
 - un test dédié couvre le repli de la référence AoA sur la probe haute quand la probe basse reste la
   sentinelle vent `180°/0,0 m/s` après retry ;
+- les tests du déclencheur vent couvrent l'entrée en groove nominale, le secours straight-in à la
+  gate 1/2 NM valide, l'usage unique, `--positions-only`, le refus d'une probe haute sentinelle et
+  le remplacement de la seule probe basse sentinelle ;
 - le repli d'arrêt sans `WIRE#` exige simultanément un brin Rust calculé et une preuve cinématique
   acceptée ; chacun de ces signaux isolé reste couvert comme insuffisant et sans points.
 
@@ -691,7 +694,8 @@ comme preuve de robustesse plutôt qu'écrasés. Aucune de ces observations ne p
 fiabilité des événements DCS réels côté Tarawa — voir [tasking-roadmap.md](tasking-roadmap.md).
 
 AoA dans `datums`/`pattern_datums` est corrigé du vent une fois une référence de vent établie
-(deux appels `AtmosphereService.GetWind` à l'entrée du groove, interpolés par altitude), sinon
+(deux appels `AtmosphereService.GetWind` à l'entrée du groove, ou à la première gate 1/2 NM valide
+pour un straight-in sans dernier virage Case I observé, interpolés par altitude), sinon
 retombe sur l'approximation brute (jamais une valeur fabriquée) ; `wind_reference_established`
 enregistre lequel des deux cas s'est produit. En CASE I CATOBAR, seuls les échantillons issus
 d'une référence établie peuvent affecter le grade via les tables avion de `src/data.rs`. Sans cette
@@ -702,11 +706,12 @@ pénalité. V/STOL n'utilise jamais l'AoA pour sa note.
 provenir du moteur DCS lui-même, pas d'un bug de calcul côté LSO ni du fork (`../DCS-gRPC`,
 `src/rpc/atmosphere.rs`, produit fidèlement cette valeur exacte pour un vecteur DCS `(x=0, z=0)`,
 hors du contrôle de ce dépôt). Cette sentinelle est mathématiquement indiscernable d'un vrai vent
-calme, donc jamais rejetée à l'aveugle : chaque appel `GetWind` (probe basse d'entrée en groove et
+calme, donc jamais rejetée à l'aveugle : chaque appel `GetWind` (probe basse de référence et
 requête de fin de tentative) est retenté une seule fois — jamais en boucle — s'il la reproduit
 exactement (`query_wind_with_sentinel_retry`, `src/tasks/record_recovery.rs`). Si la probe basse
-d'entrée en groove reste suspecte après ce retry, la référence AoA réutilise la valeur de la probe
-haute (restée cohérente sur tout le corpus revu) pour les deux points d'interpolation ;
+de référence reste suspecte après ce retry, la référence AoA réutilise la valeur de la probe haute
+pour les deux points d'interpolation. Une probe haute qui reste elle-même sentinelle interdit toute
+référence plutôt que de fabriquer un vent fiable ;
 `wind_reference_probes.low` continue toujours d'exposer la lecture brute réellement observée,
 jamais falsifiée, et `wind_reference_probes.low_reading_overridden_by_high` signale ce repli. La
 requête de fin de tentative retombe sur cette même probe haute si elle est encore suspecte après

@@ -75,7 +75,7 @@ struct RecoveryReport<'a> {
     /// schema-v3 and empty for V/STOL.
     grading_episodes: &'a [crate::grading::GradingEpisode],
     /// Wind at the carrier's position, queried once at report time (with one bounded retry and a
-    /// fallback to the groove-entry high probe if `GetWind` keeps reading DCS's known
+    /// fallback to the scoring-reference high probe if `GetWind` keeps reading DCS's known
     /// `180deg/0.0 m/s` sentinel — see `wind_reading_is_groove_entry_fallback` and
     /// `tasking-roadmap.md`, P1). Contextual only: it never changes `pass_grade`/`grade_points`
     /// (see docs/GRADING_REFERENCE.md, "Wind"). Absent when every query attempt failed outright.
@@ -83,7 +83,7 @@ struct RecoveryReport<'a> {
     wind_heading_deg: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     wind_speed_mps: Option<f32>,
-    /// `true` when `wind_heading_deg`/`wind_speed_mps` above come from the groove-entry high
+    /// `true` when `wind_heading_deg`/`wind_speed_mps` above come from the scoring-reference high
     /// probe rather than this report's own `GetWind` query, because that query still looked like
     /// the sentinel after one retry. `false` otherwise, including when the query simply failed
     /// (in which case the two fields above are absent). Diagnostic only, never used for grading.
@@ -375,6 +375,25 @@ async fn query_wind_with_sentinel_retry(
             tracing::warn!(probe, ?err, "failed to query wind");
             None
         }
+    }
+}
+
+fn should_query_wind_reference(
+    already_queried: bool,
+    positions_only: bool,
+    entered_groove: bool,
+    half_nm_gate_valid: bool,
+) -> bool {
+    !already_queried && !positions_only && (entered_groove || half_nm_gate_valid)
+}
+
+fn usable_wind_reference(high: (u16, f32), low: (u16, f32)) -> Option<((u16, f32), bool)> {
+    if crate::track::is_wind_sentinel(high) {
+        None
+    } else if crate::track::is_wind_sentinel(low) {
+        Some((high, true))
+    } else {
+        Some((low, false))
     }
 }
 
@@ -885,14 +904,20 @@ pub async fn record_recovery(
 
                     let keep_tracking = datums.next_sample(&sample, hook_state);
 
-                    // Establish the wind reference for AoA correction exactly once, as soon as
-                    // the aircraft enters the groove (see docs/GRADING_REFERENCE.md, "AoA").
+                    // Establish the wind reference for AoA correction exactly once. A detected
+                    // Case I groove remains the nominal trigger; a valid 1/2 NM gate is the
+                    // fallback for a genuine inbound straight-in (including future Case II/III
+                    // handling) whose last turn was not observed.
                     // DCS wind is deterministic and altitude-dependent, not time-varying, so two
                     // readings taken now -- at the aircraft's current altitude and near the deck
                     // -- are enough for the rest of the recovery; skipped in --positions-only,
                     // which never queries output-only DCS metadata.
-                    if !wind_reference_queried && !params.positions_only && datums.entered_groove()
-                    {
+                    if should_query_wind_reference(
+                        wind_reference_queried,
+                        params.positions_only,
+                        datums.entered_groove(),
+                        datums.has_valid_half_nm_gate(),
+                    ) {
                         wind_reference_queried = true;
                         let mut atmo = crate::client::AtmosphereClient::new(params.ch.clone());
                         // The low probe (near the deck) is the one seen hitting DCS's sentinel in
@@ -912,44 +937,48 @@ pub async fn record_recovery(
                         .await;
                         match (high, low) {
                             (Some((high_dir, high_speed)), Some((low_dir, low_speed))) => {
-                                let high_is_sentinel =
-                                    crate::track::is_wind_sentinel((high_dir, high_speed));
-                                let low_is_sentinel =
-                                    crate::track::is_wind_sentinel((low_dir, low_speed));
                                 // Still sentinel after the bounded retry above: reuse the high
                                 // probe's wind vector for the low-altitude point too (DCS wind is
                                 // altitude-dependent but static over time, and the high probe has
                                 // stayed coherent in every corpus report reviewed so far) rather
                                 // than feed a known-bad zero into the AoA correction. The raw
                                 // `low` reading is still recorded as-is in `WindProbe` below.
-                                let use_high_for_low = low_is_sentinel && !high_is_sentinel;
-                                let (reference_low_dir, reference_low_speed) = if use_high_for_low {
-                                    (high_dir, high_speed)
-                                } else {
-                                    (low_dir, low_speed)
-                                };
-                                datums.set_wind_reference(
-                                    plane.alt,
-                                    crate::track::wind_velocity_vector(high_dir, high_speed),
-                                    carrier.alt,
-                                    crate::track::wind_velocity_vector(
-                                        reference_low_dir,
-                                        reference_low_speed,
+                                match usable_wind_reference(
+                                    (high_dir, high_speed),
+                                    (low_dir, low_speed),
+                                ) {
+                                    Some(((reference_low_dir, reference_low_speed), use_high_for_low)) => {
+                                        datums.set_wind_reference(
+                                            plane.alt,
+                                            crate::track::wind_velocity_vector(high_dir, high_speed),
+                                            carrier.alt,
+                                            crate::track::wind_velocity_vector(
+                                                reference_low_dir,
+                                                reference_low_speed,
+                                            ),
+                                        );
+                                        datums.set_wind_reference_probes(
+                                            crate::track::WindProbe {
+                                                alt_m: plane.alt,
+                                                heading_deg: high_dir,
+                                                speed_mps: high_speed,
+                                            },
+                                            crate::track::WindProbe {
+                                                alt_m: carrier.alt,
+                                                heading_deg: low_dir,
+                                                speed_mps: low_speed,
+                                            },
+                                            use_high_for_low,
+                                        );
+                                    }
+                                    None => tracing::warn!(
+                                        high_dir,
+                                        high_speed,
+                                        low_dir,
+                                        low_speed,
+                                        "failed to establish a wind reference: high probe still matches DCS sentinel"
                                     ),
-                                );
-                                datums.set_wind_reference_probes(
-                                    crate::track::WindProbe {
-                                        alt_m: plane.alt,
-                                        heading_deg: high_dir,
-                                        speed_mps: high_speed,
-                                    },
-                                    crate::track::WindProbe {
-                                        alt_m: carrier.alt,
-                                        heading_deg: low_dir,
-                                        speed_mps: low_speed,
-                                    },
-                                    use_high_for_low,
-                                );
+                                }
                             }
                             (high, low) => {
                                 tracing::warn!(
@@ -1467,7 +1496,7 @@ pub async fn record_recovery(
         {
             Some(w) if crate::track::is_wind_sentinel(w) => {
                 // Still the sentinel after the retry: fall back to this recovery's
-                // groove-entry high probe (queried at the aircraft's own altitude, stayed
+                // scoring-reference high probe (queried at the aircraft's own altitude, stayed
                 // coherent in every corpus report reviewed so far) instead of surfacing a
                 // known-bad zero, when one was established.
                 match track.wind_reference_probes.map(|p| p.high) {
@@ -2126,13 +2155,35 @@ fn changed_precision(a: Option<f64>, b: Option<f64>, theta: f64) -> bool {
 mod tests {
     use super::{
         correlate_late_event, drain_hook_samples, grpc_code_name, recovery_id, recovery_outcome,
-        HookPoll,
+        should_query_wind_reference, usable_wind_reference, HookPoll,
     };
     use crate::data::{AirplaneInfo, CarrierInfo};
     use crate::tasks::event_correlator::transform_from_event_unit;
     use crate::track::{Grading, HookSampleStatus, Track};
     use stubs::common::v0::{initiator, Airbase, Initiator, Orientation, Position, Unit};
     use stubs::mission::v0::stream_events_response::{Event, LandingQualityMarkEvent};
+
+    #[test]
+    fn wind_reference_uses_half_nm_only_as_a_one_shot_straight_in_fallback() {
+        assert!(should_query_wind_reference(false, false, true, false));
+        assert!(should_query_wind_reference(false, false, false, true));
+        assert!(!should_query_wind_reference(false, false, false, false));
+        assert!(!should_query_wind_reference(true, false, false, true));
+        assert!(!should_query_wind_reference(false, true, false, true));
+    }
+
+    #[test]
+    fn wind_reference_requires_a_coherent_high_probe_and_can_replace_only_the_low_sentinel() {
+        assert_eq!(usable_wind_reference((180, 0.0), (25, 1.0)), None);
+        assert_eq!(
+            usable_wind_reference((25, 4.0), (180, 0.0)),
+            Some(((25, 4.0), true))
+        );
+        assert_eq!(
+            usable_wind_reference((25, 4.0), (25, 1.0)),
+            Some(((25, 1.0), false))
+        );
+    }
 
     #[test]
     fn late_journal_lqm_is_correlated_to_the_current_pair() {

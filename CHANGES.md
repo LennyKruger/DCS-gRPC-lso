@@ -77,6 +77,11 @@ This file records user-visible changes. The crate version remains `0.2.0`; chang
 
 ### Fixed
 
+- Wind-reference acquisition now also triggers once at a valid 1/2 NM gate when a straight-in has
+  no observed Case I final turn. The existing groove-entry path remains primary; invalid or merely
+  nearby tracks do not trigger the fallback, and `--positions-only` remains RPC-free. A high probe
+  that still equals DCS's `180deg/0.0 m/s` sentinel can no longer establish a misleading reference
+  (`src/tasks/record_recovery.rs`, `src/track.rs`).
 - `GetWind` queries (groove-entry low probe and the end-of-attempt report query) now retry once,
   bounded, when the raw response looks like DCS's `180deg/0.0 m/s` zero-wind sentinel, confirmed by
   inspecting `../DCS-gRPC` to come from the DCS engine itself rather than this crate or the fork. If

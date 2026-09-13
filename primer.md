@@ -534,12 +534,14 @@ même sens qu'une dérive par ciel calme), sans jamais changer la note automatiq
 DCS renvoie parfois, de façon intermittente et sans lien avec ce programme, un vent "à zéro" absurde
 (180°, 0 nœud) près du niveau de la mer, indiscernable d'un vrai jour sans vent. Le programme
 réessaie une fois avant de faire confiance à cette valeur, et si elle persiste, affiche à la place la
-mesure prise un peu plus haut en altitude au début du groove — qui, elle, reste fiable dans tous les
-cas observés jusqu'ici.
+mesure prise un peu plus haut en altitude. Cette paire de mesures est normalement prise à l'entrée
+du groove ; pour une approche directe sans dernier virage observé, la porte 1/2 NM sert de
+déclencheur de secours. Si même la mesure haute reste suspecte, aucune référence n'est inventée.
 
 L'incidence (AoA) affichée sur les graphiques est une estimation géométrique (à partir de la
 vitesse et de l'orientation de l'avion), désormais corrigée du vent une fois celui-ci mesuré en
-début de groove. Ce n'est toujours pas la vraie valeur lue sur l'instrument de bord du cockpit :
+début de groove ou, pour une approche directe, à la porte 1/2 NM. Ce n'est toujours pas la vraie
+valeur lue sur l'instrument de bord du cockpit :
 une piste explorée pour la lire directement depuis le modèle 3D de l'avion (le "draw argument") a
 été abandonnée faute de source fiable pour identifier la bonne valeur par type d'avion — voir
 `tasking-roadmap.md`. Pour une approche CASE I CATOBAR, elle entre maintenant dans les épisodes en
