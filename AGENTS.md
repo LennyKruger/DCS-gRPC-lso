@@ -1,32 +1,12 @@
 # AGENTS.md — Contexte machine-first pour DCS-gRPC-lso
 
 > Document de continuité, à tenir à jour à chaque changement significatif de code ou de contrat.
-> Dépôt `E:\DCS stuffs\Initiative ESG\DCS-gRPC-lso`, branche `feature/refonte-v3-lua-buffer`.
-> Dernier commit : HEAD `6917223` ("Nouvelle détection de groove-entry"). Working tree
-> actuellement **non propre** : achèvement des tranches développables du P0 sur la réduction des
-> `Grading unavailable` et mise à jour documentaire associée. La restitution graduée, la
-> couverture des observations source invalides et des gates, le flux événementiel de session et
-> `ApproachOnly` sont implémentés ; le rendu du pattern sépare les circuits antérieurs de la branche
-> finale. La correction de segmentation des waveoffs issue du
-> second corpus humain F-14B(U) du 7 septembre 2026 est incluse dans HEAD. L'entrée en groove Case I
-> CATOBAR reconnaît le dernier virage depuis bâbord sous 600 ft puis confirme le roll-out sur une
-> gîte absolue au plus égale à 10° et une progression inbound maintenues 0,75 s ; lineup, route et
-> tendance restent des diagnostics non bloquants. Les observations unité
-> invalides conservent séquence, horodatage source, côté, statut et réception afin d'être attribuées
-> au vrai segment temporel ; la santé sépare cadence de capture, âge de livraison et pertes de
-> séquence ; une preuve cinématique d'arrestation structurée est exposée à titre diagnostique sans
-> lever `unconfirmed_arrest` ; la timeline de crosse est un ring récent de 2 048 entrées ; et
-> `lso.exe groove-ab` compare en lecture seule l'ancien et le nouveau détecteur sur des JSON v3 ;
-> un LQM DCS `GRADE:WO` établit désormais l'issue de la tentative courante afin que son départ ferme
-> la track avant le circuit suivant. La sentinelle vent `180°/0,0 m/s` intermittente de `GetWind`
-> (confirmée venir du moteur DCS, pas du fork) déclenche désormais un retry borné puis un repli sur
-> la probe haute cohérente, pour la référence AoA comme pour la requête de fin de tentative. Le
-> grading CASE I CATOBAR `project-derived-v7` classe les épisodes GS/lineup/AoA par zone,
-> persistance et qualité de correction ; V/STOL et les Cuts de sécurité restent séparés. Crate
-> `lso` 0.5.0 (lignée d'intégration, postérieure à la fois à `astra-review` 0.4.0 et à la refonte
-> 0.2.0), Rust 2021 ; les changements postérieurs au tag `0.2.0` sont sous `Unreleased` dans
-> [CHANGES.md](CHANGES.md). Le dashboard web embarqué (`src/web.rs`, `--web-port`) a été retiré :
-> le greenie board est la page LSO du DCS Web Dashboard, qui lit `lso.db` directement (WAL).
+> Dépôt `E:\DCS stuffs\Initiative ESG\DCS-gRPC-lso`, branche de travail `dev`. `git log -1` et
+> `git status` font foi pour le dernier commit et l'état du working tree : ils ne sont pas recopiés
+> ici. Crate `lso` 0.5.0, Rust 2021 ; les changements postérieurs à 0.5.0 sont sous `Unreleased`
+> dans [CHANGES.md](CHANGES.md). Grading `project-derived-v7`, rapports JSON `schema_version` 9,
+> stubs DCS-gRPC `v0.10.0`. Le greenie board est la page LSO du DCS Web Dashboard, qui lit `lso.db`
+> directement (WAL) : LSO n'embarque aucun dashboard.
 
 Pour un résumé humain, vulgarisé, du fonctionnement du module : voir [primer.md](primer.md).
 Pour la roadmap, les décisions ouvertes et les bugs connus non résolus : voir
@@ -200,7 +180,8 @@ débrief (JSON, PNG, ACMI, SQLite, Discord, board HTTP).
   `lso weather` est un diagnostic live en lecture seule qui imprime la météo mission brute.
 
 Le grade est un score **PROJECT-DERIVED** `project-derived-v7`, jamais une certification
-USN/USMC. Puissance moteur, mouvement du pont, et auteur réel du waveoff ne sont pas notés. L'AoA
+USN/USMC. Puissance moteur et mouvement du pont ne sont pas notés ; l'auteur d'un
+waveoff ne vient que du LQM DCS. L'AoA
 entre dans le classificateur CASE I CATOBAR uniquement quand la référence de vent est établie ; le
 vent reste contextuel. Sink rate (`sink_rate_mps`)
 et gîte (`bank_deg`), calculés depuis la télémétrie continue, restent contexte uniquement sur leur
@@ -580,19 +561,46 @@ l'état du code (voir "Règles de vérité" plus haut).
   `<= DECK_CONTACT_CONFIRMATION_ALT_M = 1,0 m`, nettement plus strict que les 50 ft ci-dessus qui
   n'excluent qu'un survol *haut*) ; sinon `WaveoffUnknown`. Corrige un second bug confirmé live où
   un survol bas mais sans contact (8,7 m, largement sous les 50 ft) était classé `Bolter`. Séparément,
-  un `Bolter` déjà retenu (par cette voie géométrique ou par un contact événementiel réel) est
-  toujours refusé dans `Track::finish()` si le LQM DCS ouvre lui-même sur `GRADE:WO`
-  (`dcs_grade_is_waveoff`) — refuser un bolter que DCS contredit directement n'invente pas un
-  auteur de remise de gaz. Les deux correctifs (5 septembre 2026, soir) restent non revalidés en
-  mission live — voir [tasking-roadmap.md](tasking-roadmap.md).
-- Un LQM matching dont le commentaire ouvre sur `GRADE:WO` établit immédiatement
-  `WaveoffUnknown` pour la tentative courante, sans prétendre connaître son initiateur. La collecte
+  `Track::finish()` refuse un `Bolter` déduit de la seule géométrie (aucun événement de toucher
+  corrélé, `landing_time` absent) si le LQM DCS ouvre sur `GRADE:WO` ou `GRADE:OWO`
+  (`dcs_grade_is_waveoff`) : l'issue devient `WaveoffUnknown`. Un `Bolter` appuyé sur un toucher
+  corrélé est conservé. Ces règles restent non revalidées en mission live — voir
+  [tasking-roadmap.md](tasking-roadmap.md).
+- Remises de gaz : l'issue et la note sont deux niveaux distincts. L'issue reste
+  `Grading::WaveoffUnknown` dans tous les cas ; seule la note (`PassGrade`) nomme l'initiateur, et
+  uniquement d'après l'étiquette de note du LQM DCS (`dcs_waveoff_initiator`,
+  `apply_dcs_waveoff_initiator`, `src/grading.rs`), jamais d'après la trajectoire :
+
+  | LQM DCS | Note | Points | `cause` | Issue affichée |
+  |---|---|---:|---|---|
+  | `GRADE:WO` | `WO`, ordonnée par le LSO DCS | 1.0 | `dcs_lso_waveoff` | `Waveoff — ordered by the LSO (DCS)` |
+  | `GRADE:OWO` | `OWO`, décision du pilote | aucun | `dcs_own_waveoff` | `Own waveoff (DCS)` |
+  | autre ou absent | `WO?` | aucun | `go_around_initiator_unknown` | `Waveoff/Go-around — initiator unknown` |
+
+  Ces causes ne valent que si la complétude est `Complete`. Sinon (gates comptées manquantes ou
+  invalides, trou de télémétrie...), `cause` porte la raison technique et aucun point n'est
+  accordé : un `WO` parti avant la gate 1/4 NM garde son symbole mais perd son point. DCS n'émet
+  cette étiquette que pour un pilote ayant fait son check-in auprès de l'ATC du navire ; son
+  absence ne dit rien de l'initiateur.
+- Un LQM matching ouvrant sur `GRADE:WO` ou `GRADE:OWO` établit immédiatement `WaveoffUnknown` si
+  aucune issue n'est déjà retenue (`set_dcs_grading`, `src/track.rs`). La collecte
   conserve la fin de trajectoire puis se ferme par le garde géométrique normal lorsque la distance
   au point de toucher regrossit de plus de 150 m. Le détecteur peut alors créer une nouvelle `Track`
   pour le circuit suivant : LQM, groove, gates, touchdown et franchissements de brins ne traversent
   jamais deux passes. `event_correlation.outcome_confirmed` vaut vrai pour ce waveoff explicitement
-  attesté par DCS, mais reste faux pour une remise de gaz déduite de la seule géométrie. Correctif
-  testé sur la séquence déterministe `GRADE:WO -> GRADE:WO -> WIRE# 2`, non encore revalidé live.
+  attesté par DCS, mais reste faux pour une remise de gaz déduite de la seule géométrie. La
+  séparation est validée live pour `GRADE:WO -> trois T&G -> WIRE# 2` ; deux waveoffs consécutifs
+  ne sont couverts que par un test déterministe.
+- Contact avec le pont après un appel waveoff DCS : un toucher corrélé remplace l'issue waveoff, et
+  la passe (trap, bolter ou touch-and-go) est notée sur l'approche volée, un LSO humain pouvant
+  passer outre l'appel de DCS. `grade_reason` mentionne seulement l'appel (`DCS called a waveoff on
+  this pass (...)`).
+- Pattern waveoff `WO(P)` (`PassGrade::PatternWaveoff`), CATOBAR uniquement : issue `ApproachOnly`
+  (gate 1/2 ou 1/4 NM capturée, aucune issue établie) sans entrée en groove. Les gates ayant été
+  lues en virage, aucune note d'approche n'est calculée et aucun point n'est accordé. Issue
+  affichée : `Pattern waveoff — no roll-out on final` ; `cause` vaut
+  `pattern_waveoff_no_groove_entry` si la complétude est `Complete`, sinon la raison technique
+  (souvent `insufficient_gates`, les trois gates étant exigées sans entrée en groove).
 - Déclencheur commun touch-and-go/Bolter : la distance au point de toucher atteint un minimum puis
   regrossit de plus de 150 m (`src/track.rs`) — l'avion a touché puis est reparti sans s'arrêter.
   Seule la position de crosse à cet instant distingue ensuite les deux issues.
@@ -750,7 +758,7 @@ l'état du code (voir "Règles de vérité" plus haut).
 | `--` | pire épisode lu `--` dans la table de convention | 2.0 |
 | `C` | GS strictement sous `-2,5°` à la gate 1/4 NM, ou n'importe où dans la trajectoire continue à 463 m ou en dessous ; ou sink rate soutenu (>=3 échantillons) `>= 8,0 m/s` ou gîte `>= 30°` à l'intérieur de 463 m | 0.0 |
 | `B` | bolter confirmé, gates comptées valides et aucune des conditions de `C` ; ces conditions priment sur le bolter (`danger_cut_reason`, `src/grading.rs`) : l'issue reste `Bolter`, la note devient `C` | 2.5 |
-| `WO` | remise de gaz sans contact dont le LQM DCS ouvre sur `GRADE:WO` (ordonnée par le LSO DCS, `apply_dcs_waveoff_initiator`) | 1.0 |
+| `WO` | remise de gaz sans contact dont le LQM DCS ouvre sur `GRADE:WO` (ordonnée par le LSO DCS, `apply_dcs_waveoff_initiator`) | 1.0, aucun si la complétude n'est pas `Complete` |
 | `OWO` | remise de gaz sans contact dont le LQM DCS ouvre sur `GRADE:OWO` (décision du pilote) | aucun |
 | `WO?` | remise de gaz/go-around dont aucun LQM DCS ne nomme l'initiateur | aucun |
 | `WO(P)` | finale reconnaissable sans entrée en groove (`ApproachOnly` sans roll-out) : pattern waveoff, non notée | aucun |
@@ -974,12 +982,13 @@ Les overflows hook/event sont diagnostiques. Seule la perte du buffer positions 
 `BufferLimit`.
 
 Pour un LQM matching, le premier événement appartient uniquement à la tentative courante. Un
-`GRADE:WO` est une preuve de l'issue waveoff mais pas de son auteur ; il arme la clôture de la track
-sur le départ géométrique. Les LQM ultérieurs ne sont des doublons que tant que cette même track
-n'est pas encore fermée, jamais à travers plusieurs circuits.
+`GRADE:WO` ou `GRADE:OWO` prouve l'issue waveoff et nomme son initiateur pour la note (`WO`/`OWO`) ;
+il arme la clôture de la track sur le départ géométrique. Les LQM ultérieurs ne sont des doublons
+que tant que cette même track n'est pas encore fermée, jamais à travers plusieurs circuits.
 
 Une finale avec entrée en groove ou gate significative 1/2-1/4 NM mais sans issue prouvée se termine
-en `Grading::ApproachOnly`, jamais en waveoff implicite. Si sa couverture est complète, la note
+en `Grading::ApproachOnly`, jamais en waveoff implicite. En CATOBAR, sans entrée en groove, elle
+est notée `WO(P)` (voir "Gates, outcomes et câble"). Sinon, si sa couverture est complète, la note
 d'approche reste affichée (`grading_availability = "available_approach_only"`) mais n'accorde aucun
 point, en CATOBAR comme en V/STOL (`Track::finish()`, `src/track.rs`) : `grade_points` absent et
 `points_eligible = false` dans le JSON, `points_awarded = 0` et `points_eligible = 0` en SQLite

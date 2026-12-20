@@ -16,7 +16,9 @@ since the `0.2.0` tag are listed under Unreleased.
   AGENTS.md, primer.md, tasking-roadmap.md and `docs/HOW_GRADING_WORKS_PLAIN_LANGUAGE.md` still
   described the weighted score, "no gross AoA tier" and the pre-calibration AoA bands;
   `docs/GRADING_REFERENCE.md` still said that no automatic rule emits `_OK_` and that lineup is
-  rescaled to 100 m near the deck. No code or grading rule changed.
+  rescaled to 100 m near the deck. AGENTS.md also now describes the `WO`, `OWO` and `WO(P)` grades,
+  a deck contact after a DCS waveoff call, and that the `WO` point needs complete coverage; its
+  header no longer copies the last commit. No code or grading rule changed.
 - The pilot-facing reason of a deviation still open when the pass ends no longer reads
   "correction réelle après le pic, mais tardive ou incomplète": no correction was observed, so it
   now reads "encore présent en fin de passe, sans avoir eu le temps de le corriger"

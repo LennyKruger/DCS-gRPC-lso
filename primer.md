@@ -429,8 +429,10 @@ l'étape 3, le programme détermine l'issue :
   remettre les gaz ou un ordre du LSO/de sécurité — donc il l'affiche comme "remise de gaz",
   sans jamais inventer une cause qu'il ne peut pas prouver. Seul le message du LSO de DCS peut
   nommer le décideur : `GRADE:WO` (remise de gaz ordonnée par le LSO) donne la note `WO`,
-  `GRADE:OWO` (décidée par le pilote) donne `OWO` ; sans message, la note reste `WO?`. Quand DCS
-  émet explicitement une note `GRADE:WO`, cette note termine la tentative dès que l'avion repart :
+  `GRADE:OWO` (décidée par le pilote) donne `OWO` ; sans message, la note reste `WO?`.
+  Si l'avion touche quand même le pont après cet appel, la passe est notée normalement sur son
+  approche, et la raison affichée signale l'appel. Quand DCS
+  émet l'un de ces deux messages, il termine la tentative dès que l'avion repart :
   le circuit suivant commence dans un rapport neuf, afin qu'un second waveoff ou un trap ultérieur
   ne soit jamais absorbé comme un simple doublon du premier.
 
@@ -545,7 +547,7 @@ notable du tout (étape 5) ? — mais une fois cette question réglée, le calcu
 | Très bas et dangereux à la toute dernière photo (¼ NM), ou taux de descente/gîte franchement dangereux et soutenu à ce même endroit | `C` (Cut) | 0.0 |
 | Bolter confirmé (voir étape 6), après une approche qui n'était pas dangereuse | `B` | 2.5 |
 | Bolter après une approche dangereuse (mêmes critères que la ligne `C`) | `C` (Cut) | 0.0 |
-| Remise de gaz ordonnée par le LSO de DCS (son message commence par `GRADE:WO`) | `WO` | 1.0 |
+| Remise de gaz ordonnée par le LSO de DCS (son message commence par `GRADE:WO`) | `WO` | 1.0, si les photos exigées ont été prises |
 | Remise de gaz décidée par le pilote, d'après le message de DCS (`GRADE:OWO`) | `OWO` | pas de points |
 | Remise de gaz sans message de DCS pour dire qui l'a décidée | `WO?` | pas de points |
 | Finale abandonnée avant d'être alignée sur l'axe (l'avion n'est jamais entré dans le groove) | `WO(P)` | pas de points |

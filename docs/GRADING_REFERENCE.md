@@ -78,7 +78,8 @@ historical module/MOOSE-inspired model pending validation:
 | `NC` | not counted: insufficient/invalid telemetry or unconfirmed trap | none |
 
 A hook-up deck contact (`T&G (CQ)`) keeps the measured approach grade and never receives wire or
-trap upgrades. The waveoff grades (`WO`, `OWO`, `WO?`, `WO(P)`) do not require valid gates; `OK`,
+trap upgrades. The waveoff grades (`WO`, `OWO`, `WO?`, `WO(P)`) do not require valid gates,
+but the 1.0 point of a `WO` does: with incomplete coverage the symbol stays and no point is given; `OK`,
 `(OK)`, `--`, `C` and `B` require the counted gates: 1/2 NM and 1/4 NM, plus 3/4 NM when it was
 captured after the groove entry or on a Case III straight-in.
 

@@ -355,8 +355,12 @@ Plan approuvé le 27 septembre 2026 : `docs/CASE_RECOVERY_DETECTION_PLAN_2026-09
 - **AoA cockpit par draw argument.** Ne rouvrir cette piste qu’avec un balayage empirique DCS ou une
   preuve ModelViewer pour les types concernés ; l’argument est absent du T-45 et aucune source
   primaire n’a été trouvée pour les autres.
-- **Puissance moteur et auteur du waveoff.** Maintenir hors périmètre tant que DCS n’expose pas les
-  données nécessaires. Ne pas inventer OWO/WOP à partir de la seule trajectoire.
+- **Puissance moteur.** Maintenir hors périmètre tant que DCS n’expose pas les données nécessaires.
+- **Auteur du waveoff.** Seul le LQM DCS le nomme (`WO`/`OWO`) ; ne jamais le déduire de la seule
+  trajectoire.
+- **Point du `WO` et gates manquantes — à arbitrer.** Un `WO` dont les gates comptées ne sont pas
+  toutes valides perd son point (`insufficient_gates`, `Track::finish()`), donc un avion renvoyé
+  avant 1/4 NM n’est pas traité comme un avion renvoyé après. Décider si c’est voulu.
 - **Modèle statistique de notation.** Écarté faute de corpus aligné de notes LSO humaines et traces
   DCS ; ne reprendre qu’avec une nouvelle source de vérité exploitable.
 
