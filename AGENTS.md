@@ -1409,6 +1409,12 @@ Ne jamais modifier silencieusement `.cargo/audit.toml`.
 - [CHANGES.md](CHANGES.md) : historique changelog synthétique de toutes les versions.
 - [README.md](README.md) : usage utilisateur (installation, options CLI).
 - [VSTOL.md](VSTOL.md) : spécification V/STOL AV-8B/Tarawa.
+- [notation-appontage.html](notation-appontage.html) : notice pilote illustrée de la notation
+  CATOBAR (un seul fichier hors ligne, en français) : parcours de la détection à la note, zones,
+  tailles d'écart, AoA par avion, Cut, épisodes, barème de convention, `_OK_` et six passes
+  commentées, avec les valeurs compilées. À relire, comme [primer.md](primer.md), après tout
+  changement de règle ou de valeur compilée observable par un pilote ; elle ne nomme ni
+  `lso.toml` ni ses réglages.
 
 Dans `docs/` : [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md) (administration),
 [docs/RUN_OPTIONS_NORMAL_AND_TEST.md](docs/RUN_OPTIONS_NORMAL_AND_TEST.md) (options de lancement),

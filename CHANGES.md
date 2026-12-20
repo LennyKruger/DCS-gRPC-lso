@@ -57,6 +57,10 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- Pilot guide `notation-appontage.html` (French, one offline file, embedded fonts): how a CATOBAR
+  pass is graded, from detection to the grade, with drawings of the zones, the deviation sizes,
+  the AoA bands of each aircraft, the Cut limits, the episodes, the convention table, `_OK_` and
+  six invented passes. It shows the compiled values and names no setting.
 - Settings page `tools/reglages-lso.html` (French, one offline file): explains every `lso.toml` key
   in plain words with drawings that follow the values, compares the built-in and edited rules on an
   invented Case I pass, opens an existing `lso.toml` and writes a new one. The page uses the dark
