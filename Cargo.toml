@@ -16,9 +16,13 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serenity = "0.12"
+# Semantic fingerprint of the effective tuning configuration written into every report.
+sha2 = "0.10"
 tacview = "0.2"
 thiserror = "2.0"
 time = { version = "0.3", features = ["local-offset", "formatting", "parsing"] }
+# Reads the optional `lso.toml` tuning file; parsing only, LSO never writes TOML.
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 tokio = { version = "1.2", features = [
     "rt-multi-thread",
     "macros",

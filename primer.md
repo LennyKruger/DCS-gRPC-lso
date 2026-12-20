@@ -531,6 +531,19 @@ l'axe mais trop tard pour stabiliser complètement la finale. Cet épisode est d
 raison affichée est courte : **`(OK): lineup moyen en IN CLOSE, corrigé tardivement ou
 incomplètement.`**
 
+**Et si l'écart est encore là au moment du toucher ?** Le pilote n'a alors plus le temps de
+corriger. Le programme lui laisse le bénéfice du doute : l'écart compte pour sa taille mesurée,
+ni plus ni moins, et la raison affichée le dit : **« encore présent en fin de passe, sans avoir eu
+le temps de le corriger »**.
+
+Ce choix est le premier réglage que l'on peut changer sans toucher au programme, dans le fichier
+`lso.toml` posé à côté de `lso.exe` : `benefit_of_doubt_at_touchdown = true` (bénéfice du doute,
+valeur d'origine) ou `false` (l'écart compte alors comme mal corrigé, un cran plus sévère). Le
+fichier est lu au démarrage ; il faut relancer le programme pour appliquer un changement. Une
+faute de frappe dans le fichier empêche le démarrage et indique la ligne fautive. Chaque rapport
+garde le nom et l'empreinte des réglages qui ont servi à noter la passe, pour ne jamais comparer
+sans le savoir deux passes notées avec des règles différentes.
+
 > Important à savoir : cette grille de seuils reste une règle **du projet**
 > (`PROJECT-DERIVED`, version `project-derived-v7`), pas une reconstruction certifiée de la
 > doctrine officielle de l'US Navy — le rapport et la documentation technique le rappellent

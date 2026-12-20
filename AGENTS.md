@@ -112,10 +112,14 @@ Sur le HEAD `e62506d`, qui inclut la correction de segmentation des waveoffs :
 
 Sur le working tree courant :
 
-- `cargo test --locked --no-fail-fast` : **435 réussis, 0 échec, 1 ignoré** (432 tests du
+- `cargo test --locked --no-fail-fast` : **447 réussis, 0 échec, 1 ignoré** (444 tests du
   binaire + 3 tests de provenance), branche `dev` du 20 décembre 2026 (inclut la correction de la
   mise à l'échelle près du pont, la rotation des journaux, l'absence de points pour une
-  approche à l'issue inconnue et le Cut prioritaire sur le bolter) ;
+  approche à l'issue inconnue, le Cut prioritaire sur le bolter et le fichier de réglages
+  `lso.toml`) ;
+- `lso.exe --config <essai> grade-ab .ignore` avec `benefit_of_doubt_at_touchdown = false` : sur
+  les 110 passes locales notées `OK`/`(OK)`/`--`, 23 passent de `(OK)` à `--` et aucune autre note
+  ne change ; avec une configuration égale aux valeurs compilées, aucune colonne n'est ajoutée ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe grade-ab` avant/après la correction de la mise à l'échelle près du pont, sur 192
   rapports locaux (`Weather/`, `trap_records/`) : 34 lignes changent, dont 9 symboles de note
@@ -379,6 +383,8 @@ Frontières implémentées (fichiers vérifiés présents) :
   "Persistance et atomicité" plus bas.
 - [src/metrics.rs](src/metrics.rs) : instrumentation RPC/stream/queue/IO/rendu — voir
   "Observabilité runtime" plus bas.
+- [src/config.rs](src/config.rs) : fichier de réglages optionnel [lso.toml](lso.toml) — voir
+  "Fichier de réglages" plus bas.
 - [src/draw.rs](src/draw.rs) : rendu PNG (approche + pattern), déporté en `spawn_blocking`. Le
   pattern est segmenté aux retournements approche/départ confirmés (>150 m) et aux discontinuités ;
   la branche contenant l’entrée en groove, ou le touchdown/la plus récente en fallback, conserve
@@ -840,6 +846,39 @@ VRS pour le F/A-18C, manuel Heatblur pour le F-14 (conversion `degrees=((units/1
 DisplayElectronicsUnit décompilé pour le VNAO T-45 v1.0.2 — ces tables classent la valeur AoA déjà
 calculée, elles ne la mesurent pas elles-mêmes.
 
+## Fichier de réglages
+
+[src/config.rs](src/config.rs) lit un fichier TOML optionnel une seule fois au démarrage, avant
+l'initialisation du journal : celui de l'option globale `--config <fichier>` (son absence est alors
+une erreur), sinon `lso.toml` à côté de `lso.exe`, sinon les valeurs compilées. Aucun rechargement
+à chaud. Une clé absente garde sa valeur compilée ; une clé inconnue, un mauvais type, un
+`schema_version` autre que 1 ou un `profile` invalide (1 à 64 caractères `[A-Za-z0-9 ._-]`)
+arrêtent LSO avec le chemin, la ligne et la cause sur stderr, code de sortie 2.
+
+Réglages lus (`schema_version = 1`) :
+
+| Clé | Défaut | Effet |
+|---|---|---|
+| `profile` | `default` sans fichier, `unnamed` si le fichier n'en donne pas | nom libre reporté dans les rapports |
+| `grading.catobar.corrections.benefit_of_doubt_at_touchdown` | `true` | `true` : un écart encore ouvert quand la série s'arrête (toucher) garde sa taille mesurée (`CorrectionQuality::Average`, `touchdown_ends_correction_assessment`) ; `false` : il compte comme mal corrigé (`CorrectionQuality::Poor`) |
+
+Tout autre seuil reste compilé. `CatobarGradingPolicy::from_settings` (`src/grading.rs`) part de
+`CONVENTION` et n'applique que ces réglages ; V/STOL ne lit aucun réglage. Le fichier livré
+[lso.toml](lso.toml) vaut exactement les valeurs compilées (test dédié).
+
+`EffectiveConfig` porte `schema_version`, `profile`, `source` (`compiled_defaults`/`file`),
+`sha256` et `settings`. `sha256` est le SHA-256 du JSON canonique des réglages effectifs : il ne
+dépend ni des commentaires, ni de l'ordre des clés, ni du nom de profil, et change avec toute
+valeur effective. La configuration est installée une fois pour le processus (`config::install`) ;
+chaque `Track` en prend une copie partagée dans `Track::new` et la garde jusqu'au rapport.
+`lso run` et `lso file` journalisent profil, empreinte, source et fichier au démarrage.
+
+`lso.exe grade-ab` ajoute une colonne `config <profil> (<12 premiers caractères du SHA-256>)` et
+un décompte final des notes changées quand la configuration active note autrement que les valeurs
+compilées ; sinon sa sortie est inchangée. `groove-ab` et `cadence-ab` ne lisent aucun réglage.
+
+Le réglage a été exercé sur les tests et sur les rapports locaux, jamais en mission live.
+
 ## Événements et complétude
 
 `StreamEvents` est ouvert une seule fois au niveau de la session et partagé avec toutes les tracks.
@@ -1071,7 +1110,7 @@ afin de préserver prioritairement le dernier quart de nautique et le contact. L
 modifie pas la complétude positionnelle. Seule une perte/débordement de positions dans le segment
 noté produit `BufferLimit`.
 
-SQLite : migrations additives 2–9 (`schema_migrations`), index unique partiel `recovery_id`,
+SQLite : migrations additives 2–10 (`schema_migrations`), index unique partiel `recovery_id`,
 `INSERT OR IGNORE`, base ouverte en mode WAL avec `busy_timeout` 2 s pour qu'un lecteur externe
 (page LSO du DCS Web Dashboard, qui ouvre `lso.db` directement) puisse interroger le board pendant
 une insertion. Discord seulement pour une nouvelle ligne. UCID uniquement SQLite, jamais
@@ -1093,7 +1132,9 @@ LSO du DCS Web Dashboard affiche ces colonnes telles quelles et ne retraduit `dc
 les lignes antérieures ; 9 = `ordered_case` (`I`/`II`/`III`/`indeterminate`, règle ED),
 `natops_case` (diagnostic), `night` (fenêtre NATOPS, 0/1) et `flown_approach`
 (`overhead_pattern`/`straight_in`/`unknown`), NULL pour les lignes antérieures et en V/STOL pour
-`flown_approach`. Au démarrage, chaque `ALTER TABLE` est précédé d'une inspection
+`flown_approach` ; 10 = `grading_profile` et `grading_config_sha256` (profil et empreinte de la
+configuration qui a noté la passe, voir "Fichier de réglages"), NULL pour les lignes antérieures.
+Au démarrage, chaque `ALTER TABLE` est précédé d'une inspection
 `PRAGMA table_info(passes)` ; une erreur de migration inattendue est retournée, jamais avalée comme
 une simple "colonne déjà existante". Les lignes existantes sont préservées. `points_awarded` vaut
 `true` par défaut pour les lignes historiques (une note numérique existait toujours avant ce champ)
@@ -1176,6 +1217,11 @@ Le bloc additif `recovery_case` (27 septembre 2026, absent en `--positions-only`
 évaluations complètes `at_attempt_start`/`at_groove_entry` (règle, raisons, entrées inconnues,
 diagnostic NATOPS, hypothèses, conditions dérivées), `flown_approach` (CATOBAR), `mismatch` et
 `diagnostics`. Il n'est lu par aucune règle de notation.
+
+Le bloc additif `grading_config` (20 décembre 2026, toujours présent) porte `schema_version`,
+`profile`, `source`, `sha256` et `settings` (l'arbre complet des réglages effectifs, défauts
+compris) : la configuration avec laquelle la passe a été notée. Son absence désigne un rapport
+antérieur, noté avec les valeurs compilées de son binaire.
 
 Les ajouts P0 courants sont `Grading::ApproachOnly`,
 `gate_deviations.*_quality.coverage_source = "continuous_trajectory_bracket"`,

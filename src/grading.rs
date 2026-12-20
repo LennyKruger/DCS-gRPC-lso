@@ -319,6 +319,17 @@ pub struct CatobarGradingPolicy {
 }
 
 impl CatobarGradingPolicy {
+    /// The production policy with the values of the tuning configuration (`lso.toml`,
+    /// `crate::config`) applied. With the compiled settings this is exactly `Self::default()`.
+    pub fn from_settings(settings: &crate::config::CatobarSettings) -> Self {
+        Self {
+            touchdown_ends_correction_assessment: settings
+                .corrections
+                .benefit_of_doubt_at_touchdown,
+            ..Self::CONVENTION
+        }
+    }
+
     pub const BASELINE: Self = Self {
         touchdown_ends_correction_assessment: false,
         aoa_min_episode_duration_s: 0.0,
@@ -909,6 +920,8 @@ pub fn compute_vstol_approach_grade_points(
 /// Production CASE I CATOBAR assessment. This is the only path that adds aircraft-specific AoA
 /// episodes; callers without trustworthy wind-referenced AoA should pass `false`, which keeps the
 /// episodes auditable while forcing `affects_grade = false` and zero effective severity.
+/// `Track::finish` calls the policy variant below with the track's own configuration.
+#[cfg(test)]
 pub fn compute_catobar_assessment(evidence: CatobarEvidence<'_>) -> CatobarAssessment {
     compute_catobar_assessment_with_policy(evidence, &CatobarGradingPolicy::default())
 }
@@ -1909,6 +1922,15 @@ fn episode_reason(grade: PassGrade, episode: &GradingEpisode) -> String {
     };
     let correction = match episode.correction {
         CorrectionQuality::Good => "corrigé rapidement après le pic et stabilisé",
+        // The series ended (touchdown, or the last sample of a pass with no known outcome)
+        // with the deviation still open: there was no correction to call late, only no time
+        // left for one.
+        CorrectionQuality::Average
+            if episode.correction_reason
+                == "trajectory_ended_before_correction_could_be_assessed" =>
+        {
+            "encore présent en fin de passe, sans avoir eu le temps de le corriger"
+        }
         CorrectionQuality::Average => "correction réelle après le pic, mais tardive ou incomplète",
         CorrectionQuality::Poor => "sans retour stable vers la cible après le pic",
         CorrectionQuality::NotAssessed => "conservé à titre diagnostique",
@@ -3478,9 +3500,11 @@ mod tests {
         ];
         let (grade, reason) = grade_from_gates_with_reason(&g, &trajectory, None, None);
         assert_eq!(grade, PassGrade::OkParentheses);
+        // The series ends inside the deviation: the sentence says so instead of calling a
+        // correction late that the pilot never had time to make.
         assert_eq!(
             reason,
-            "(OK): lineup léger en RAMP, correction réelle après le pic, mais tardive ou incomplète."
+            "(OK): lineup léger en RAMP, encore présent en fin de passe, sans avoir eu le temps de le corriger."
         );
         let (grade, reason) = grade_from_gates_with_reason_and_policy(
             &g,

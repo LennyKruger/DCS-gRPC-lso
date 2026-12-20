@@ -142,31 +142,31 @@ corrigés en conséquence.
 
 ### Externaliser les seuils `PROJECT-DERIVED`
 
-Le brouillon [lso.toml](lso.toml) existe, mais le binaire ne le charge pas encore.
+Le socle est en place : [lso.toml](lso.toml) est lu au démarrage (`--config`, sinon à côté de
+`lso.exe`), chaque passe garde et publie la configuration qui l'a notée, et `grade-ab` compare un
+fichier d'essai aux valeurs compilées. Un seul réglage existe :
+`benefit_of_doubt_at_touchdown`. Ce socle n'a jamais tourné en mission live : vérifier au premier
+déploiement la ligne de démarrage « grading configuration », le bloc `grading_config` d'un rapport
+et les colonnes `grading_profile`/`grading_config_sha256` de la base.
 
-Développement attendu :
+Reste à faire :
 
-- `--config <chemin>` prioritaire, sinon recherche à côté de `lso.exe`, sans hot reload initial ;
-- externaliser détection de groove, grading CATOBAR/V/STOL, Cut, tendance/correction et, dans des
-  sections avancées, outcomes/estimation de brin ;
+- externaliser, un réglage à la fois, détection de groove, grading CATOBAR/V/STOL, Cut,
+  tendance/correction et, dans des sections avancées, outcomes/estimation de brin ; les leviers
+  qui déplacent le plus de notes sur le corpus local sont la colonne des 150 derniers mètres,
+  l'AoA et les écarts encore ouverts au toucher ;
 - garder compilés les invariants de télémétrie, distances de gates, géométries, capacités mémoire,
   isolation et règles de sécurité ;
-- appliquer les défauts aux clés absentes, refuser clés inconnues, valeurs non finies et ordres
-  incohérents, et échouer clairement au démarrage ;
-- figer par `Track` la configuration effective complète et la sérialiser avec un SHA-256 sémantique
-  canonique, indépendant des commentaires, espaces et ordre TOML ;
-- faire accepter à `groove-ab` une ou plusieurs configurations pour comparer un corpus en lecture
-  seule ;
+- refuser, pour chaque nouveau réglage numérique, valeurs non finies et ordres incohérents ;
+- faire accepter à `groove-ab` une configuration dès qu'un réglage de détection de groove existe ;
 - exprimer en secondes les gardes aujourd'hui comptées en échantillons (un écart compte ou se
   referme après 2 mesures, une correction est stable après 2 mesures), avec 0,1 s par défaut, soit
   la valeur actuelle à 20 Hz. Décision du 20 décembre 2026 : ne pas changer ces valeurs ; un essai
   à 0,25 s et 0,5 s sur 110 passes locales ne déplace que 1 à 4 notes, dans les deux sens.
 
-Tests requis : absence de fichier = comportement compilé courant bit-à-bit ; configuration partielle ;
-rejet de chaque incohérence ; priorité et résolution des chemins ; hash stable et sensible à toute
-valeur effective ; snapshot immuable pendant la track ; séparation CATOBAR/V/STOL. Mettre ensuite à
-jour README, primer, AGENTS et CHANGES. Toute modification réelle de seuil devra être revalidée sur
-corpus puis en mission selon sa portée.
+Toute modification réelle de seuil devra être revalidée sur corpus (`grade-ab --config`) puis en
+mission selon sa portée. Couper `benefit_of_doubt_at_touchdown` fait passer 23 des 110 passes
+locales de `(OK)` à `--` et n'en améliore aucune.
 
 ### Calibration du grading et de la géométrie
 

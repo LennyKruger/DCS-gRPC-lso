@@ -63,6 +63,10 @@ pub struct DbPass {
     pub cause: String,
     pub secondary_causes_json: String,
     pub grading_version: String,
+    /// Name of the tuning configuration the pass was graded with (`crate::config`).
+    pub grading_profile: String,
+    /// SHA-256 of that configuration's effective settings.
+    pub grading_config_sha256: String,
     pub wire_estimation_confidence: String,
     pub grading_availability: String,
     pub assessment_scope: String,
@@ -159,6 +163,8 @@ pub struct StoredPass {
     pub fallback_source: Option<String>,
     pub arrest_evidence: Option<String>,
     pub hook_state: Option<String>,
+    pub grading_profile: Option<String>,
+    pub grading_config_sha256: Option<String>,
 }
 
 impl RecoveryDb {
@@ -263,6 +269,11 @@ impl RecoveryDb {
             ("natops_case", "TEXT"),
             ("night", "INTEGER"),
             ("flown_approach", "TEXT"),
+            // Migration 10: tuning configuration the pass was graded with (`crate::config`):
+            // its profile name and the SHA-256 of its effective settings, so a reader can
+            // tell passes graded under different settings apart. NULL for earlier rows.
+            ("grading_profile", "TEXT"),
+            ("grading_config_sha256", "TEXT"),
         ] {
             ensure_column(&conn, "passes", name, definition)?;
         }
@@ -276,7 +287,8 @@ impl RecoveryDb {
              INSERT OR IGNORE INTO schema_migrations(version) VALUES (6);
              INSERT OR IGNORE INTO schema_migrations(version) VALUES (7);
              INSERT OR IGNORE INTO schema_migrations(version) VALUES (8);
-             INSERT OR IGNORE INTO schema_migrations(version) VALUES (9);",
+             INSERT OR IGNORE INTO schema_migrations(version) VALUES (9);
+             INSERT OR IGNORE INTO schema_migrations(version) VALUES (10);",
         )?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -300,10 +312,11 @@ impl RecoveryDb {
                  max_scoring_sample_gap_ms, telemetry_health, wire_estimation_confidence, grading_availability, secondary_causes_json,
                  assessment_scope, observed_from_distance_m, missing_coverage_json, points_eligible, fallback_source,
                  arrest_evidence, hook_state, lso_notation, lso_notes, lso_notes_source,
-                 ordered_case, natops_case, night, flown_approach) \
+                 ordered_case, natops_case, night, flown_approach,
+                 grading_profile, grading_config_sha256) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
                      ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42,
-                     ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51, ?52, ?53, ?54, ?55, ?56)",
+                     ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51, ?52, ?53, ?54, ?55, ?56, ?57, ?58)",
             params![
                 &pass.timestamp,
                 &pass.pilot_name,
@@ -361,6 +374,8 @@ impl RecoveryDb {
                 &pass.natops_case,
                 pass.night,
                 &pass.flown_approach,
+                &pass.grading_profile,
+                &pass.grading_config_sha256,
             ],
         )?;
         Ok(inserted == 1)
@@ -379,7 +394,8 @@ impl RecoveryDb {
                     max_scoring_sample_gap_ms, telemetry_health, wire_estimation_confidence, grading_availability, secondary_causes_json,
                     assessment_scope, observed_from_distance_m, missing_coverage_json, points_eligible, fallback_source,
                     arrest_evidence, hook_state, lso_notation, lso_notes, lso_notes_source,
-                    ordered_case, natops_case, night, flown_approach \
+                    ordered_case, natops_case, night, flown_approach,
+                    grading_profile, grading_config_sha256 \
              FROM passes ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -448,6 +464,8 @@ impl RecoveryDb {
                 fallback_source: row.get(47)?,
                 arrest_evidence: row.get(48)?,
                 hook_state: row.get(49)?,
+                grading_profile: row.get(57)?,
+                grading_config_sha256: row.get(58)?,
             })
         })?;
         rows.collect()
@@ -520,6 +538,8 @@ mod tests {
             cause: "approach_only_outcome_unknown".to_string(),
             secondary_causes_json: "[\"hook_history_truncated\"]".to_string(),
             grading_version: "project-derived-v1".to_string(),
+            grading_profile: "default".to_string(),
+            grading_config_sha256: "a".repeat(64),
             wire_estimation_confidence: "high".to_string(),
             grading_availability: "available_approach_only".to_string(),
             assessment_scope: "full".to_string(),
@@ -556,6 +576,11 @@ mod tests {
         );
         assert_eq!(passes[0].points_awarded, Some(false));
         assert_eq!(passes[0].pass_grade, "(OK)");
+        assert_eq!(passes[0].grading_profile.as_deref(), Some("default"));
+        assert_eq!(
+            passes[0].grading_config_sha256.as_deref(),
+            Some("a".repeat(64).as_str())
+        );
         assert_eq!(passes[0].intended_spot.as_deref(), Some("7.5"));
         assert_eq!(passes[0].actual_nearest_spot.as_deref(), Some("7.5"));
         assert_eq!(passes[0].distance_to_intended_spot_m, Some(1.25));

@@ -8,6 +8,10 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- The pilot-facing reason of a deviation still open when the pass ends no longer reads
+  "correction réelle après le pic, mais tardive ou incomplète": no correction was observed, so it
+  now reads "encore présent en fin de passe, sans avoir eu le temps de le corriger"
+  (`episode_reason`, `src/grading.rs`). The grade is unchanged.
 - A CATOBAR bolter is now checked for danger first: more than 2.5° low, or a sustained 8 m/s sink
   rate or 30° bank, inside 1/4 NM grades `C` (0 points) instead of `B` (2.5 points), with the
   outcome still `Bolter`. Missing every wire no longer earned more than a trap graded `--`, and
@@ -40,6 +44,19 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- Optional settings file (`src/config.rs`, `lso.toml`): read once at start-up from the global
+  `--config <file>` flag, else `lso.toml` beside `lso.exe`, else compiled defaults; no hot
+  reload. An absent key keeps its compiled value; an unknown key, a wrong type or an unsupported
+  `schema_version` stops LSO with exit code 2. First and only setting:
+  `grading.catobar.corrections.benefit_of_doubt_at_touchdown` (default `true`, the current
+  behaviour; `false` grades a deviation still open at touchdown as poorly corrected). Each track
+  keeps the configuration it started with; reports carry it as `grading_config` (profile, source,
+  SHA-256 of the effective settings, settings) and SQLite migration 10 adds `grading_profile` and
+  `grading_config_sha256`. `lso.exe grade-ab` adds a column and a change count for a
+  configuration that grades differently from the compiled defaults: with the setting off, 23 of
+  the 110 graded local passes move from `(OK)` to `--`. The earlier `lso.toml` draft, which no
+  binary ever read, is replaced by a file that only lists supported keys. New dependencies:
+  `toml` 1, `sha2` 0.10.
 - `--log-dir <dir>` and `--log-max-files <n>` (global flags, `src/logging.rs`, `src/main.rs`):
   daily rolling UTF-8 log files `lso.YYYY-MM-DD.log` beside the console output, the oldest
   deleted beyond `n` (default 14), written from a background thread (`tracing-appender` 0.2,

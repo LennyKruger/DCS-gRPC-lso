@@ -5,7 +5,7 @@ use ultraviolet::{DRotor3, DVec3};
 
 use crate::data::{AirplaneInfo, CarrierInfo, CarrierRecovery};
 use crate::grading::{
-    compute_catobar_assessment, compute_vstol_approach_grade_points,
+    compute_catobar_assessment_with_policy, compute_vstol_approach_grade_points,
     compute_vstol_final_grade_from_points, CatobarEvidence, GradingEpisode, PassGrade, SpotGrade,
 };
 use crate::telemetry::{
@@ -898,6 +898,10 @@ pub struct Track {
     actual_nearest_spot: Option<&'static str>,
     carrier_info: &'static CarrierInfo,
     plane_info: &'static AirplaneInfo,
+    /// Tuning configuration this track started with (`crate::config`). Taken once in
+    /// `Track::new` and never replaced, so a pass is graded and reported under one
+    /// configuration from its first sample to its report.
+    grading_config: std::sync::Arc<crate::config::EffectiveConfig>,
     /// Carrier and aircraft transforms at the closest point of an arrested approach.
     min_distance_state: Option<(Transform, Transform)>,
     /// Exponentially smoothed carrier position used for approach geometry.
@@ -1927,6 +1931,8 @@ pub struct TrackResult {
     /// Additive schema-v3 audit trail for the PROJECT-DERIVED CASE I CATOBAR classifier.
     /// Empty for V/STOL and for tracks without a continuous groove trajectory.
     pub grading_episodes: Vec<GradingEpisode>,
+    /// The tuning configuration the grade above was computed with.
+    pub grading_config: std::sync::Arc<crate::config::EffectiveConfig>,
     pub spot_grade: Option<SpotGrade>,
     pub spot_distance_m: Option<f64>,
     pub intended_spot: Option<&'static str>,
@@ -1985,6 +1991,12 @@ impl Track {
             || !self.trajectory_deviations.is_empty()
     }
 
+    /// Grade this track under another configuration than the process-wide one.
+    #[cfg(test)]
+    pub(crate) fn set_grading_config(&mut self, config: crate::config::EffectiveConfig) {
+        self.grading_config = std::sync::Arc::new(config);
+    }
+
     pub fn new(
         pilot_name: impl Into<String>,
         carrier_info: &'static CarrierInfo,
@@ -2013,6 +2025,7 @@ impl Track {
             actual_nearest_spot: None,
             carrier_info,
             plane_info,
+            grading_config: crate::config::active(),
             min_distance_state: None,
             smoothed_carrier_pos: None,
             hook_observation: HookObservation {
@@ -3282,16 +3295,19 @@ impl Track {
                     Vec::new(),
                 )
             } else {
-                let assessment = compute_catobar_assessment(CatobarEvidence {
-                    grading: &grading,
-                    gates: &self.gate_deviations,
-                    trajectory: &self.trajectory_deviations,
-                    datums: &self.datums,
-                    plane_info: self.plane_info,
-                    aoa_reliable: self.wind_reference.is_some(),
-                    groove_time_secs,
-                    groove_entry_time: self.groove_entry_time,
-                });
+                let assessment = compute_catobar_assessment_with_policy(
+                    CatobarEvidence {
+                        grading: &grading,
+                        gates: &self.gate_deviations,
+                        trajectory: &self.trajectory_deviations,
+                        datums: &self.datums,
+                        plane_info: self.plane_info,
+                        aoa_reliable: self.wind_reference.is_some(),
+                        groove_time_secs,
+                        groove_entry_time: self.groove_entry_time,
+                    },
+                    &self.grading_config.catobar_policy(),
+                );
                 (
                     assessment.grade,
                     assessment.grade.points(),
@@ -3453,6 +3469,7 @@ impl Track {
             grade_points,
             grade_reason,
             grading_episodes,
+            grading_config: self.grading_config,
             spot_grade,
             spot_distance_m: self.spot_distance_m,
             intended_spot: self.carrier_info.is_vstol().then_some("7.5"),
@@ -7127,6 +7144,61 @@ mod tests {
         let result = track.finish();
         assert_eq!(result.pass_grade, PassGrade::OkParentheses);
         assert_eq!(result.trajectory_deviations.len(), 2);
+    }
+
+    #[test]
+    fn a_track_is_graded_and_reported_under_the_configuration_it_started_with() {
+        // The same pass as `trajectory_deviation_recorded_between_gates_reaches_the_final_grade`:
+        // a medium glideslope excursion the series ends inside. With the compiled defaults the
+        // pilot gets the benefit of the doubt, (OK); a configuration that switches it off
+        // (`benefit_of_doubt_at_touchdown = false`) counts the uncorrected deviation as a poor
+        // correction, `--`. Either way the result names the configuration that graded it.
+        let carrier = CarrierInfo::by_type("CVN_71").unwrap();
+        let plane = AirplaneInfo::by_type("FA-18C_hornet").unwrap();
+        let finish_under = |config: Option<crate::config::EffectiveConfig>| {
+            let mut track = Track::new("pilot", carrier, plane);
+            if let Some(config) = config {
+                track.set_grading_config(config);
+            }
+            track.gate_deviations = GateDeviations {
+                at_three_quarter_nm: Some(gate(1.0)),
+                at_half_nm: Some(gate(2.0)),
+                at_quarter_nm: Some(gate(3.0)),
+                three_quarter_quality: valid_quality(),
+                half_quality: valid_quality(),
+                quarter_quality: valid_quality(),
+                case_iii_straight_in: false,
+            };
+            track.grading = Some(Grading::Recovered {
+                cable: Some(3),
+                cable_estimated: Some(3),
+            });
+            track.trajectory_deviations = [(2.5, 700.0), (2.6, 690.0)]
+                .into_iter()
+                .map(|(timestamp_dcs, distance_m)| TrajectoryDeviation {
+                    gs_deviation_deg: 1.5,
+                    lineup_deg: 0.0,
+                    ..trajectory_point(timestamp_dcs, distance_m)
+                })
+                .collect();
+            track.finish()
+        };
+
+        let default_result = finish_under(None);
+        assert_eq!(default_result.pass_grade, PassGrade::OkParentheses);
+        assert_eq!(
+            *default_result.grading_config,
+            crate::config::EffectiveConfig::compiled()
+        );
+
+        let strict = crate::config::EffectiveConfig::from_toml_str(
+            "profile = \"strict\"\n[grading.catobar.corrections]\nbenefit_of_doubt_at_touchdown = false\n",
+        )
+        .unwrap();
+        let strict_result = finish_under(Some(strict.clone()));
+        assert_eq!(strict_result.pass_grade, PassGrade::NoGrade);
+        assert_eq!(*strict_result.grading_config, strict);
+        assert_ne!(strict.sha256, default_result.grading_config.sha256);
     }
 
     #[test]
