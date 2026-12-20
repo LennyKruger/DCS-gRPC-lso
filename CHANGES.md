@@ -8,6 +8,37 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- Documentation aligned with the production CATOBAR grader. `CatobarGradingPolicy::CONVENTION`
+  (`src/grading.rs`) has been the default since 15 September 2026: an episode's grade is read
+  from the convention table (`convention_effective_severity`: size of the peak, correction
+  quality, early or late zone) and no longer computed as "corrected level × zone weight"
+  (1.0/1.2/1.5/2.0), which only `BASELINE`/`PROTOTYPE` keep for tests and `lso grade-ab`.
+  AGENTS.md, primer.md, tasking-roadmap.md and `docs/HOW_GRADING_WORKS_PLAIN_LANGUAGE.md` still
+  described the weighted score, "no gross AoA tier" and the pre-calibration AoA bands;
+  `docs/GRADING_REFERENCE.md` still said that no automatic rule emits `_OK_` and that lineup is
+  rescaled to 100 m near the deck. AGENTS.md also now describes the `WO`, `OWO` and `WO(P)` grades,
+  a deck contact after a DCS waveoff call, and that the `WO` point needs complete coverage; its
+  header no longer copies the last commit. Session history was removed from AGENTS.md, and its
+  wire-estimate, arrest-evidence and hook-state text now matches the code (three wire methods, hook
+  transient and deck kinematics confirm an arrest). No code or grading rule changed.
+- The pilot-facing reason of a deviation still open when the pass ends no longer reads
+  "correction réelle après le pic, mais tardive ou incomplète": no correction was observed, so it
+  now reads "encore présent en fin de passe, sans avoir eu le temps de le corriger"
+  (`episode_reason`, `src/grading.rs`). The grade is unchanged.
+- A CATOBAR bolter is now checked for danger first: more than 2.5° low, or a sustained 8 m/s sink
+  rate or 30° bank, inside 1/4 NM grades `C` (0 points) instead of `B` (2.5 points), with the
+  outcome still `Bolter`. Missing every wire no longer earned more than a trap graded `--`, and
+  the same approach was already a Cut on a trap or a touch-and-go. The checks are shared through
+  `danger_cut_reason` (`src/grading.rs`). On the local reports one bolter of the 19 that carry a
+  continuous trajectory changes (6 September 2026, 2.9° low at 73 m). V/STOL is unchanged.
+- An approach whose outcome is unknown (`ApproachOnly`: the aircraft left the recording before any
+  contact, waveoff mark or geometric departure) keeps its measured grade but no longer earns
+  points, for CATOBAR and V/STOL alike: `grade_points` is absent and `points_eligible` false in
+  the JSON, `points_awarded`/`points_eligible` are 0 in SQLite, Discord and the PNG read
+  "(no points)". A crash or a disconnect on final could otherwise add points to a pilot's average.
+  `grading_availability`, `cause` and `outcome` are unchanged (`src/track.rs`). A touch-and-go
+  still earns the points of its capped grade; `docs/GRADING_REFERENCE.md` said otherwise and is
+  corrected.
 - Straight-in finals are now graded (phase 6 of
   `docs/CASE_RECOVERY_DETECTION_PLAN_2026-09-26.md`, decisions D3/D4). `CaseIIIGrooveDetector`
   (`src/track.rs`) runs beside the Case I roll-out detector, live and in replay: a continuous
@@ -26,6 +57,63 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- Settings page `tools/reglages-lso.html` (French, one offline file): explains every `lso.toml` key
+  in plain words with drawings that follow the values, compares the built-in and edited rules on an
+  invented Case I pass, opens an existing `lso.toml` and writes a new one. The page uses the dark
+  pilot-guide style and embedded fonts. The page only ever holds values that LSO accepts: sliders
+  and step buttons stop at the range and at the ordered neighbours and say why, and a typed value
+  that does not fit stays in its field until it does, so the drawings, the bench and the download
+  never go away. A file is checked whole before it replaces the settings; opening one (button or
+  drag-and-drop) or resetting everything can be undone. In Chrome and Edge the page links to the
+  LSO folder, saves `lso.toml` in place (the first replacement of a file it did not write keeps a
+  `.bak` copy) and shows whether the running LSO uses the values on screen or has to be restarted.
+  Every line of the written file recalls its built-in value in a comment. The page has no profile
+  name field: one settings file is tuned in place, and an existing `profile` line is kept as it
+  is. The drawings use an F/A-18 traced from NASA's public-domain F-18 HARV three-view and a
+  Nimitz-class deck from the CC0 "Aircraft carrier comparison.svg" on Wikimedia Commons.
+  Tests in `src/config.rs` and `src/grading.rs` check the settings contract, convention table,
+  points and aircraft AoA boundaries.
+- Status file `lso.status.json` (`src/status_file.rs`): `lso run` writes, beside the settings file
+  it read (or beside `lso.exe`), the configuration it loaded, its start time, a time refreshed
+  every 10 s and a stop mark on a clean exit, so that the settings page can tell whether LSO has
+  to be restarted. A write failure is logged once and changes nothing else.
+- Settings for AoA durations and for oscillation (`lso.toml`, defaults unchanged, no grade changes):
+  `grading.catobar.aoa.min_duration_s`, `gross_min_duration_s` (1.0 s) and `oscillation_swing_deg`
+  (1.0 degree), and `grading.catobar.corrections.oscillation_swing_deg` (0.3 degree).
+- Settings for the limits of `C` and `_OK_` (`lso.toml`, defaults unchanged, no grade changes):
+  `grading.catobar.cut` (`glideslope_low_deg`, `sink_rate_mps`, `bank_deg`) and
+  `grading.catobar.perfect` (three amplitudes and the groove-time window). The Cut limits are
+  bounded (1.5-4 degrees, 6-12 m/s, 15-45 degrees) so that a file can move them but not switch
+  them off (`CutLimits`, `PerfectLimits`, `src/grading.rs`).
+- Settings for how fast a correction must come to be good (`lso.toml`,
+  `grading.catobar.corrections.deadlines`, defaults unchanged at 3.0/2.5/1.5/0.75 s, no grade
+  changes): `start_s`, `middle_s`, `in_close_s`, `ramp_s` (`CorrectionDeadlines`,
+  `src/grading.rs`). A deadline longer than that of the zone before it stops LSO at start-up.
+- Settings for how big a deviation is (`lso.toml`, defaults unchanged, no grade changes):
+  `small_deg`, `moderate_deg` and `gross_deg` under `grading.catobar.glideslope` (0.5/1.0/2.5) and
+  `grading.catobar.lineup` (1.0/2.0/3.0), and `grading.catobar.aoa.gross_deg` (2.0). Sizes out of
+  order, out of range or not finite stop LSO at start-up. The Cut and `_OK_` limits and V/STOL do
+  not follow them (`DeviationSizes`, `src/grading.rs`; `CatobarSettings::validate`,
+  `src/config.rs`). The gates-only reason for a lineup past the moderate size now reads "well
+  outside tolerance" instead of "more than double what OK allows".
+- Setting `grading.catobar.aoa.cap_at_ok_parentheses` (`lso.toml`, default `false`, no grade
+  changes): when `true`, an angle-of-attack deviation costs at most `(OK)`, so only glideslope,
+  lineup or a Cut can give less (`aoa_capped_at_ok_parentheses`, `src/grading.rs`). Switched on,
+  12 of the 84 graded human local passes move from `--` to `(OK)` and none reaches `OK`. The
+  settings fingerprint changes with the added key.
+- Optional settings file (`src/config.rs`, `lso.toml`): read once at start-up from the global
+  `--config <file>` flag, else `lso.toml` beside `lso.exe`, else compiled defaults; no hot
+  reload. An absent key keeps its compiled value; an unknown key, a wrong type or an unsupported
+  `schema_version` stops LSO with exit code 2. First setting:
+  `grading.catobar.corrections.benefit_of_doubt_at_touchdown` (default `true`, the current
+  behaviour; `false` grades a deviation still open at touchdown as poorly corrected). Each track
+  keeps the configuration it started with; reports carry it as `grading_config` (profile, source,
+  SHA-256 of the effective settings, settings) and SQLite migration 10 adds `grading_profile` and
+  `grading_config_sha256`. `lso.exe grade-ab` adds a column and a change count for a
+  configuration that grades differently from the compiled defaults: with the setting off, 23 of
+  the 110 graded local passes move from `(OK)` to `--`. The earlier `lso.toml` draft, which no
+  binary ever read, is replaced by a file that only lists supported keys. New dependencies:
+  `toml` 1, `sha2` 0.10.
 - `--log-dir <dir>` and `--log-max-files <n>` (global flags, `src/logging.rs`, `src/main.rs`):
   daily rolling UTF-8 log files `lso.YYYY-MM-DD.log` beside the console output, the oldest
   deleted beyond `n` (default 14), written from a background thread (`tracing-appender` 0.2,

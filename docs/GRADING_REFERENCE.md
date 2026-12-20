@@ -69,8 +69,8 @@ historical module/MOOSE-inspired model pending validation:
 | `OK` | all three gates valid; `abs(GS) < 0.5 deg`, `abs(LU) < 1.0 deg` | 4.0 |
 | `(OK)` | no significant deviation; `abs(GS) >= 0.5 deg` or `abs(LU) >= 1.0 deg` | 3.0 |
 | `--` | `abs(GS) >= 1.0 deg` or `abs(LU) >= 2.0 deg` | 2.0 |
-| `C` | quarter-NM GS strictly below `-2.5 deg` | 0.0 |
-| `B` | confirmed bolter and all three gates valid | 2.5 |
+| `C` | GS strictly below `-2.5 deg` at the quarter-NM gate or on any continuous sample inside 463 m; or, on three consecutive samples inside 463 m, sink rate `>= 8.0 m/s` or bank `>= 30 deg` | 0.0 |
+| `B` | confirmed bolter, counted gates valid and none of the `C` conditions; a dangerous approach followed by a bolter is `C`, with the outcome still `Bolter` | 2.5 |
 | `WO` | DCS LSO ordered a waveoff and the aircraft never touched the deck (`OFFICIAL` symbol, `PROJECT-DERIVED` points) | 1.0 |
 | `OWO` | own waveoff named by the DCS LSO (`GRADE:OWO`), no deck contact | none |
 | `WO?` | neutral waveoff/go-around, initiator unknown (no DCS mark) | none |
@@ -78,15 +78,27 @@ historical module/MOOSE-inspired model pending validation:
 | `NC` | not counted: insufficient/invalid telemetry or unconfirmed trap | none |
 
 A hook-up deck contact (`T&G (CQ)`) keeps the measured approach grade and never receives wire or
-trap upgrades. A `WO` outcome does not require three valid gates; every other grade does.
+trap upgrades. The waveoff grades (`WO`, `OWO`, `WO?`, `WO(P)`) do not require valid gates,
+but the 1.0 point of a `WO` does: with incomplete coverage the symbol stays and no point is given; `OK`,
+`(OK)`, `--`, `C` and `B` require the counted gates: 1/2 NM and 1/4 NM, plus 3/4 NM when it was
+captured after the groove entry or on a Case III straight-in.
 
-`OFFICIAL`: `_OK_` is a documented grade symbol in NAVAIR 00-80T-104 section 11.4.1.
-`PROJECT-DERIVED`: the code reserves a five-point value for an explicit/manual `_OK_`, but no
-automatic rule emits it. The former local "wire 3 plus 15-18.99 seconds" Unicorn rule is disabled.
-Groove time and estimated wire cannot produce `_OK_`. A touch-and-go cannot receive `_OK_` or points.
+`OFFICIAL`: `_OK_` is a documented grade symbol in NAVAIR 00-80T-104 section 11.4.1, and the 15 to
+18 second groove is NAVAIR 00-80T-105 section 6.2.4.3. `PROJECT-DERIVED`: the automatic rule that
+emits it (`grade_from_gates_with_reason_and_policy`, `compute_catobar_assessment_with_policy`).
+`_OK_`, 5.0 points, is given to a pass already graded `OK` with no glideslope or lineup episode
+and no grading AoA episode, no worsening trend (0.075 deg/s) and no oscillation (two reversals of
+0.3 deg) over the last four seconds, every gate and every continuous sample within +0.4 / -0.3 deg
+of glideslope and 0.5 deg of lineup (one isolated sample is forgiven on the continuous
+trajectory, never on a gate), and a groove time of 15.0 to 18.0 s. A Case III straight-in is
+exempt from the groove-time condition. The estimated wire never takes part; the former local
+"wire 3 plus 15-18.99 seconds" Unicorn rule is disabled. A touch-and-go cannot receive `_OK_`; it
+keeps the points of its measured approach grade, capped at `OK`. An approach whose outcome is
+unknown (`approach only`) keeps its measured grade but receives no points.
 
-The three-gate table above is the historical model and still decides a pass that has no
-continuous trajectory. Since the episode grader (next section) a CATOBAR pass with a recorded
+The `OK`, `(OK)` and `--` rows of the table above are the historical three-gate model and still
+decide a pass that has no continuous trajectory (`legacy_gate_only_grade`). Since the episode
+grader (next section) a CATOBAR pass with a recorded
 groove is graded from its episodes, and AoA does grade the T-45C, the F-14 and the F/A-18C: the
 T-45C and F-14 bands were measured on the cockpit indexer on 14 September 2026
 (`docs/AOA_CALIBRATION_REVIEW_2026-09-14.md`), the F/A-18C band is documented but not yet verified.
@@ -104,7 +116,7 @@ consecutive samples back inside it. Each episode carries a size, a zone and a co
 | medium | 1.0 to 2.5 deg | 2.0 to 3.0 deg | chevron alone ("fast", "slow") | `X`, moderate |
 | large | 2.5 deg and above | 3.0 deg and above | more than 2.0 deg outside the on-speed band (`aoa_large_error_deg`) | `_X_`, gross |
 
-The glideslope thresholds are the code's (`gs_severity` in `src/grading.rs`, unchanged since the
+The glideslope thresholds are the code's (`DeviationSizes` in `src/grading.rs`, adjustable in `lso.toml`, unchanged since the
 episode grader was introduced); an earlier version of this table said 1.5 deg for gross. Lowering
 it to 1.5 was tried on the 45 recorded passes on 15 September 2026 and moved one grade
 (`docs/RECOVERY_REVIEW_2026-09-15.md`, section 8).
@@ -122,10 +134,13 @@ part of `CONVENTION`:
   deck and its sink rate under 1.5 m/s after a descent of 2 m/s or more in the preceding second.
   The DCS touchdown event arrives 0.6 to 0.9 s after the wheels; the samples in between are
   rollout and are not graded. A pass still flying over the landing point is not cut.
-- **The last 100 m are judged in height** (`near_deck_reference_distance_m`): inside 100 m a
-  glideslope or lineup deviation is sized as the angle the same height or lateral error would
-  make at 100 m, so the thresholds above become 0.87 / 1.75 / 4.4 m of height and 1.75 / 3.5 /
-  5.2 m of lineup, and a foot of height at 5 m is no longer ten degrees.
+- **The last 100 m are judged in height** (`near_deck_reference_distance_m`,
+  `near_deck_equivalent_deg`): inside 100 m a glideslope deviation is sized as the angle the same
+  height error would make at 100 m, so the thresholds above become 0.87 / 1.75 / 4.4 m of height
+  and a foot of height at 5 m is no longer ten degrees. The height error is recovered with the
+  denominator the trajectory really used, `max(x, 75 m)`. Lineup is not rescaled: the trajectory
+  already computes it against `max(x, 150 m)`, so its thresholds mean 2.6 / 5.2 / 7.9 m of
+  lateral error, constant from 150 m to touchdown.
 
 Zones by distance to the landing point: START from groove entry to 926 m, MIDDLE to 463 m, IN CLOSE
 to 150 m, RAMP the last 150 m. The correction verdict looks at what happened after the peak: good
@@ -157,7 +172,15 @@ Two scoring models exist behind `CatobarGradingPolicy` (`src/grading.rs`):
   | gross | average or poor | `--` | `--` |
 
   "Good" in this table also requires that the axis came back inside its band; a gross excursion
-  reduced to a moderate one and held there is an average correction. The three cells where the
+  reduced to a moderate one and held there is an average correction. The serialized
+  `effective_severity` is 1.0 (`OK`), 2.0 (`(OK)`) or 3.0 (`--`) plus a tenth per zone step (START
+  0.0 to RAMP 0.3): the tenth never changes the grade, it makes the later of two episodes of the
+  same grade the deciding one. `corrected_severity` and `zone_weight` are still written to each
+  episode but take no part in the convention table. A deviation still open when the series ends
+  (touchdown) reads as an average correction while
+  `grading.catobar.corrections.benefit_of_doubt_at_touchdown` is `true` (the default, `lso.toml`),
+  as a poor one when it is `false`. With `grading.catobar.aoa.cap_at_ok_parentheses = true`
+  (default `false`), an AoA episode in the `--` band is moved to the `(OK)` band. The three cells where the
   weighted ladder disagreed with the convention were: moderate with average correction in close or
   at the ramp (ladder `--`, convention `(OK)`), a little with poor correction in close or at the
   ramp (ladder `--`, convention `(OK)`), and gross with good correction at the start or middle

@@ -3,6 +3,11 @@
 //! candidate switch added cumulatively). Reuses persisted `datums` and the exact production
 //! geometry helper, exactly like `groove-ab`; it never edits the input and never affects live
 //! grading. Output is a Markdown table so it can be pasted into a review document as-is.
+//!
+//! When the active configuration (`--config <file>`, or `lso.toml` beside the executable)
+//! grades differently from the compiled defaults, one more column re-grades every report
+//! under it and a closing summary counts the grades that change, so a trial file can be
+//! judged on recorded passes before it is used live.
 
 use std::path::{Path, PathBuf};
 
@@ -317,20 +322,77 @@ pub(crate) const STEPS: [(&str, CatobarGradingPolicy); 10] = [
     ),
 ];
 
+/// The active configuration as an extra column, or `None` when it grades exactly like the
+/// compiled defaults (the `CONVENTION` column already shows that).
+fn configured_column(
+    config: &crate::config::EffectiveConfig,
+) -> Option<(String, CatobarGradingPolicy)> {
+    let policy = config.catobar_policy();
+    (policy != CatobarGradingPolicy::default()).then(|| {
+        (
+            format!("config {} ({})", config.profile, config.short_sha256()),
+            policy,
+        )
+    })
+}
+
 pub fn execute(opts: Opts) -> Result<(), crate::error::Error> {
     let files = collect_json_files(&opts.input)?;
-    println!("{}", table_header());
+    let configured = configured_column(&crate::config::active());
+    println!(
+        "{}",
+        table_header_with(configured.as_ref().map(|(label, _)| label.as_str()))
+    );
+    let mut graded = 0usize;
+    let mut changes = std::collections::BTreeMap::<(String, String), usize>::new();
     for path in files {
-        match analyze(&path, opts.episodes) {
-            Ok(Some(row)) => println!("{row}"),
+        match analyze(&path, opts.episodes, configured.as_ref()) {
+            Ok(Some(row)) => {
+                println!("{}", row.line);
+                if let Some((default_grade, configured_grade)) = row.configured {
+                    graded += 1;
+                    if default_grade != configured_grade {
+                        *changes
+                            .entry((default_grade, configured_grade))
+                            .or_default() += 1;
+                    }
+                }
+            }
             Ok(None) => eprintln!("{}: skipped (unsupported aircraft/carrier)", path.display()),
             Err(error) => eprintln!("{}: skipped ({error})", path.display()),
         }
     }
+    if let Some((label, _)) = &configured {
+        println!("\n{}", change_summary(label, graded, &changes));
+    }
     Ok(())
 }
 
+/// Closing lines of a run with a non-default configuration: how many reports it re-grades
+/// differently from the compiled defaults, one line per kind of change.
+fn change_summary(
+    label: &str,
+    graded: usize,
+    changes: &std::collections::BTreeMap<(String, String), usize>,
+) -> String {
+    let changed: usize = changes.values().sum();
+    let mut summary = format!(
+        "{label}: {changed} of {graded} reports change grade against the compiled defaults."
+    );
+    for ((default_grade, configured_grade), count) in changes {
+        summary.push_str(&format!(
+            "\n- `{default_grade}` -> `{configured_grade}`: {count}"
+        ));
+    }
+    summary
+}
+
+#[cfg(test)]
 pub(crate) fn table_header() -> String {
+    table_header_with(None)
+}
+
+fn table_header_with(configured: Option<&str>) -> String {
     let mut header = String::from("| report | type | outcome | DCS LSO | recorded |");
     let mut rule = String::from("|---|---|---|---|---|");
     for (label, _) in STEPS {
@@ -341,6 +403,10 @@ pub(crate) fn table_header() -> String {
     // (`crate::lso_notation::compare`).
     header.push_str(" DCS vs LSO (CONVENTION) |");
     rule.push_str("---|");
+    if let Some(label) = configured {
+        header.push_str(&format!(" {label} |"));
+        rule.push_str("---|");
+    }
     format!("{header}\n{rule}")
 }
 
@@ -354,6 +420,10 @@ pub(crate) fn episode_listing(
         .iter()
         .find(|(_, candidate)| candidate == policy)
         .map_or("?", |(label, _)| label);
+    labelled_episode_listing(step, assessment)
+}
+
+fn labelled_episode_listing(step: &str, assessment: &CatobarAssessment) -> String {
     let mut lines = format!("\n    {step}: {}", assessment.reason);
     for episode in &assessment.episodes {
         lines.push_str(&format!(
@@ -383,7 +453,13 @@ pub(crate) fn policy_cells(
 ) -> String {
     let mut cells = String::new();
     for (_, policy) in STEPS {
-        let assessment = grade_under(&policy);
+        cells.push_str(&policy_cell(&grade_under(&policy)));
+    }
+    cells
+}
+
+fn policy_cell(assessment: &CatobarAssessment) -> String {
+    {
         let worst = assessment
             .episodes
             .iter()
@@ -405,12 +481,22 @@ pub(crate) fn policy_cells(
                 episode.effective_severity
             )
         });
-        cells.push_str(&format!(" `{}`{detail} |", assessment.grade.label()));
+        format!(" `{}`{detail} |", assessment.grade.label())
     }
-    cells
 }
 
-fn analyze(path: &Path, list_episodes: bool) -> Result<Option<String>, crate::error::Error> {
+/// One table row, plus the grades under the compiled defaults and under the active
+/// configuration when that configuration has its own column.
+struct Row {
+    line: String,
+    configured: Option<(String, String)>,
+}
+
+fn analyze(
+    path: &Path,
+    list_episodes: bool,
+    configured: Option<&(String, CatobarGradingPolicy)>,
+) -> Result<Option<Row>, crate::error::Error> {
     let bytes = std::fs::read(path).map_err(|source| crate::error::Error::file_at(path, source))?;
     let mut input: ReportInput = serde_json::from_slice(&bytes)
         .map_err(|source| crate::error::Error::json_at(path, source))?;
@@ -499,7 +585,7 @@ fn analyze(path: &Path, list_episodes: bool) -> Result<Option<String>, crate::er
     let grading = parse_grading(&input.grading);
     let mut episode_lines = String::new();
     let mut convention: Option<CatobarAssessment> = None;
-    let cells = policy_cells(|policy| {
+    let grade_under = |policy: &CatobarGradingPolicy| {
         let mut assessment = compute_catobar_assessment_with_policy(
             CatobarEvidence {
                 grading: &grading,
@@ -519,11 +605,22 @@ fn analyze(path: &Path, list_episodes: bool) -> Result<Option<String>, crate::er
             assessment.grade,
             input.dcs_grading.as_deref(),
         );
+        assessment
+    };
+    let cells = policy_cells(|policy| {
+        let assessment = grade_under(policy);
         if list_episodes {
             episode_lines.push_str(&episode_listing(policy, &assessment));
         }
         if *policy == CatobarGradingPolicy::default() {
             convention = Some(assessment.clone());
+        }
+        assessment
+    });
+    let configured = configured.map(|(label, policy)| {
+        let assessment = grade_under(policy);
+        if list_episodes {
+            episode_lines.push_str(&labelled_episode_listing(label, &assessment));
         }
         assessment
     });
@@ -550,10 +647,59 @@ fn analyze(path: &Path, list_episodes: bool) -> Result<Option<String>, crate::er
         .and_then(|comment| crate::lso_notation::parse(comment).grade)
         .unwrap_or("none")
         .to_string();
-    Ok(Some(format!(
-        "| {report} | {} | {} | {dcs} | `{}` ({evidence_source}) |{cells} {comparison} |{episode_lines}",
+    let configured_cell = configured.as_ref().map_or(String::new(), policy_cell);
+    let line = format!(
+        "| {report} | {} | {} | {dcs} | `{}` ({evidence_source}) |{cells} {comparison} |{configured_cell}{episode_lines}",
         input.aircraft_type,
         input.outcome,
         normalized_recorded_grade(&input.pass_grade),
-    )))
+    );
+    Ok(Some(Row {
+        line,
+        configured: configured.zip(convention).map(|(configured, convention)| {
+            (
+                convention.grade.label().to_string(),
+                configured.grade.label().to_string(),
+            )
+        }),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_configuration_equal_to_the_compiled_defaults_adds_no_column() {
+        assert_eq!(
+            configured_column(&crate::config::EffectiveConfig::compiled()),
+            None
+        );
+        assert_eq!(table_header_with(None), table_header());
+    }
+
+    #[test]
+    fn a_configuration_that_grades_differently_gets_its_own_labelled_column() {
+        let config = crate::config::EffectiveConfig::from_toml_str(
+            "profile = \"strict\"\n[grading.catobar.corrections]\nbenefit_of_doubt_at_touchdown = false\n",
+        )
+        .unwrap();
+        let (label, policy) = configured_column(&config).unwrap();
+        assert_eq!(label, format!("config strict ({})", config.short_sha256()));
+        assert!(!policy.touchdown_ends_correction_assessment);
+        let header = table_header_with(Some(&label));
+        let (titles, rule) = header.split_once('\n').unwrap();
+        assert!(titles.ends_with(&format!(" {label} |")));
+        assert_eq!(titles.matches('|').count(), rule.matches('|').count());
+    }
+
+    #[test]
+    fn the_change_summary_counts_each_kind_of_grade_change() {
+        let mut changes = std::collections::BTreeMap::new();
+        changes.insert(("(OK)".to_string(), "--".to_string()), 23);
+        assert_eq!(
+            change_summary("config strict (abc)", 110, &changes),
+            "config strict (abc): 23 of 110 reports change grade against the compiled defaults.\n- `(OK)` -> `--`: 23"
+        );
+    }
 }

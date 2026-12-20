@@ -45,6 +45,8 @@ coverage/
 /releases/
 /trap sample/
 /tools/*
+# Read by a test in src/config.rs, so it must be committed.
+!/tools/reglages-lso.html
 recovery_*/
 # Weather/ keeps the committed weather snapshots only; the live run's database
 # and recorded passes written there stay local.
@@ -73,3 +75,7 @@ docs/analys-codex-justice/
 NATOPS/
 test-runs/
 jev/
+# Written while LSO runs or by the settings page when the repository folder is the LSO folder.
+/lso.status.json
+/lso.status.json.tmp
+/lso.toml.bak

@@ -25,8 +25,8 @@ cause de la livraison. Une gate ponctuelle absente peut désormais être remplac
 couverture par deux échantillons continus valides, inbound, chronologiques et espacés d'au plus
 300 ms ; sa provenance reste visible. `StreamEvents` est partagé au niveau de la session, se
 reconnecte, journalise 512 événements et laisse deux secondes de grâce aux LQM/contacts tardifs.
-Une finale reconnaissable sans issue prouvée devient `approach_only` et conserve sa note et ses
-points si sa couverture est complète ; un faux départ sans groove, gate 1/2 ou 1/4 NM ni événement
+Une finale reconnaissable sans issue prouvée devient `approach_only` et conserve sa note, sans
+points, si sa couverture est complète ; un faux départ sans groove, gate 1/2 ou 1/4 NM ni événement
 d'issue reste absent des surfaces pilote. Ces changements et les observations source invalides
 doivent encore être revalidés en mission DCS avant clôture globale du chantier.
 
@@ -142,30 +142,66 @@ corrigés en conséquence.
 
 ### Externaliser les seuils `PROJECT-DERIVED`
 
-Le brouillon [lso.toml](lso.toml) existe, mais le binaire ne le charge pas encore.
+Le socle est en place : [lso.toml](lso.toml) est lu au démarrage (`--config`, sinon à côté de
+`lso.exe`), chaque passe garde et publie la configuration qui l'a notée, et `grade-ab` compare un
+fichier d'essai aux valeurs compilées. Les réglages existants sont `corrections.benefit_of_doubt_at_touchdown`,
+`aoa.cap_at_ok_parentheses` (éteint par défaut), les tailles d'écart de pente et de lineup
+(`small_deg`/`moderate_deg`/`gross_deg`), `aoa.gross_deg`, les quatre délais de correction
+(`corrections.deadlines`), les limites du Cut et de `_OK_` (`cut`, `perfect`), les durées minimales
+d'AoA et les amplitudes d'oscillation. Ce socle n'a jamais tourné en mission live : vérifier au premier
+déploiement la ligne de démarrage « grading configuration », le bloc `grading_config` d'un rapport
+et les colonnes `grading_profile`/`grading_config_sha256` de la base.
 
-Développement attendu :
+Reste à faire :
 
-- `--config <chemin>` prioritaire, sinon recherche à côté de `lso.exe`, sans hot reload initial ;
-- externaliser détection de groove, grading CATOBAR/V/STOL, Cut, tendance/correction et, dans des
-  sections avancées, outcomes/estimation de brin ;
+- externaliser, par petits lots et seulement si un besoin apparaît, détection de groove,
+  grading V/STOL, seuil de tendance et, dans des sections avancées, outcomes/estimation de brin ; les leviers
+  qui déplacent le plus de notes sur le corpus local sont la colonne des 150 derniers mètres,
+  l'AoA et les écarts encore ouverts au toucher ;
 - garder compilés les invariants de télémétrie, distances de gates, géométries, capacités mémoire,
   isolation et règles de sécurité ;
-- appliquer les défauts aux clés absentes, refuser clés inconnues, valeurs non finies et ordres
-  incohérents, et échouer clairement au démarrage ;
-- figer par `Track` la configuration effective complète et la sérialiser avec un SHA-256 sémantique
-  canonique, indépendant des commentaires, espaces et ordre TOML ;
-- faire accepter à `groove-ab` une ou plusieurs configurations pour comparer un corpus en lecture
-  seule.
+- recueillir les retours des pilotes sur la page de réglages
+  ([tools/reglages-lso.html](tools/reglages-lso.html)) ;
+- essayer la page sur le dossier de production dans Chrome ou Edge : relier le dossier, enregistrer,
+  relancer LSO et vérifier que l'état passe de « Relance LSO » à « LSO utilise ces réglages ». Le
+  sélecteur de dossier du navigateur et l'écriture dans un vrai dossier n'ont pas pu être
+  automatisés, et le témoin `lso.status.json` n'a pas tourné avec le script de lancement de
+  production ;
+- refuser, pour chaque nouveau réglage numérique, valeurs non finies et ordres incohérents ;
+- faire accepter à `groove-ab` une configuration dès qu'un réglage de détection de groove existe ;
+- exprimer en secondes les gardes aujourd'hui comptées en échantillons (un écart compte ou se
+  referme après 2 mesures, une correction est stable après 2 mesures), avec 0,1 s par défaut, soit
+  la valeur actuelle à 20 Hz. Décision du 20 décembre 2026 : ne pas changer ces valeurs ; un essai
+  à 0,25 s et 0,5 s sur 110 passes locales ne déplace que 1 à 4 notes, dans les deux sens.
 
-Tests requis : absence de fichier = comportement compilé courant bit-à-bit ; configuration partielle ;
-rejet de chaque incohérence ; priorité et résolution des chemins ; hash stable et sensible à toute
-valeur effective ; snapshot immuable pendant la track ; séparation CATOBAR/V/STOL. Mettre ensuite à
-jour README, primer, AGENTS et CHANGES. Toute modification réelle de seuil devra être revalidée sur
-corpus puis en mission selon sa portée.
+Toute modification réelle de seuil devra être revalidée sur corpus (`grade-ab --config`) puis en
+mission selon sa portée. Couper `benefit_of_doubt_at_touchdown` fait passer 23 des 110 passes
+locales de `(OK)` à `--` et n'en améliore aucune. Ces 110 passes comptent 26 passes IA ; sur les
+84 passes humaines, couper ce réglage en fait baisser 23, et allumer `cap_at_ok_parentheses` en fait
+monter 12 de `--` à `(OK)` (1 `OK`, 63 `(OK)`, 20 `--`). Filtrer les passes par `pilot_kind` avant
+toute calibration. Les deux tiers des passes humaines viennent d'un seul pilote.
+
+Décision ouverte : allumer ou non `cap_at_ok_parentheses` en production. Le commentaire AoA du LSO
+DCS ne peut pas trancher : il n'existe qu'au début de l'approche (`X`) et, sur 19 passes humaines
+comparables, il va dans le même sens que LSO 6 fois et dans le sens opposé 7 fois. Un interrupteur
+« petit écart RAMP reste `OK` » a été essayé et écarté pour l'instant : 3 passes changées.
+
+Effet mesuré des tailles d'écart sur les 84 passes humaines (aujourd'hui 1 `OK`, 51 `(OK)`,
+32 `--`) : pente élargie de 20 % → 2/51/31 ; lineup élargi de 20 % → 2/56/26 ; les deux → 3/56/25 ;
+`aoa.gross_deg = 3.0` → 1/60/23 ; les trois → 3/66/15. Délais de correction allongés de moitié ou doublés → 3/52/29 ; sans limite de
+délai → 4/51/29 ; divisés par deux → 1/46/37. Aucune valeur n'est retenue.
+
+Limites du Cut, sur les mêmes sessions humaines (2 `C` aujourd'hui) : pente basse à 2,0° → 4 `C`, à
+1,5° → 8 ; sink rate à 6 m/s → 15 ; gîte à 15° → 2 ; toutes au plus souple → 0. Élargir `_OK_` au
+maximum n'en crée aucun : un écart noté l'exclut avant. Seules 10 des 84 passes humaines ont un
+groove de 15 à 18 s (médiane 20 s, 55 au-dessus de 18 s) : à regarder avant de juger `_OK_`.
 
 ### Calibration du grading et de la géométrie
 
+- **Cut prioritaire sur le bolter — à revalider live.** Depuis le 20 décembre 2026 un bolter
+  CATOBAR précédé d'une approche dangereuse (mêmes trois critères que le Cut) est noté `C`,
+  0 point, au lieu de `B`. Vérifié par tests et sur un rapport enregistré ; reste à observer en
+  mission, sur les surfaces pilote, une issue `Bolter` portant la note `C`.
 - **Lineup et pente près du pont — correction du 26 octobre 2026 à revalider live.** La
   référence lineup de 150 m (12 septembre) et la mise à l'échelle à 100 m de la politique
   `CONVENTION` (16 septembre) se doublaient : l'erreur latérale était divisée par `150/x` dans les
@@ -181,14 +217,15 @@ corpus puis en mission selon sa portée.
   `< −2,5°`, taux de chute `>= 8 m/s` et gîte `>= 30°` coupent). Décider, avec un corpus noté par
   LSO humain, si les bandes lineup du RAMP doivent se resserrer (option A : 1,75/3,5/5,2 m à
   100 m) et si un « landed right/left in the wires » gross doit devenir un Cut.
-- **Classificateur CASE I CATOBAR v7.** Confronter les zones START/MIDDLE/IN_CLOSE/RAMP, leurs
-  poids 1,0/1,2/1,5/2,0, les bandes GS/lineup/AoA, les délais post-pic 3,0/2,5/1,5/0,75 s, la
-  stabilisation sur deux samples, l'erreur AoA normalisée à OnSpeed, la tendance 4 s à 0,075°/s
-  et l'oscillation 2×0,3° à des
+- **Classificateur CATOBAR v7.** Confronter les zones START/MIDDLE/IN CLOSE/RAMP et leur partage
+  tôt/tard, les huit lignes de la table de convention (`convention_effective_severity`), les
+  bandes GS/lineup/AoA dont le palier AoA « gros » à 2,0° tenu 1,0 s, la persistance AoA de 1,0 s,
+  les délais post-pic 3,0/2,5/1,5/0,75 s, la stabilisation sur deux samples, l'erreur AoA
+  normalisée à OnSpeed, la tendance 4 s à 0,075°/s et l'oscillation 2×0,3° (2×1,0° en AoA) à des
   appréciations synchronisées de LSO humains sur F/A-18C, F-14 et T-45. Chercher explicitement les
   corrections récompensées à tort, les épisodes séparés par un bref retour dans la bande neutre,
-  les surcorrections passant par zéro et les égalités entre axes/zones. Aucun coefficient ni seuil
-  de cette version, y compris la remise de gravité -1/0/+1, n'est validé opérationnellement.
+  les surcorrections passant par zéro et les égalités entre axes/zones. Aucune case de la table ni
+  aucun seuil de cette version n'est validé opérationnellement.
 - **Temps de groove et `_OK_`.** Les corpus disponibles donnent des durées tantôt sous 15 s, tantôt
   au-dessus de 18 s, et aucun `_OK_` live. Déterminer si l’entrée physique par roll-out, la géométrie du
   pattern, le type avion ou la fenêtre 15–18 s expliquent cet échec. La fenêtre est `OFFICIAL`, la
@@ -346,8 +383,12 @@ Plan approuvé le 27 septembre 2026 : `docs/CASE_RECOVERY_DETECTION_PLAN_2026-09
 - **AoA cockpit par draw argument.** Ne rouvrir cette piste qu’avec un balayage empirique DCS ou une
   preuve ModelViewer pour les types concernés ; l’argument est absent du T-45 et aucune source
   primaire n’a été trouvée pour les autres.
-- **Puissance moteur et auteur du waveoff.** Maintenir hors périmètre tant que DCS n’expose pas les
-  données nécessaires. Ne pas inventer OWO/WOP à partir de la seule trajectoire.
+- **Puissance moteur.** Maintenir hors périmètre tant que DCS n’expose pas les données nécessaires.
+- **Auteur du waveoff.** Seul le LQM DCS le nomme (`WO`/`OWO`) ; ne jamais le déduire de la seule
+  trajectoire.
+- **Point du `WO` et gates manquantes — à arbitrer.** Un `WO` dont les gates comptées ne sont pas
+  toutes valides perd son point (`insufficient_gates`, `Track::finish()`), donc un avion renvoyé
+  avant 1/4 NM n’est pas traité comme un avion renvoyé après. Décider si c’est voulu.
 - **Modèle statistique de notation.** Écarté faute de corpus aligné de notes LSO humaines et traces
   DCS ; ne reprendre qu’avec une nouvelle source de vérité exploitable.
 

@@ -97,6 +97,13 @@ Common examples:
 # newest 14 kept by default; --log-max-files changes that). The console output is unchanged.
 .\lso.exe --log-dir C:\LSO\logs run -o C:\LSO\recordings
 
+# Grade with a settings file other than the lso.toml beside lso.exe
+.\lso.exe --config C:\LSO\essai.toml run -o C:\LSO\recordings
+
+# Try a settings file on already-recorded JSON reports without changing them: one more column
+# and a count of the grades that would change
+.\lso.exe --config C:\LSO\essai.toml grade-ab C:\LSO\recordings
+
 # Regenerate an approach PNG from an LSO-created ACMI file
 .\lso.exe file C:\LSO\recordings\LSO-20260825-031018-Pilot.zip.acmi
 
@@ -128,6 +135,22 @@ more than `--log-max-files` exist; the writer runs on its own thread and drops l
 than stalling telemetry if the disk cannot keep up. An unwritable directory or
 `--log-max-files 0` stops LSO at start-up with exit code 2. Prefer it to piping the console
 through `Tee-Object`, which never rotates and writes UTF-16 on Windows PowerShell.
+
+`lso.toml` is an optional settings file, read once at start-up: the file named by `--config`,
+else `lso.toml` beside `lso.exe`, else the built-in values. A key left out keeps its built-in
+value; an unknown key or a wrong value stops LSO at start-up with the file, line and reason
+(exit code 2), so a typo never silently grades with other settings. The shipped
+[lso.toml](lso.toml) lists every supported key with its built-in value. Each report records the
+settings it was graded with (`grading_config`: profile name and SHA-256 of the effective
+settings), and so does `lso.db` (`grading_profile`, `grading_config_sha256`). Restart LSO to
+apply a change.
+
+[tools/reglages-lso.html](tools/reglages-lso.html) (in French) edits these settings in a browser,
+offline: it explains each one, previews its effect on an invented pass and writes the `lso.toml`.
+In Chrome or Edge, link it to the folder that holds `lso.toml`: it then saves the file in place
+and shows whether the running LSO uses these values or must be restarted. It learns this from
+`lso.status.json`, which `lso run` writes beside the settings file (the configuration it loaded,
+its start time and a time refreshed every 10 seconds). Other browsers open and download the file.
 
 Use `lso.exe --help` and `lso.exe run --help` for the complete generated CLI reference.
 With `--no-acmi`, the TacView writer and ACMI-only metadata/unit RPCs are not started; live grading,

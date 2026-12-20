@@ -1,0 +1,2201 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Réglages de la note d’appontage · DCS-gRPC-lso</title>
+<style>
+:root{
+ color-scheme:dark;
+ --ink:#eaf5fa;--muted:#b0c2cf;--blue:#65dcff;--mint:#7ef9d8;--line:#305467;
+ --paper:#06131f;--panel:#0b2333;--pale:#133448;--deep:#04111c;--navy:#071925;
+ --target:#9ddfcd;--small:#f9dd82;--medium:#ffac72;--large:#f38c90;
+ --lenient:#7ef9d8;--strict:#ffc2cb;--warn:#ffd98a;
+ --bar-height:106px;--thumb:22px;
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:calc(var(--bar-height) + 12px)}
+body{margin:0;background:radial-gradient(ellipse at top left,#102c41,transparent 65rem),var(--paper);color:var(--ink);font:16px/1.5 Manrope,"Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums;font-variant-ligatures:none}
+h1,h2,h3,p,figure,fieldset,ul,ol{margin:0}
+h1,h2,h3{line-height:1.25;text-wrap:balance}
+h1,h2,.brand,.kicker,nav,button{font-family:Orbitron,"Segoe UI",sans-serif}
+h1{font-size:clamp(32px,3.8vw,56px);font-weight:800;text-transform:uppercase;max-width:18ch;line-height:1.12;letter-spacing:-.03em}
+h2{font-size:clamp(24px,2.4vw,34px);letter-spacing:-.02em}
+h3{font-size:16px;font-weight:750}
+p{max-width:68ch;text-wrap:pretty}
+a{color:var(--blue);text-underline-offset:.2em}
+[hidden]{display:none!important}
+.muted{color:var(--muted)}
+.sr{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+code{font-family:Consolas,"Courier New",monospace;font-size:.93em;overflow-wrap:anywhere}
+
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid #487280;background:#123b48;color:var(--mint);border-radius:0;padding:8px 14px;font-weight:600;font-size:12px;letter-spacing:.025em;min-height:44px}
+button:hover{background:#195366;color:#fff;border-color:var(--mint)}
+button.main{background:var(--mint);border-color:var(--mint);color:#082a32}
+button.main:hover{background:#b7ffeb;color:#082a32}
+button:disabled,button:disabled:hover,button[aria-disabled=true],button[aria-disabled=true]:hover{cursor:not-allowed;color:#8ea3ae;border-color:#3a525d;background:#1a2f3c}
+button.link{border:0;background:none;padding:2px 0;min-height:32px;color:var(--blue);text-decoration:underline;text-underline-offset:3px;font:400 13px Manrope,"Segoe UI",sans-serif;letter-spacing:0}
+button.link:hover{background:none;color:#fff}
+:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
+select,input[type=text]{background:var(--deep);color:var(--ink);border:1px solid #5b8295;border-radius:0;min-height:44px;padding:6px 8px;min-width:0}
+
+/* ---------- Header ---------- */
+.skip{position:fixed;left:8px;top:-100px;z-index:50;background:var(--navy);padding:12px}
+.skip:focus{top:8px}
+header.bar{position:sticky;top:0;z-index:10;background:#081b2a;border-bottom:1px solid var(--line)}
+.bar .in,nav{max-width:1480px;margin:auto}
+.bar .in{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:7px clamp(16px,3vw,40px)}
+.brand{display:inline-flex;align-items:center;gap:8px;color:var(--ink);font-weight:750;text-decoration:none}
+.brand svg{display:block;width:37px;height:auto;background:#dceff5;padding:2px}
+#count{margin-left:auto;color:var(--muted);font-size:14px;text-decoration:none;padding:6px 0}
+#count.some{color:var(--blue);text-decoration:underline}
+/* What the folder of LSO holds, next to what the page shows. */
+#pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);padding:5px 10px;color:var(--muted);font-size:13px;font-weight:650;text-decoration:none;white-space:nowrap}
+#pill i{width:9px;height:9px;border-radius:50%;background:currentColor}
+#pill.ok,.lso .state.ok{color:var(--mint)}
+#pill.warn,.lso .state.warn{color:var(--warn)}
+#pill.ok,#pill.warn{border-color:currentColor}
+#commands{display:flex;gap:6px}
+#menu{display:none}
+nav{display:flex;overflow-x:auto;padding:0 clamp(16px,3vw,40px);scrollbar-width:thin}
+nav a{position:relative;color:#c2d2dd;text-decoration:none;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;padding:12px 11px;border-right:1px solid var(--line);border-bottom:3px solid transparent}
+nav a:hover,nav a[aria-current]{background:var(--pale);color:#fff;border-bottom-color:var(--mint)}
+nav a.mod::after{content:"";position:absolute;top:7px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--blue)}
+
+/* ---------- Page ---------- */
+.page{max-width:1480px;margin:auto;padding:34px clamp(16px,3vw,40px) 90px;display:grid;grid-template-columns:minmax(0,1fr) minmax(330px,370px);gap:30px;align-items:start}
+.intro{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,370px);align-items:end;gap:28px;border-bottom:1px solid var(--line);padding-bottom:28px}
+.intro h1{margin:8px 0 12px}
+.kicker{color:var(--mint);font-size:12px;font-weight:700;letter-spacing:.09em;text-transform:uppercase}
+.lso,aside,main section{border:1px solid var(--line);background:linear-gradient(145deg,#0b2132,var(--navy));box-shadow:0 12px 40px #0002}
+.lso{display:grid;gap:8px;padding:18px;border-top:2px solid var(--mint)}
+.lso h2{font:750 16px/1.3 Manrope,"Segoe UI",sans-serif;letter-spacing:0;color:var(--mint)}
+.lso .state{display:flex;align-items:baseline;gap:9px;font-size:17px;font-weight:750;color:var(--ink)}
+.lso .state::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:currentColor}
+.lso p{font-size:14px;color:var(--muted)}
+/* Room for the longest message: a change of status never moves the settings below. */
+.lso #lso-detail{min-height:7.5em}
+.lso .where{font-size:13px;min-height:1.5em;overflow-wrap:anywhere}
+.lso .acts{min-height:44px}
+main{display:grid;gap:24px;min-width:0}
+main section{display:grid;gap:14px;min-width:0;padding:clamp(16px,2.2vw,30px)}
+.measured{border-left:3px solid var(--mint);background:#102e3c;padding:11px 15px;font-size:15px;max-width:none}
+.measured b{color:var(--mint)}
+.cap{font-size:14px;color:var(--muted);max-width:none}
+
+/* ---------- Drawings: a light plate that follows the settings ---------- */
+figure{min-width:0;background:#eaf2f6;color:#112c42;--ink:#112c42;--navy:#092943;--muted:#486176;--t:#075a48;--sea:#b9d3e4}
+figure svg{display:block;width:100%;height:auto}
+svg text{font-family:Manrope,"Segoe UI",Arial,sans-serif;fill:var(--ink);font-size:15px}
+svg .fine{font-size:13px;fill:var(--muted)}
+svg .b{font-weight:650}
+figcaption{font-size:14px;padding:8px 12px 10px;border-top:1px solid #c9d8e0}
+.draw-parts{display:flex;flex-wrap:wrap;align-items:flex-start;gap:3px}
+.draw-parts svg{flex:1 1 175px;min-width:0;width:0}
+.swatch{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:7px;vertical-align:-1px}
+.pick{display:flex;flex-wrap:wrap;gap:6px}
+figure .pick{padding:10px 12px 0}
+.pick button{padding:4px 11px;min-height:40px;font-size:11px}
+.pick button[aria-pressed=true]{color:#082c35;background:var(--mint);border-color:var(--mint)}
+@media (min-width:821px) and (min-height:760px){
+ /* The drawing stays in view while the settings below it are moved. */
+ figure{position:sticky;top:calc(var(--bar-height) + 8px);z-index:2;box-shadow:0 16px 18px -14px #000}
+ .ctl :is(label,h3,input,button){scroll-margin-top:calc(var(--fig,0px) + 24px)}
+}
+
+/* ---------- One setting ---------- */
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,46%);gap:2px 20px;padding:15px 6px 9px;border-top:1px solid var(--line);border-left:3px solid transparent;padding-left:13px}
+.ctl.changed{border-left-color:var(--blue);background:#102a3b}
+.ctl label,.ctl h3{font-weight:750;font-size:16px}
+.ctl .what p{font-size:15px;color:var(--muted);margin-top:4px}
+.set{display:grid;gap:4px;align-content:start;min-width:0}
+.set .row{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.stepper{display:flex;align-items:stretch}
+.stepper button{min-width:44px;padding:0;font:700 20px/1 Manrope,"Segoe UI",sans-serif}
+.stepper .field{display:flex;align-items:center;background:var(--deep);border-block:1px solid #5b8295;padding-right:10px}
+.stepper .field:focus-within{outline:3px solid var(--mint);outline-offset:2px}
+.stepper input{width:76px;border:0;background:none;text-align:right;outline:0;padding-right:5px}
+.stepper .unit{color:var(--muted);font-size:14px;min-width:1.6em}
+.stepper input[aria-invalid=true]{color:var(--warn)}
+.status{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;margin-left:auto}
+.tag{font-size:13px;font-weight:650}
+.tag.lenient{color:var(--lenient)}.tag.strict{color:var(--strict)}.tag.same{color:var(--muted);font-weight:400}
+.back.off{visibility:hidden}
+.ends{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
+.hint{font-size:13.5px;line-height:1.4;min-height:1.4em;color:var(--warn);max-width:none}
+.ctl .hint{grid-column:1/-1;text-align:right}
+.choice{display:grid;gap:8px}
+.choice label{font-weight:400;font-size:15px;display:flex;gap:9px;align-items:flex-start;min-height:44px;border:1px solid var(--line);padding:9px 12px;background:var(--panel);cursor:pointer}
+.choice label:has(:checked){border-color:var(--blue);background:var(--pale)}
+.choice input{margin:5px 0 0;accent-color:var(--mint)}
+
+/* Slider: the lit part of the track is what the neighbouring settings allow. */
+.slide{position:relative;height:34px;--def:0}
+.slide input{-webkit-appearance:none;appearance:none;position:relative;z-index:1;display:block;width:100%;height:34px;margin:0;background:none;cursor:pointer;--a:0px;--b:100%;
+ --track:linear-gradient(to right,transparent 0 var(--a),#5d8ea3 var(--a) var(--b),transparent var(--b) 100%),repeating-linear-gradient(135deg,#2b4250 0 3px,#14242f 3px 6px)}
+.slide input::-webkit-slider-runnable-track{height:8px;background:var(--track)}
+.slide input::-moz-range-track{height:8px;background:var(--track)}
+.slide input::-webkit-slider-thumb{-webkit-appearance:none;width:var(--thumb);height:var(--thumb);margin-top:-7px;border-radius:50%;background:var(--mint);border:3px solid var(--deep);box-shadow:0 0 0 1px var(--mint)}
+.slide input::-moz-range-thumb{box-sizing:border-box;width:var(--thumb);height:var(--thumb);border-radius:50%;background:var(--mint);border:3px solid var(--deep);box-shadow:0 0 0 1px var(--mint)}
+.slide .origin{position:absolute;top:3px;bottom:3px;width:2px;margin-left:-1px;left:calc(var(--thumb)/2 + (100% - var(--thumb))*var(--def));background:#d7e6ee;opacity:.75;pointer-events:none}
+.legend{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;vertical-align:-2px;margin-right:6px}
+.legend .k-origin{width:2px;height:14px;background:#d7e6ee}
+.legend .k-free{width:22px;height:8px;background:#5d8ea3}
+.legend .k-blocked{width:22px;height:8px;background:repeating-linear-gradient(135deg,#2b4250 0 3px,#14242f 3px 6px)}
+
+/* ---------- Your file ---------- */
+#changes{list-style:none;padding:0;display:grid;border-bottom:1px solid var(--line)}
+#changes li{display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px;padding:6px 0;border-top:1px solid var(--line);font-size:15px}
+#changes a{flex:1 1 240px;color:var(--ink)}
+#changes .delta{white-space:nowrap}
+#changes .delta s{color:var(--muted)}
+ol{padding-left:22px;display:grid;gap:8px;max-width:68ch}
+.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+pre{margin:0;background:var(--deep);color:#cbf5e9;border:1px solid var(--line);padding:16px;overflow:auto;max-height:420px;font:13.5px/1.65 Consolas,"Courier New",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* ---------- Bench ---------- */
+aside{position:sticky;top:calc(var(--bar-height) + 12px);max-height:calc(100dvh - var(--bar-height) - 24px);overflow:auto;scroll-padding:95px;scrollbar-width:thin;padding:16px;display:grid;gap:12px;color:#e9f1f7}
+aside h2{font-size:21px;color:#fff}
+aside p{font-size:14px;color:var(--muted)}
+aside select{width:100%;font-size:14px;padding:5px 6px}
+aside label{display:grid;gap:4px;font-size:14px}
+aside fieldset{border:0;border-top:1px solid #2b4a64;padding:10px 0 0;display:grid;gap:6px;min-width:0}
+aside legend{font-weight:750;color:#eef7fb}
+aside .row{display:flex;justify-content:space-between;gap:10px;font-size:15px}
+aside .two{display:grid;grid-template-columns:1fr;gap:8px}
+aside .hold{display:grid;gap:6px}
+aside input[type=range]{width:100%;margin:0;min-height:34px;accent-color:var(--mint);cursor:pointer}
+.notes{display:grid;grid-template-columns:1fr 1fr;gap:10px;position:sticky;top:-16px;background:#0b2132;padding:6px 0;z-index:1}
+.note{padding:8px 12px;color:#102a40;background:#e9f1f7}
+.note b{display:block;font:700 26px/1.2 Orbitron,sans-serif;letter-spacing:-.02em;white-space:nowrap}
+.note span{font-size:13px}
+.note.g0{background:var(--target)}.note.g1{background:var(--small)}.note.g2{background:var(--medium)}.note.g3{background:var(--large)}
+aside .why{color:#fff;font-size:15px}
+aside .same{color:var(--muted)}aside .differs{color:var(--mint);font-weight:650}
+
+/* ---------- Messages that do not move the page ---------- */
+#toast{position:fixed;left:16px;bottom:16px;z-index:30;display:flex;gap:12px;align-items:center;max-width:min(620px,calc(100vw - 32px));background:#102e3c;border:1px solid var(--mint);border-left-width:4px;padding:10px 12px;box-shadow:0 12px 40px #000a;font-size:15px}
+#toast.error{border-color:#ffaab6;background:#3a2530}
+#toast p{flex:1;max-width:none}
+#toast button{min-height:36px;padding:4px 10px;white-space:nowrap}
+body.dropping::after{content:"Dépose ton fichier lso.toml ici";position:fixed;inset:12px;z-index:40;display:grid;place-items:center;border:3px dashed var(--mint);background:#06131fe6;color:var(--mint);font:700 clamp(18px,3vw,28px) Orbitron,sans-serif;text-align:center}
+
+@media (max-width:1080px){
+ .page{grid-template-columns:minmax(0,1fr);max-width:860px}
+ aside{position:static;max-height:none;overflow:visible}
+ aside .notes{top:var(--bar-height)}
+ aside .two{grid-template-columns:1fr 1fr}
+ aside :is(button,input,select){scroll-margin-top:100px}
+ .intro{grid-template-columns:minmax(0,1fr) minmax(220px,32%)}
+}
+@media (max-width:820px){
+ #menu{display:block}
+ #commands,#nav{display:none}
+ .bar.expanded #commands,.bar.expanded #nav{display:flex;flex-wrap:wrap}
+ #commands{width:100%}#commands button{flex:1 1 130px}
+ #nav a{flex:1 0 25%;min-height:44px;text-align:center;border-top:1px solid var(--line)}
+ .bar.expanded{max-height:80dvh;overflow:auto}
+ .bar .in{gap:6px 10px}
+ #count{font-size:12px}
+ .bar.linked #count{display:none}
+}
+@media (max-width:620px){
+ .page{padding:20px 12px 50px;gap:18px}
+ .intro,.ctl{grid-template-columns:minmax(0,1fr)}
+ .intro{gap:16px;padding-bottom:18px}
+ .brand{font-size:12px}.brand svg{width:26px}.bar .in{padding-inline:10px}
+ #menu{padding-inline:9px}
+ .fan text,.aoa-chart text,.time-chart text{font-size:26px}
+ .time-chart .fine{font-size:23px}
+ .draw-parts:not(.perfect-parts){justify-content:center}.draw-parts:not(.perfect-parts) svg{flex:0 0 220px}.perfect-parts svg{flex-basis:240px}
+ .ctl .what{margin-bottom:8px}.ctl .hint{text-align:left}.status{margin-left:0}
+ .pick button,aside input[type=range]{min-height:44px}
+ aside .two{grid-template-columns:1fr}
+ #toast{left:8px;right:8px;bottom:8px}
+}
+@media (max-height:520px){aside{position:static;max-height:none}.bar.expanded{max-height:70dvh}}
+/* Copyright 2019 The Manrope Project Authors (https://github.com/googlefonts/manrope)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+ */@font-face{font-family:'manrope';font-style:normal;font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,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) format('woff2')}
+/* Copyright 2018 The Orbitron Project Authors (https://github.com/theleagueof/orbitron)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+ */@font-face{font-family:'orbitron';font-style:normal;font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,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) format('woff2')}
+</style>
+</head>
+<body>
+<a class="skip" href="#hauteur">Aller aux réglages</a>
+<header class="bar">
+ <div class="in">
+  <a class="brand" href="#accueil" aria-label="DCS-gRPC-lso, accueil"><svg viewBox="0 0 50 32" aria-hidden="true"><path fill="#125997" d="M1 7H17L21 12H5ZM6 14H19L21 19H10ZM49 7H33L29 12H45ZM44 14H31L29 19H40Z"/><path fill="#112c42" d="M25 0 32 22 25 18 18 22ZM22 23H28L25 31Z"/></svg>DCS-gRPC-lso</a>
+  <a id="count" href="#fichier"></a>
+  <a id="pill" href="#lso" hidden><i></i><span></span></a>
+  <button id="menu" aria-expanded="false" aria-controls="commands nav">Menu</button>
+  <div id="commands">
+   <button id="open">Ouvrir un fichier</button>
+   <button id="reset">Tout remettre d’origine</button>
+   <button id="link" class="main" hidden>Relier le dossier de LSO</button>
+   <button id="save" class="main">Télécharger lso.toml</button>
+  </div>
+  <input id="file" type="file" accept=".toml" hidden>
+ </div>
+ <nav id="nav" aria-label="Sections"></nav>
+</header>
+<div class="page">
+ <div class="intro" id="accueil" role="region" aria-labelledby="titre">
+  <div><p class="kicker">Notation CATOBAR · F/A-18C, F-14 et T-45</p>
+  <h1 id="titre">Régler la note d’appontage</h1>
+  <p>Choisis un seuil, essaie une passe dans le <a href="#bench">banc d’essai</a>, puis enregistre <code>lso.toml</code>. LSO lit ce fichier une seule fois, à son démarrage. L’AV-8B garde son propre barème.</p></div>
+  <div class="lso" id="lso" role="region" aria-labelledby="lso-title" tabindex="-1">
+   <h2 id="lso-title">LSO et ton fichier</h2>
+   <p class="state" id="lso-state"></p>
+   <p class="where" id="lso-where"></p>
+   <p id="lso-detail"></p>
+   <div class="acts"><button id="link2" class="main" hidden>Relier le dossier de LSO</button><button id="other" class="link" hidden>Choisir un autre dossier</button><button id="unlink" class="link" hidden>Délier ce dossier</button></div>
+  </div>
+ </div>
+ <main id="main"></main>
+ <aside tabindex="-1" id="bench" aria-label="Banc d’essai"></aside>
+</div>
+<div id="toast" hidden><p id="toast-text"></p><button id="toast-act" hidden></button><button id="toast-close" aria-label="Fermer ce message">Fermer</button></div>
+<span id="live" class="sr" role="status" aria-atomic="true"></span>
+<script type="application/json" id="bench-rules">{
+ "orders":[
+  {"keys":["glideslope.small_deg","glideslope.moderate_deg","glideslope.gross_deg"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["lineup.small_deg","lineup.moderate_deg","lineup.gross_deg"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["corrections.deadlines.start_s","corrections.deadlines.middle_s","corrections.deadlines.in_close_s","corrections.deadlines.ramp_s"],"rule":"nonincreasing","message":"En approchant du pont, garde le même délai ou raccourcis-le."},
+  {"keys":["perfect.groove_time_min_s","perfect.groove_time_max_s"],"rule":"ascending","message":"Choisis une durée minimale plus courte que la durée maximale."}
+ ],
+ "early":[[0,0,1],[0,1,2],[1,2,2]],
+ "late":[[0,1,1],[1,1,2],[2,2,2]],
+ "planes":{"F-14":[9.45,9.95,10.8,11.25],"T-45":[8,8.25,8.75,9],"F/A-18C":[6.9,7.4,8.8,9.3]},
+ "points":{"_OK_":5,"OK":4,"(OK)":3,"--":2,"C":0}
+}</script>
+
+<!-- Every setting the program reads, with its compiled value and accepted range. A test in
+     src/config.rs fails when this list and the program disagree.
+     "alone": the range is the whole rule; the others must also stay in order. -->
+<script type="application/json" id="schema">[
+{"key":"grading.catobar.glideslope.small_deg","def":0.5,"min":0.1,"max":20},
+{"key":"grading.catobar.glideslope.moderate_deg","def":1.0,"min":0.1,"max":20},
+{"key":"grading.catobar.glideslope.gross_deg","def":2.5,"min":0.1,"max":20},
+{"key":"grading.catobar.lineup.small_deg","def":1.0,"min":0.1,"max":20},
+{"key":"grading.catobar.lineup.moderate_deg","def":2.0,"min":0.1,"max":20},
+{"key":"grading.catobar.lineup.gross_deg","def":3.0,"min":0.1,"max":20},
+{"key":"grading.catobar.aoa.gross_deg","def":2.0,"min":0.5,"max":20,"alone":true},
+{"key":"grading.catobar.aoa.cap_at_ok_parentheses","def":false},
+{"key":"grading.catobar.aoa.min_duration_s","def":1.0,"min":0,"max":10,"alone":true},
+{"key":"grading.catobar.aoa.gross_min_duration_s","def":1.0,"min":0,"max":10,"alone":true},
+{"key":"grading.catobar.aoa.oscillation_swing_deg","def":1.0,"min":0.1,"max":5,"alone":true},
+{"key":"grading.catobar.corrections.benefit_of_doubt_at_touchdown","def":true},
+{"key":"grading.catobar.corrections.oscillation_swing_deg","def":0.3,"min":0.1,"max":5,"alone":true},
+{"key":"grading.catobar.corrections.deadlines.start_s","def":3.0,"min":0,"max":60},
+{"key":"grading.catobar.corrections.deadlines.middle_s","def":2.5,"min":0,"max":60},
+{"key":"grading.catobar.corrections.deadlines.in_close_s","def":1.5,"min":0,"max":60},
+{"key":"grading.catobar.corrections.deadlines.ramp_s","def":0.75,"min":0,"max":60},
+{"key":"grading.catobar.cut.glideslope_low_deg","def":2.5,"min":1.5,"max":4,"alone":true},
+{"key":"grading.catobar.cut.sink_rate_mps","def":8.0,"min":6,"max":12,"alone":true},
+{"key":"grading.catobar.cut.bank_deg","def":30.0,"min":15,"max":45,"alone":true},
+{"key":"grading.catobar.perfect.glideslope_high_deg","def":0.4,"min":0.1,"max":1,"alone":true},
+{"key":"grading.catobar.perfect.glideslope_low_deg","def":0.3,"min":0.1,"max":1,"alone":true},
+{"key":"grading.catobar.perfect.lineup_deg","def":0.5,"min":0.1,"max":1,"alone":true},
+{"key":"grading.catobar.perfect.groove_time_min_s","def":15.0,"min":5,"max":40},
+{"key":"grading.catobar.perfect.groove_time_max_s","def":18.0,"min":5,"max":40}
+]</script>
+
+<script>
+/* smol-toml 1.9.1 · lecteur TOML intégré
+Copyright (c) Squirrel Chat et al., All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+*/
+var Toml = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // parser.js
+  var parser_exports = {};
+  __export(parser_exports, {
+    parse: () => parse
+  });
+
+  // smol-toml/dist/error.js
+  function getLineColFromPtr(string, ptr) {
+    let lines = string.slice(0, ptr).split(/\r?\n/);
+    return [lines.length, lines.pop().length + 1];
+  }
+  function makeCodeBlock(string, line, column) {
+    let lines = string.split(/\r?\n/);
+    let codeblock = "";
+    let numberLen = (Math.log10(line + 1) | 0) + 1;
+    for (let i = line - 1; i <= line + 1; i++) {
+      let l = lines[i - 1];
+      if (!l)
+        continue;
+      codeblock += i.toString().padEnd(numberLen, " ");
+      codeblock += ":  ";
+      codeblock += l;
+      codeblock += "\n";
+      if (i === line) {
+        codeblock += " ".repeat(numberLen + column + 2);
+        codeblock += "^\n";
+      }
+    }
+    return codeblock;
+  }
+  var TomlError = class _TomlError extends Error {
+    line;
+    column;
+    codeblock;
+    constructor(message, options) {
+      const [line, column] = getLineColFromPtr(options.toml, options.ptr);
+      const codeblock = makeCodeBlock(options.toml, line, column);
+      super(`Invalid TOML document: ${message}
+
+${codeblock}`, options);
+      this.line = line;
+      this.column = column;
+      this.codeblock = codeblock;
+    }
+    /** @internal */
+    static x(message, ctx, ptr) {
+      throw new _TomlError(message, { toml: ctx.s, ptr: ptr ?? ctx.p });
+    }
+  };
+
+  // smol-toml/dist/primitive.js
+  function parseString(ctx) {
+    let startPtr = ctx.p;
+    let c = ctx.s.charCodeAt(ctx.p++);
+    let first = c;
+    let isLiteral = c === 39;
+    let isMultiline = c === ctx.s.charCodeAt(ctx.p) && c === ctx.s.charCodeAt(ctx.p + 1);
+    if (isMultiline) {
+      if ((c = ctx.s.charCodeAt(ctx.p += 2)) === 10)
+        ctx.p++;
+      else if (c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10)
+        ctx.p += 2;
+    }
+    let parsed = "";
+    let sliceStart = ctx.p;
+    let state = 0;
+    for (; ctx.p < ctx.s.length; ctx.p++) {
+      c = ctx.s.charCodeAt(ctx.p);
+      if (isMultiline && (c === 10 || c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10)) {
+        state = state && 3;
+      } else if (c < 32 && c !== 9 || c === 127) {
+        TomlError.x("control characters are not allowed in strings", ctx);
+      } else if ((!state || state === 3) && c === first && (!isMultiline || ctx.s.charCodeAt(ctx.p + 1) === first && ctx.s.charCodeAt(ctx.p + 2) === first)) {
+        if (isMultiline) {
+          if (ctx.s.charCodeAt(ctx.p + 3) === first)
+            ctx.p++;
+          if (ctx.s.charCodeAt(ctx.p + 3) === first)
+            ctx.p++;
+        }
+        if (!state) {
+          let s = ctx.s.slice(sliceStart, ctx.p);
+          parsed = parsed ? parsed + s : s;
+        }
+        ctx.p += isMultiline ? 3 : 1;
+        return parsed;
+      } else if (!state) {
+        if (!isLiteral && c === 92) {
+          parsed += ctx.s.slice(sliceStart, sliceStart = ctx.p);
+          state = 1;
+        }
+      } else if (state === 1) {
+        if (c === 120 || c === 117 || c === 85) {
+          let errPtr = ctx.p++ - 1;
+          let value = 0;
+          let len = c === 120 ? 2 : c === 117 ? 4 : 8;
+          for (let j = 0; j < len; j++, ctx.p++) {
+            let hex = ctx.s.charCodeAt(ctx.p);
+            let digit = (
+              /* 0-9 */
+              hex >= 48 && hex <= 57 ? hex - 48 : (
+                /* A-F */
+                hex >= 65 && hex <= 70 ? hex - 65 + 10 : (
+                  /* a-f */
+                  hex >= 97 && hex <= 102 ? hex - 97 + 10 : -1
+                )
+              )
+            );
+            if (digit < 0)
+              TomlError.x("invalid non-hex character in unicode escape", ctx);
+            value = value << 4 | digit;
+          }
+          if (value < 0 || value > 1114111 || value >= 55296 && value <= 57343) {
+            TomlError.x("invalid unicode escape", ctx, errPtr);
+          }
+          parsed += String.fromCodePoint(value);
+          sliceStart = ctx.p--;
+          state = 0;
+        } else if (isMultiline && (c === 32 || c === 9)) {
+          state = 2;
+        } else {
+          if (c === 98)
+            parsed += "\b";
+          else if (c === 116)
+            parsed += "	";
+          else if (c === 110)
+            parsed += "\n";
+          else if (c === 102)
+            parsed += "\f";
+          else if (c === 114)
+            parsed += "\r";
+          else if (c === 101)
+            parsed += "\x1B";
+          else if (c === 34)
+            parsed += '"';
+          else if (c === 92)
+            parsed += "\\";
+          else
+            TomlError.x("unrecognised escape sequence", ctx);
+          sliceStart = ctx.p + 1;
+          state = 0;
+        }
+      } else if (c !== 32 && c !== 9) {
+        if (state === 2)
+          TomlError.x("invalid escape: only line-ending whitespace may be escaped", ctx, sliceStart);
+        state = !isLiteral && c === 92 ? 1 : 0;
+        sliceStart = ctx.p;
+      }
+    }
+    TomlError.x("unfinished string", ctx, startPtr);
+  }
+
+  // smol-toml/dist/date.js
+  var DATE_TIME_RE = /^(\d{4}-\d{2}-\d{2})?[Tt ]?(?:(\d{2}):\d{2}(?::\d{2}(?:\.\d+)?)?)?(Z|z|[-+]\d{2}:\d{2})?$/i;
+  var TomlDate = class _TomlDate extends Date {
+    #hasDate = false;
+    #hasTime = false;
+    #offset = null;
+    constructor(date, fasttype, unsafeDelim) {
+      let hasDate = true;
+      let hasTime = true;
+      let offset = "Z";
+      let c;
+      if (typeof date === "string") {
+        if (fasttype)
+          prep: {
+            if (fasttype < 3) {
+              if (+date.slice(11, 13) > 23) {
+                date = "";
+                break prep;
+              }
+              if (fasttype === 2) {
+                offset = null;
+                date += "Z";
+              } else if ((c = date.charCodeAt(date.length - 1)) !== 90 && c !== 122) {
+                offset = date.slice(date.length - 6);
+              }
+              if (unsafeDelim)
+                date = date.slice(0, 10) + "T" + date.slice(11);
+            } else if (fasttype === 4) {
+              date = +date.slice(0, 2) > 23 ? "" : `0000-01-01T${date}Z`;
+            }
+            hasDate = fasttype !== 4;
+            hasTime = fasttype !== 3;
+          }
+        else {
+          let match = date.match(DATE_TIME_RE);
+          if (match) {
+            if (!match[1]) {
+              hasDate = false;
+              date = `0000-01-01T${date}`;
+            }
+            hasTime = !!match[2];
+            hasTime && date[10] === " " && (date = date.replace(" ", "T"));
+            if (match[2] && +match[2] > 23) {
+              date = "";
+            } else {
+              offset = match[3] || null;
+              if (!offset && hasTime)
+                date += "Z";
+            }
+          } else {
+            date = "";
+          }
+        }
+      }
+      super(date);
+      if (!isNaN(this.getTime())) {
+        this.#hasDate = hasDate;
+        this.#hasTime = hasTime;
+        this.#offset = offset;
+      }
+    }
+    isDateTime() {
+      return this.#hasDate && this.#hasTime;
+    }
+    isLocal() {
+      return !this.#hasDate || !this.#hasTime || !this.#offset;
+    }
+    isDate() {
+      return this.#hasDate && !this.#hasTime;
+    }
+    isTime() {
+      return this.#hasTime && !this.#hasDate;
+    }
+    isValid() {
+      return this.#hasDate || this.#hasTime;
+    }
+    toISOString() {
+      let iso = super.toISOString();
+      if (this.isDate())
+        return iso.slice(0, 10);
+      if (this.isTime())
+        return iso.slice(11, 23);
+      if (this.#offset === null)
+        return iso.slice(0, -1);
+      if (this.#offset === "Z" || this.#offset === "z")
+        return iso;
+      let offset = +this.#offset.slice(1, 3) * 60 + +this.#offset.slice(4, 6);
+      offset = this.#offset[0] === "-" ? offset : -offset;
+      let offsetDate = new Date(this.getTime() - offset * 6e4);
+      return offsetDate.toISOString().slice(0, -1) + this.#offset;
+    }
+    static wrapAsOffsetDateTime(jsDate, offset = "Z") {
+      let date = new _TomlDate(jsDate);
+      date.#offset = offset;
+      return date;
+    }
+    static wrapAsLocalDateTime(jsDate) {
+      let date = new _TomlDate(jsDate);
+      date.#offset = null;
+      return date;
+    }
+    static wrapAsLocalDate(jsDate) {
+      let date = new _TomlDate(jsDate);
+      date.#hasTime = false;
+      date.#offset = null;
+      return date;
+    }
+    static wrapAsLocalTime(jsDate) {
+      let date = new _TomlDate(jsDate);
+      date.#hasDate = false;
+      date.#offset = null;
+      return date;
+    }
+  };
+
+  // smol-toml/dist/extract.js
+  function isDigit(char, base = 10) {
+    return base === 16 ? char > 47 && char < 58 || char > 64 && char < 71 || char > 96 && char < 103 : char > 47 && char < 48 + base;
+  }
+  function isEndOfValue(char, delim) {
+    return char === 32 || char === 9 || char === 10 || char === 13 || // Structure end or next value delimiter
+    delim && (char === delim || char === 44) || // Comment
+    char === 35;
+  }
+  function extractValue(ctx, end) {
+    let errPtr = ctx.p;
+    let c = ctx.s.charCodeAt(ctx.p);
+    if (c === 91 || c === 123) {
+      ctx.d-- || TomlError.x("document contains excessively nested structures. aborting.", ctx);
+      let value = c === 91 ? parseArray(ctx) : parseInlineTable(ctx);
+      ctx.d++;
+      return value;
+    }
+    if (c === 34 || c === 39) {
+      return parseString(ctx);
+    }
+    if (c === 116) {
+      if (ctx.s.charCodeAt(++ctx.p) !== 114 || ctx.s.charCodeAt(++ctx.p) !== 117 || ctx.s.charCodeAt(++ctx.p) !== 101)
+        TomlError.x("invalid value", ctx, errPtr);
+      return ctx.p++, true;
+    }
+    if (c === 102) {
+      if (ctx.s.charCodeAt(++ctx.p) !== 97 || ctx.s.charCodeAt(++ctx.p) !== 108 || ctx.s.charCodeAt(++ctx.p) !== 115 || ctx.s.charCodeAt(++ctx.p) !== 101)
+        TomlError.x("invalid value", ctx, errPtr);
+      return ctx.p++, false;
+    }
+    if (c === 43 || c === 45) {
+      return parseNumber(ctx, ctx.p, ctx.s.charCodeAt(++ctx.p), 44 - c, end);
+    }
+    if (ctx.s.charCodeAt(ctx.p + 4) === 45 && ctx.s.charCodeAt(ctx.p + 7) === 45) {
+      return parseDate(ctx, c, end);
+    }
+    if (ctx.s.charCodeAt(ctx.p + 2) === 58) {
+      return parseTime(ctx, c, end);
+    }
+    return parseNumber(ctx, ctx.p, c, 0, end);
+  }
+  function parseNumber(ctx, startPtr, startChr, sign, endChr) {
+    let c = startChr;
+    let state = 0;
+    let hasUnderscores = false;
+    if (c === 105) {
+      if (ctx.s.charCodeAt(++ctx.p) !== 110 || ctx.s.charCodeAt(++ctx.p) !== 102)
+        TomlError.x("invalid value", ctx, startPtr);
+      return ctx.p++, (sign || 1) / 0;
+    }
+    if (c === 110) {
+      if (ctx.s.charCodeAt(++ctx.p) !== 97 || ctx.s.charCodeAt(++ctx.p) !== 110)
+        TomlError.x("invalid value", ctx, startPtr);
+      return ctx.p++, NaN;
+    }
+    if (c === 48) {
+      if (++ctx.p >= ctx.s.length || isEndOfValue(c = ctx.s.charCodeAt(ctx.p), endChr))
+        return ctx.bi === true ? 0n : 0;
+      if (!sign) {
+        if (c === 120)
+          return parseIntegerBaseN(ctx, startPtr, 16, endChr);
+        else if (c === 98)
+          return parseIntegerBaseN(ctx, startPtr, 2, endChr);
+        else if (c === 111)
+          return parseIntegerBaseN(ctx, startPtr, 8, endChr);
+      }
+      if (c === 46)
+        state = 2;
+      else if (c === 101 || c === 69)
+        state = 4;
+      else
+        TomlError.x("illegal leading zero", ctx, startPtr);
+    } else if (!isDigit(c))
+      TomlError.x("invalid value", ctx, startPtr);
+    while (++ctx.p < ctx.s.length && (c = ctx.s.charCodeAt(ctx.p), !isEndOfValue(c, endChr))) {
+      if (!state)
+        state = 1;
+      if (c === 95) {
+        if (!(state & 1))
+          TomlError.x("illegal underscore", ctx);
+        state += 11;
+        hasUnderscores = true;
+      } else if (state === 1 && c === 46)
+        state = 2;
+      else if ((state === 1 || state === 3) && (c === 101 || c === 69))
+        state = 4;
+      else if (state === 4 && (c === 43 || c === 45)) {
+        state = 6;
+      } else if (!isDigit(c))
+        TomlError.x(`illegal character in numeric literal`, ctx);
+      else if (state > 9)
+        state -= 11;
+      else if (!(state & 1))
+        state++;
+    }
+    if (!state) {
+      let val = (startChr - 48) * (sign || 1);
+      return ctx.bi === true ? BigInt(val) : val;
+    }
+    if (!(state & 1))
+      TomlError.x("unfinished numeric value", ctx, startPtr);
+    let str = ctx.s.slice(startPtr, ctx.p);
+    if (hasUnderscores)
+      str = str.replaceAll("_", "");
+    return state > 1 ? parseFloat(str) : parseInteger(ctx, str, 10, startPtr);
+  }
+  function parseIntegerBaseN(ctx, startPtr, base, endChr) {
+    let c, underscore = 1;
+    while (++ctx.p < ctx.s.length && (c = ctx.s.charCodeAt(ctx.p), !isEndOfValue(c, endChr))) {
+      if (c === 95) {
+        if (underscore & 1)
+          TomlError.x("illegal underscore", ctx);
+        underscore = 3;
+      } else if (!isDigit(c, base))
+        TomlError.x(`illegal character in numeric literal`, ctx);
+      else if (underscore & 1)
+        underscore--;
+    }
+    if (underscore & 1)
+      TomlError.x("unfinished numeric value", ctx);
+    let str = ctx.s.slice(startPtr + 2, ctx.p);
+    if (underscore)
+      str = str.replaceAll("_", "");
+    return parseInteger(ctx, str, base, startPtr);
+  }
+  function parseInteger(ctx, str, base, startPtr) {
+    if (ctx.bi !== true)
+      int: {
+        let val = parseInt(str, base);
+        if (!Number.isSafeInteger(val)) {
+          if (ctx.bi)
+            break int;
+          TomlError.x("integer value cannot be represented losslessly", ctx, startPtr);
+        }
+        return val;
+      }
+    return base === 10 ? BigInt(str) : BigInt((base === 2 ? "0b" : base === 8 ? "0o" : "0x") + str);
+  }
+  function parseDate(ctx, c, endChr) {
+    let startPtr = ctx.p++, unsafeSeparator;
+    if (!isDigit(c) || !isDigit(ctx.s.charCodeAt(ctx.p++)) || !isDigit(ctx.s.charCodeAt(ctx.p++)) || !isDigit(ctx.s.charCodeAt(ctx.p++))) {
+      return parseNumber(ctx, ctx.p = startPtr, c, 0, endChr);
+    }
+    ctx.p += 5;
+    if (!isDigit(ctx.s.charCodeAt(ctx.p++)))
+      TomlError.x("invalid date-time: date part is malformed", ctx, startPtr);
+    if (ctx.p >= ctx.s.length || ((c = ctx.s.charCodeAt(ctx.p)) !== 32 || (unsafeSeparator = true, !isDigit(ctx.s.charCodeAt(ctx.p + 1)))) && c !== 84 && c !== 116) {
+      let t2 = ctx.s.slice(startPtr, ctx.p);
+      return readDate(ctx, t2, 3, false, startPtr);
+    }
+    if (ctx.s.charCodeAt(ctx.p += 3) !== 58)
+      TomlError.x("invalid date-time: time part is malformed", ctx, startPtr);
+    if (ctx.s.charCodeAt(ctx.p += 3) === 58)
+      ctx.p += 3;
+    if (ctx.s.charCodeAt(ctx.p) === 46)
+      while (isDigit(ctx.s.charCodeAt(++ctx.p)))
+        ;
+    if (c = ctx.s.charCodeAt(ctx.p)) {
+      if (c === 90 || c === 122) {
+        let t2 = ctx.s.slice(startPtr, ++ctx.p);
+        return readDate(ctx, t2, 1, unsafeSeparator, startPtr, "[+00:00]");
+      }
+      if (c === 43 || c === 45) {
+        let t2 = ctx.s.slice(startPtr, ctx.p += 6);
+        return readDate(ctx, t2, 1, unsafeSeparator, startPtr, !ctx.ld && "[" + ctx.s.slice(ctx.p - 6, ctx.p) + "]");
+      }
+    }
+    let t = ctx.s.slice(startPtr, ctx.p);
+    return readDate(ctx, t, 2, unsafeSeparator, startPtr);
+  }
+  function parseTime(ctx, c, endChr) {
+    let start = ctx.p;
+    if (!isDigit(c) || !isDigit(ctx.s.charCodeAt(++ctx.p))) {
+      return parseNumber(ctx, --ctx.p, c, 0, endChr);
+    }
+    if (ctx.s.charCodeAt(ctx.p += 4) === 58)
+      ctx.p += 3;
+    if (ctx.s.charCodeAt(ctx.p) === 46)
+      while (isDigit(ctx.s.charCodeAt(++ctx.p)))
+        ;
+    let t = ctx.s.slice(start, ctx.p);
+    return readDate(ctx, t, 4, false, start);
+  }
+  function readDate(ctx, str, type, unsafeDelim, errPtr, temporalSuffix) {
+    if (ctx.ld) {
+      let date = new TomlDate(str, type, unsafeDelim);
+      if (!date.isValid())
+        TomlError.x("invalid date", ctx, errPtr);
+      return date;
+    }
+    try {
+      if (temporalSuffix)
+        str += temporalSuffix;
+      switch (type) {
+        case 1:
+          return Temporal.ZonedDateTime.from(str);
+        case 2:
+          return Temporal.PlainDateTime.from(str);
+        case 3:
+          return Temporal.PlainDate.from(str);
+        case 4:
+          return Temporal.PlainTime.from(str);
+      }
+    } catch (e) {
+      TomlError.x(e instanceof Error ? e.message : "" + e, ctx, errPtr);
+    }
+  }
+
+  // smol-toml/dist/util.js
+  function skipComment(ctx) {
+    for (; ctx.p < ctx.s.length; ctx.p++) {
+      let c = ctx.s.charCodeAt(ctx.p);
+      if (c === 10)
+        break;
+      if (c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10) {
+        ctx.p++;
+        break;
+      }
+      if (c < 32 && c !== 9 || c === 127) {
+        TomlError.x("control characters are not allowed in comments", ctx);
+      }
+    }
+  }
+  function skipVoid(ctx, banNewLines, banComments) {
+    let c;
+    while (ctx.p < ctx.s.length) {
+      while (ctx.p < ctx.s.length && ((c = ctx.s.charCodeAt(ctx.p)) === 32 || c === 9 || !banNewLines && (c === 10 || c === 13 && ctx.s.charCodeAt(ctx.p + 1) === 10)))
+        ctx.p++;
+      if (banComments || c !== 35)
+        break;
+      skipComment(ctx);
+    }
+  }
+
+  // smol-toml/dist/struct.js
+  function parseKey(ctx, end = 61) {
+    let startPtr;
+    let state = 0;
+    let parsed = [];
+    let sliceStart;
+    let c = ctx.s.charCodeAt(startPtr = ctx.p);
+    do {
+      if (c === end) {
+        if (!state)
+          TomlError.x("unexpected end of key", ctx);
+        if (state === 1)
+          parsed.push(ctx.s.slice(sliceStart, ctx.p));
+        return ctx.p++, parsed;
+      } else if (c === 46) {
+        if (!state)
+          TomlError.x("illegal empty bare key", ctx);
+        if (state === 1)
+          parsed.push(ctx.s.slice(sliceStart, ctx.p));
+        state = 0;
+      } else if (!state && (c === 34 || c === 39)) {
+        if (c === ctx.s.charCodeAt(ctx.p + 1) && c === ctx.s.charCodeAt(ctx.p + 2))
+          TomlError.x("illegal quoted key: multiline strings are not allowed", ctx);
+        parsed.push(parseString(ctx));
+        state = 2;
+        ctx.p--;
+      } else if (c === 32 || c === 9) {
+        if (state === 1) {
+          parsed.push(ctx.s.slice(sliceStart, ctx.p));
+          state = 2;
+        }
+      } else if (state === 2 || c < 48 && c !== 45 || c > 57 && c < 65 || c > 90 && c < 97 && c !== 95 || c > 122) {
+        TomlError.x("illegal character in key", ctx);
+      } else if (!state) {
+        state = 1;
+        sliceStart = ctx.p;
+      }
+    } while (c = ctx.s.charCodeAt(++ctx.p));
+    TomlError.x("incomplete key-value: cannot find end of key", ctx, startPtr);
+  }
+  function parseInlineTable(ctx) {
+    let startPtr = ctx.p++;
+    let res = /* @__PURE__ */ Object.create(null);
+    let seen = /* @__PURE__ */ new Set();
+    let c;
+    while (ctx.p < ctx.s.length) {
+      skipVoid(ctx);
+      if ((c = ctx.s.charCodeAt(ctx.p)) === 125) {
+        ctx.p++;
+        return res;
+      }
+      let k;
+      let t = res;
+      let hasOwn = false;
+      let errPtr = ctx.p;
+      let key = parseKey(ctx);
+      for (let i = 0; i < key.length; i++) {
+        if (i)
+          t = hasOwn ? t[k] : t[k] = /* @__PURE__ */ Object.create(null);
+        k = key[i];
+        if ((hasOwn = Object.hasOwn(t, k)) && (typeof t[k] !== "object" || seen.has(t[k]))) {
+          TomlError.x("trying to redefine an already defined value", ctx, errPtr);
+        }
+        let unsafe = k === "__proto__";
+        if (ctx.uk && (unsafe || k === "constructor")) {
+          t = ctx.uk !== 1 && TomlError.x("document contains an unsafe property", ctx, errPtr);
+          break;
+        }
+        if (!hasOwn && unsafe) {
+          Object.defineProperty(t, k, { enumerable: true, configurable: true, writable: true });
+        }
+      }
+      if (hasOwn) {
+        TomlError.x("trying to redefine an already defined value", ctx, errPtr);
+      }
+      skipVoid(ctx, true, true);
+      let value = extractValue(
+        ctx,
+        125
+        /* } */
+      );
+      if (t && typeof (t[k] = value) === "object")
+        seen.add(value);
+      skipVoid(ctx);
+      if ((c = ctx.s.charCodeAt(ctx.p++)) === 125) {
+        return res;
+      }
+      if (c !== 44)
+        TomlError.x("expected comma or end of structure", ctx, ctx.p - 1);
+    }
+    TomlError.x("unfinished table", ctx, startPtr);
+  }
+  function parseArray(ctx) {
+    let startPtr = ctx.p++;
+    let res = [];
+    let c;
+    while (ctx.p < ctx.s.length) {
+      skipVoid(ctx);
+      if ((c = ctx.s.charCodeAt(ctx.p)) === 93) {
+        ctx.p++;
+        return res;
+      }
+      res.push(extractValue(
+        ctx,
+        93
+        /* ] */
+      ));
+      skipVoid(ctx);
+      if ((c = ctx.s.charCodeAt(ctx.p++)) === 93) {
+        return res;
+      }
+      if (c !== 44)
+        TomlError.x("expected comma or end of structure", ctx, ctx.p - 1);
+    }
+    TomlError.x("unfinished array", ctx, startPtr);
+  }
+
+  // smol-toml/dist/parse.js
+  function peekTable(ctx, key, table, meta, type) {
+    let t = table;
+    let m = meta;
+    let k;
+    let hasOwn = false;
+    let state;
+    for (let i = 0; i < key.length; i++) {
+      if (i) {
+        t = hasOwn ? t[k] : t[k] = /* @__PURE__ */ Object.create(null);
+        m = (state = m[k]).c;
+        if (type === 0 && (state.t === 1 || state.t === 2)) {
+          return null;
+        }
+        if (state.t === 2) {
+          let l = t.length - 1;
+          t = t[l];
+          m = m[l].c;
+        }
+      }
+      k = key[i];
+      if ((hasOwn = Object.hasOwn(t, k)) && m[k]?.t === 0 && m[k]?.d) {
+        return null;
+      }
+      if (!hasOwn) {
+        let unsafe = k === "__proto__";
+        if (ctx.uk && (unsafe || k === "constructor"))
+          return false;
+        if (unsafe) {
+          Object.defineProperty(t, k, { enumerable: true, configurable: true, writable: true });
+          Object.defineProperty(m, k, { enumerable: true, configurable: true, writable: true });
+        }
+        m[k] = {
+          t: i < key.length - 1 && type === 2 ? 3 : type,
+          d: false,
+          i: 0,
+          c: /* @__PURE__ */ Object.create(null)
+        };
+      }
+    }
+    state = m[k];
+    if (state.t !== type && !(type === 1 && state.t === 3)) {
+      return null;
+    }
+    if (type === 2) {
+      if (!state.d) {
+        state.d = true;
+        t[k] = [];
+      }
+      t[k].push(t = /* @__PURE__ */ Object.create(null));
+      state.c[state.i++] = state = { t: 1, d: false, i: 0, c: /* @__PURE__ */ Object.create(null) };
+    }
+    if (state.d) {
+      return null;
+    }
+    state.d = true;
+    if (type === 1) {
+      t = hasOwn ? t[k] : t[k] = /* @__PURE__ */ Object.create(null);
+    } else if (type === 0 && hasOwn) {
+      return null;
+    }
+    return [k, t, state.c];
+  }
+  function validateTablePeek(ctx, peek, ptr) {
+    if (peek === null || ctx.uk === 2)
+      TomlError.x(peek === null ? "trying to redefine an already defined table or value" : "document contains an unsafe property", ctx, ptr);
+  }
+  function parse(toml, options = {}) {
+    let ctx = {
+      s: toml,
+      p: 0,
+      d: options.maxDepth ?? 1e3,
+      bi: options.integersAsBigInt ?? false,
+      ld: options.useLegacyDate ?? true,
+      uk: options.unsafeKeyBehaviour === "throw" ? 2 : options.unsafeKeyBehaviour === "drop" ? 1 : 0
+    };
+    let res = /* @__PURE__ */ Object.create(null);
+    let meta = /* @__PURE__ */ Object.create(null);
+    let tmp;
+    let skipping = false;
+    let tbl = res;
+    let m = meta;
+    if (toml.charCodeAt(0) === 65279)
+      ctx.p++;
+    skipVoid(ctx);
+    while (ctx.p < toml.length) {
+      if (toml.charCodeAt(ctx.p) === 91) {
+        let isTableArray = toml.charCodeAt(++ctx.p) === 91;
+        tmp = ctx.p += +isTableArray;
+        skipping = false;
+        let k = parseKey(
+          ctx,
+          93
+          /* ] */
+        );
+        if (isTableArray) {
+          if (toml.charCodeAt(ctx.p) !== 93) {
+            TomlError.x("expected end of table array declaration", ctx);
+          }
+          ctx.p++;
+        }
+        let p = peekTable(
+          ctx,
+          k,
+          res,
+          meta,
+          isTableArray ? 2 : 1
+          /* Type.EXPLICIT */
+        );
+        if (!p) {
+          validateTablePeek(ctx, p, tmp);
+          skipping = true;
+        } else {
+          m = p[2];
+          tbl = p[1];
+        }
+      } else {
+        tmp = ctx.p;
+        let k = parseKey(ctx);
+        let p = peekTable(
+          ctx,
+          k,
+          tbl,
+          m,
+          0
+          /* Type.DOTTED */
+        );
+        if (!p && !skipping)
+          validateTablePeek(ctx, p, tmp);
+        skipVoid(ctx, true, true);
+        let v = extractValue(ctx, void 0);
+        if (p && !skipping)
+          p[1][p[0]] = v;
+      }
+      skipVoid(ctx, true);
+      if (ctx.p < toml.length && (tmp = toml.charCodeAt(ctx.p)) !== 10 && (tmp !== 13 || toml.charCodeAt(ctx.p + 1) !== 10)) {
+        TomlError.x("each key-value declaration must be followed by an end-of-line", ctx);
+      }
+      skipVoid(ctx);
+    }
+    return res;
+  }
+
+  // smol-toml/dist/stringify.js
+  var HAS_WELLFORMED = !!"".isWellFormed;
+  return __toCommonJS(parser_exports);
+})();
+
+</script>
+<script>
+"use strict";
+// ---------- Settings ----------
+const PREFIX="grading.catobar.",D="corrections.deadlines.";
+const SCHEMA=Object.fromEntries(JSON.parse(document.getElementById("schema").textContent).map(e=>[e.key.slice(PREFIX.length),e]));
+const RULES=JSON.parse(document.getElementById("bench-rules").textContent);
+const KEYS=Object.keys(SCHEMA);
+const isNum=k=>typeof SCHEMA[k].def==="number";
+const defaults=()=>Object.fromEntries(KEYS.map(k=>[k,SCHEMA[k].def]));
+// V always holds values the program accepts: a value being typed stays in its field until it fits.
+let V=defaults(),fileProfile=null;  // fileProfile: the name an opened file carries, written back as it is
+const fr=(n,d=12)=>Number(n).toLocaleString("fr-FR",{maximumFractionDigits:d});
+
+// What each setting says: [title, help, unit, what a bigger number
+// does, colour]. A yes/no setting gives its two sentences in place of the unit.
+const C={
+"glideslope.small_deg":["Petit écart de hauteur à partir de","En dessous, la hauteur ne crée pas d’écart noté. La passe parfaite a ses propres limites.","°","lenient","small"],
+"glideslope.moderate_deg":["Écart moyen de hauteur à partir de","Près du pont, un écart moyen enlève toujours le OK.","°","lenient","medium"],
+"glideslope.gross_deg":["Gros écart de hauteur à partir de","Près du pont, un gros écart donne -- même bien corrigé.","°","lenient","large"],
+"lineup.small_deg":["Petit écart d’alignement à partir de","En dessous, l’alignement ne crée pas d’écart noté. La passe parfaite a ses propres limites.","°","lenient","small"],
+"lineup.moderate_deg":["Écart moyen d’alignement à partir de","Près du pont, un écart moyen enlève toujours le OK.","°","lenient","medium"],
+"lineup.gross_deg":["Gros écart d’alignement à partir de","Près du pont, un gros écart donne -- même bien corrigé.","°","lenient","large"],
+"aoa.gross_deg":["Très mauvaise vitesse à partir de","Distance à la bonne zone. Petit et moyen viennent de l’instrument de chaque avion et ne se règlent pas.","°","lenient","large"],
+"aoa.cap_at_ok_parentheses":["Ce que la vitesse peut coûter à elle seule","La hauteur et l’alignement gardent leurs propres règles.",["Au pire (OK). Une vitesse bien corrigée peut donner OK.","Jusqu’à --, comme la hauteur et l’alignement."],"lenient"],
+"aoa.min_duration_s":["Ignorer une mauvaise vitesse plus courte que","Elle apparaît dans le rapport, mais ne coûte rien.","s","lenient"],
+"aoa.gross_min_duration_s":["Une très mauvaise vitesse doit durer au moins","Plus brève, elle compte comme un écart moyen.","s","lenient"],
+"aoa.oscillation_swing_deg":["Ignorer les zigzags de vitesse plus petits que","La mesure tremble un peu : trop bas, le programme verrait des zigzags partout.","°","lenient"],
+"corrections.benefit_of_doubt_at_touchdown":["L’écart est encore là quand l’avion touche","Le pilote n’a pas eu le temps de finir sa correction. Que décider ?",["Bénéfice du doute : correction moyenne.","Pas de cadeau : correction mauvaise."],"lenient"],
+"corrections.oscillation_swing_deg":["Ignorer les zigzags plus petits que","Deux changements de sens de cette taille ou plus, en hauteur ou en alignement, et la correction est mauvaise.","°","lenient"],
+[D+"start_s"]:["Temps pour corriger, loin du bateau","À plus de 926 m.","s","lenient"],
+[D+"middle_s"]:["Temps pour corriger, au milieu","De 926 à 463 m.","s","lenient"],
+[D+"in_close_s"]:["Temps pour corriger, près du bateau","De 463 à 150 m.","s","lenient"],
+[D+"ramp_s"]:["Temps pour corriger, tout près du pont","Les 150 derniers mètres passent en deux à trois secondes.","s","lenient"],
+"cut.glideslope_low_deg":["Écart maximal sous la pente","Dans les 463 derniers mètres, une seule mesure sous cette limite donne C.","°","lenient","large"],
+"cut.sink_rate_mps":["Descente dangereuse à partir de","Une approche normale descend à 3 ou 4 m/s.","m/s","lenient","large"],
+"cut.bank_deg":["Avion dangereusement penché à partir de","En finale, les ailes sont presque à plat.","°","lenient","large"],
+"perfect.glideslope_high_deg":["Trop haut : tolérance","Dépasser cette limite empêche la passe parfaite. Le barème des écarts décide ensuite de la note.","°","lenient","target"],
+"perfect.glideslope_low_deg":["Trop bas : tolérance","Plus serrée d’origine, car être bas est plus risqué.","°","lenient","target"],
+"perfect.lineup_deg":["À côté de l’axe : tolérance","La même à gauche et à droite.","°","lenient","target"],
+"perfect.groove_time_min_s":["Finale : durée minimale","En Case I, de la sortie du dernier virage au toucher.","s","strict"],
+"perfect.groove_time_max_s":["Finale : durée maximale","Cette durée concerne le circuit en Case I. En longue finale directe Case III, seule la précision compte pour ce critère.","s","lenient"]
+};
+const LABEL=Object.fromEntries(KEYS.map(k=>[k,C[k][0]]));
+const unit=k=>C[k][2];
+const val=(k,x)=>fr(x)+(unit(k)==="°"?"°":"\u00a0"+unit(k));
+// How a neighbouring setting is named in a message: ["le …", "du …"].
+const NAME={};
+for(const axis of ["glideslope","lineup"]){
+ NAME[axis+".small_deg"]=["le petit écart","du petit écart"];
+ NAME[axis+".moderate_deg"]=["l’écart moyen","de l’écart moyen"];
+ NAME[axis+".gross_deg"]=["le gros écart","du gros écart"];
+}
+NAME[D+"start_s"]=["le temps loin du bateau"];NAME[D+"middle_s"]=["le temps au milieu"];
+NAME[D+"in_close_s"]=["le temps près du bateau"];NAME[D+"ramp_s"]=["le temps tout près du pont"];
+NAME["perfect.groove_time_min_s"]=["la durée minimale","de la durée minimale"];
+NAME["perfect.groove_time_max_s"]=["la durée maximale","de la durée maximale"];
+
+// Same rules as CatobarSettings::validate (src/config.rs). Checks a whole file.
+const profileOk=p=>typeof p==="string" && p.length>=1 && p.length<=64 && p.trim()===p && !/[^A-Za-z0-9 ._-]/.test(p);
+const PROFILE_HELP="Son nom « profile » doit faire 1 à 64 caractères : lettres sans accent, chiffres, espaces, points, - et _, sans espace au début ni à la fin.";
+function problems(v){
+ const issues=new Map();
+ for(const k of KEYS){
+  const {min,max}=SCHEMA[k];
+  if(isNum(k) && !(v[k]>=min && v[k]<=max)){
+   issues.set(k,`Entre une valeur de ${fr(min)} à ${fr(max)} ${unit(k)}.`);
+  }
+ }
+ function ordered(keys,accept,message){
+  for(let i=1;i<keys.length;i++){
+   const a=keys[i-1],b=keys[i];
+   if(!Number.isFinite(v[a]) || !Number.isFinite(v[b]) || accept(v[a],v[b]))continue;
+   for(const k of [a,b])if(!issues.has(k))issues.set(k,message);
+  }
+ }
+ for(const {keys,rule,message} of RULES.orders){
+  ordered(keys,rule==="ascending"?(a,b)=>a<b:(a,b)=>a>=b,message);
+ }
+ return issues;
+}
+
+// ---------- What one setting may take, given its neighbours ----------
+const round2=x=>Math.round(x*100)/100;
+const STEP=k=>k==="cut.bank_deg"?1:k.startsWith("perfect.groove_time")?0.5:k==="cut.sink_rate_mps"?0.1:0.05;
+// Slider scale: 1 is linear. A wide range is stretched around its small, useful values.
+const CURVE=k=>/^(glideslope|lineup)\./.test(k)?3:k.startsWith(D)?4:k==="aoa.gross_deg"?2.5:/duration_s$|swing_deg$/.test(k)?2:1;
+const toPos=(k,x)=>{const {min,max}=SCHEMA[k];return Math.pow(Math.min(1,Math.max(0,(x-min)/(max-min))),1/CURVE(k));};
+const fromPos=(k,p)=>{const {min,max}=SCHEMA[k];return min+(max-min)*Math.pow(p,CURVE(k));};
+const snap=(k,x)=>round2(Math.round(x/STEP(k))*STEP(k));
+// The settings just below and just above a key. "strict": the two may not be equal.
+const NEIGHBOUR={};
+for(const {keys,rule} of RULES.orders){
+ keys.forEach((k,i)=>{
+  NEIGHBOUR[k]=rule==="ascending"?{lower:keys[i-1],upper:keys[i+1],strict:true}:{lower:keys[i+1],upper:keys[i-1],strict:false};
+ });
+}
+function accepts(k,x){
+ const {min,max}=SCHEMA[k],n=NEIGHBOUR[k]||{};
+ if(!(x>=min && x<=max))return false;
+ if(n.lower && !(n.strict?x>V[n.lower]:x>=V[n.lower]))return false;
+ if(n.upper && !(n.strict?x<V[n.upper]:x<=V[n.upper]))return false;
+ return true;
+}
+// Lowest and highest value a slider or a step can reach, and the neighbour that sets each.
+function limits(k){
+ const {min,max}=SCHEMA[k],n=NEIGHBOUR[k]||{},gap=n.strict?0.01:0;
+ let lo=min,hi=max,loBy=null,hiBy=null;
+ if(n.lower && V[n.lower]+gap>lo){lo=round2(V[n.lower]+gap);loBy=n.lower;}
+ if(n.upper && V[n.upper]-gap<hi){hi=round2(V[n.upper]-gap);hiBy=n.upper;}
+ if(lo>hi)lo=hi=(V[n.lower]+V[n.upper])/2;  // neighbours a hundredth apart leave only their middle
+ return {lo,hi,loBy,hiBy};
+}
+function limitText(k,side){
+ const L=limits(k),by=side==="lo"?L.loBy:L.hiBy;
+ if(!by)return `Le programme accepte de ${fr(SCHEMA[k].min)} à ${val(k,SCHEMA[k].max)}.`;
+ const [le,du]=NAME[by],at=`(${val(by,V[by])})`;
+ if(k.startsWith(D))return `Pas plus ${side==="hi"?"long":"court"} que ${le} ${at} : le délai ne s’allonge pas en approchant du pont.`;
+ return side==="hi"?`Doit rester sous ${le} ${at}. Augmente-le d’abord pour aller plus haut.`:`Doit rester au-dessus ${du} ${at}. Baisse-le d’abord pour aller plus bas.`;
+}
+// Nearest value the setting may take, and why when that is not the wanted one.
+function hold(k,want){
+ const L=limits(k),x=Math.min(L.hi,Math.max(L.lo,want));
+ return {x,why:x===want?"":limitText(k,want>x?"hi":"lo")};
+}
+
+// ---------- lso.toml ----------
+// Every line of the written file recalls the origin value, the one compiled into LSO.
+const SIGNED="écrits par reglages-lso.html";
+function toToml(v,name){
+ const num=x=>Number.isInteger(x)?x.toFixed(1):String(x),show=x=>typeof x==="boolean"?String(x):num(x),tables=new Map();
+ const short=k=>k.slice(k.lastIndexOf(".")+1),line=k=>`${short(k)} = ${show(v[k])}`;
+ for(const k of KEYS){const t=k.slice(0,k.lastIndexOf("."));if(!tables.has(t))tables.set(t,[]);tables.get(t).push(k);}
+ const width=Math.max(...KEYS.map(k=>line(k).length))+2;
+ let s=`# Réglages de la notation DCS-gRPC-lso, ${SIGNED}.\n# LSO lit ce fichier une seule fois, à son démarrage : relance-le après un changement.\n# Chaque ligne rappelle la valeur d’origine, celle du programme sans fichier.\n\nschema_version = 1\n${name?`profile = "${name}"\n`:""}`;
+ for(const [t,keys] of tables){
+  s+=`\n[${PREFIX}${t}]\n`;
+  for(const k of keys)s+=`# ${LABEL[k]}\n${line(k).padEnd(width)}# origine : ${show(SCHEMA[k].def)}${v[k]!==SCHEMA[k].def?" · modifié":""}\n`;
+ }
+ return s;
+}
+function fromToml(text){
+ let doc;
+ try{doc=Toml.parse(text.replace(/^\uFEFF/,""),{integersAsBigInt:true});}
+ catch(e){throw new Error(`Vérifie la syntaxe ou une clé en double à la ligne ${e.line ?? "?"}.`);}
+ const v=defaults(),name=doc.profile ?? null,ignored=[];
+ // Serde also accepts struct fields by position in a TOML array. Leaf order follows the
+ // settings schema. CatobarSettings has a different group order than the editor.
+ const tables=["grading","grading.catobar",...new Set(KEYS.map(k=>PREFIX+k.slice(0,k.lastIndexOf("."))))];
+ function positionalKeys(full){
+  if(full==="grading.catobar")return ["corrections","aoa","glideslope","lineup","cut","perfect"];
+  return [...new Set(KEYS.map(k=>PREFIX+k).filter(k=>k.startsWith(full+"."))
+   .map(k=>k.slice(full.length+1).split(".")[0]))];
+ }
+ if(Object.hasOwn(doc,"schema_version") && doc.schema_version!==1n)throw new Error("La version du fichier doit être le nombre entier 1.");
+ if(name!==null && !profileOk(name))throw new Error(PROFILE_HELP);
+ function readTable(obj,path){
+  for(const [key,value] of Object.entries(obj)){
+   if(!path && (key==="profile" || key==="schema_version"))continue;
+   if(key.includes("."))throw new Error(`Clé inconnue « ${key} ».`);
+   const full=path+key,setting=full.slice(PREFIX.length);
+   if(full.startsWith(PREFIX) && Object.hasOwn(SCHEMA,setting)){
+    const numeric=isNum(setting);
+    if(numeric ? !["number","bigint"].includes(typeof value) : typeof value!=="boolean")
+     throw new Error(`Pour « ${LABEL[setting]} », entre ${numeric?"un nombre":"true ou false"}.`);
+    v[setting]=numeric?Number(value):value;
+   }else if(tables.includes(full)){
+    if(Array.isArray(value)){
+     const fields=positionalKeys(full);
+     if(value.length>fields.length)ignored.push(full);
+     readTable(Object.fromEntries(fields.slice(0,value.length).map((field,i)=>[field,value[i]])),full+".");
+     continue;
+    }
+    if(!value || typeof value!=="object" || value instanceof Date)
+     throw new Error(`[${full}] doit contenir des réglages.`);
+    readTable(value,full+".");
+   }else throw new Error(`Clé inconnue « ${full} ». Vérifie son nom.`);
+  }
+ }
+ readTable(doc,"");
+ const issues=problems(v);
+ for(const [k,message] of issues)throw new Error(`« ${LABEL[k]} » : ${message}`);
+ return {v,name,ignored};
+}
+
+// ---------- The grading rule, on one invented pass ----------
+const ZONES=[["start","loin (plus de 926 m)"],["middle","au milieu (926 à 463 m)"],["in_close","près (463 à 150 m)"],["ramp","les 150 derniers mètres"]];
+const size=(x,s,m,g)=>x<s?0:x<m?1:x<g?2:3;
+// Same table as convention_effective_severity (src/grading.rs). 0 OK, 1 (OK), 2 --.
+const PLANES=RULES.planes,POINTS=RULES.points;
+function cell(sz,corr,late){
+ return RULES[late?"late":"early"][sz-1][["good","average","poor"].indexOf(corr)];
+}
+function correction(a,v,axis){
+ if(a.corr==="swing"){
+  const threshold=v[axis===2?"aoa.oscillation_swing_deg":"corrections.oscillation_swing_deg"];
+  if(Math.abs(a.dev)/2>=threshold)return "poor";
+  return 1<=v[D+a.zone+"_s"]?"good":"average";
+ }
+ if(a.corr==="worse")return "poor";
+ if(a.corr==="open")return v["corrections.benefit_of_doubt_at_touchdown"]?"average":"poor";
+ return Number(a.corr)<=v[D+a.zone+"_s"]?"good":"average";
+}
+function gradePass(p,v){
+ const near=z=>z==="in_close"||z==="ramp";
+ if(near(p.gs.zone)&&p.gs.dev< -v["cut.glideslope_low_deg"])return {g:"C",why:`avion ${fr(-p.gs.dev,1)}° trop bas près du pont. Approche dangereuse.`};
+ if(p.sink>=v["cut.sink_rate_mps"])return {g:"C",why:`descente à ${fr(p.sink,1)} m/s près du pont. Approche dangereuse.`};
+ if(p.bank>=v["cut.bank_deg"])return {g:"C",why:`avion penché à ${fr(p.bank,0)}° près du pont. Approche dangereuse.`};
+ const [fast,onLow,onHigh,slow]=PLANES[p.plane],off=Math.abs(p.aoa.dev);
+ const angle=p.aoa.dev<0?onLow+p.aoa.dev:onHigh+p.aoa.dev;
+ let aoa=off===0?0:off>=v["aoa.gross_deg"]?3:(angle<=fast||angle>=slow)?2:1;
+ if(aoa===3&&p.hold<v["aoa.gross_min_duration_s"])aoa=2;
+ if(p.hold<v["aoa.min_duration_s"])aoa=0;
+ const axes=[
+  ["La hauteur",p.gs,size(Math.abs(p.gs.dev),v["glideslope.small_deg"],v["glideslope.moderate_deg"],v["glideslope.gross_deg"])],
+  ["L’alignement",p.lu,size(Math.abs(p.lu.dev),v["lineup.small_deg"],v["lineup.moderate_deg"],v["lineup.gross_deg"])],
+  ["La vitesse",p.aoa,aoa]];
+ let worst=null;
+ axes.forEach(([n,a,sz],i)=>{
+  if(!sz)return;
+  const c=correction(a,v,i);let r=cell(sz,c,near(a.zone));
+  if(i===2&&v["aoa.cap_at_ok_parentheses"])r=Math.min(r,1);
+  const rank=r*100+ZONES.findIndex(z=>z[0]===a.zone)*10+sz;
+  if(!worst||rank>=worst.rank)worst={rank,r,n,sz,c,a};
+ });
+ if(!worst){
+  const exact=p.gs.dev<=v["perfect.glideslope_high_deg"]&&p.gs.dev>=-v["perfect.glideslope_low_deg"]&&Math.abs(p.lu.dev)<=v["perfect.lineup_deg"];
+  const timed=p.groove>=v["perfect.groove_time_min_s"]&&p.groove<=v["perfect.groove_time_max_s"];
+  if(exact&&timed)return {g:"_OK_",why:"pente et axe dans les limites, aucun écart retenu et finale dans le temps prévu."};
+  return {g:"OK",why:exact?`aucun écart, mais pas parfaite : la finale dure ${fr(p.groove,1)} s.`:"aucun écart noté, mais pas assez précise pour être parfaite."};
+ }
+ const open=worst.a.corr==="open",how={good:"bien corrigé",average:open?"encore là au toucher":"corrigé trop tard",poor:open?"encore là au toucher, sans bénéfice du doute":worst.a.corr==="swing"?"deux zigzags assez grands pour compter":"aggravé après une correction"}[worst.c];
+ return {g:["OK","(OK)","--"][worst.r],why:`${worst.n} décide : ${["","petit écart","écart moyen","gros écart"][worst.sz]}, ${how}.`};
+}
+
+// ---------- Sections ----------
+const SECTIONS=[
+{id:"hauteur",t:"Hauteur",p:"L’avion suit une pente invisible jusqu’au pont. Ici, tu décides à partir de quand il est un peu, franchement ou beaucoup trop haut ou trop bas.",
+ fig:()=>fan("side"),cap:"Les couleurs montrent où commence chaque écart. Près du toucher, la largeur des bandes reste fixe. Hauteurs et angles sont grossis pour rester lisibles.",
+ m:"Avec ces trois valeurs augmentées de 20 %, 2 passes sur 84 changent de note. Dans cet essai, la hauteur seule change peu de notes.",
+ k:["glideslope.small_deg","glideslope.moderate_deg","glideslope.gross_deg"]},
+{id:"alignement",t:"Alignement",p:"Vu du dessus, l’avion doit rester dans l’axe de la piste oblique. Ici, tu décides à partir de quand il est trop à gauche ou trop à droite.",
+ fig:()=>fan("top"),cap:"Les couleurs montrent où commence chaque écart. Près du toucher, la largeur des bandes reste fixe. La piste est tournée de 9° par rapport au bateau : c’est elle que l’avion suit.",
+ m:"Avec ces trois valeurs augmentées de 20 %, il y a 6 notes -- de moins sur 84 passes.",
+ k:["lineup.small_deg","lineup.moderate_deg","lineup.gross_deg"]},
+{id:"vitesse",t:"Vitesse",p:"Le pilote juge sa vitesse avec l’angle de l’avion dans l’air, l’AoA. Trop petit, il va trop vite. Trop grand, il va trop lentement.",
+ fig:aoaFig,cap:"L’AoA se lit de gauche à droite. Choisir un avion change aussi celui du banc d’essai.",
+ m:"C’est le point qui pèse le plus. Si la vitesse seule ne peut plus donner --, 12 passes sur 84 remontent à (OK).",
+ k:["aoa.gross_deg","aoa.cap_at_ok_parentheses","aoa.min_duration_s","aoa.gross_min_duration_s","aoa.oscillation_swing_deg"]},
+{id:"corrections",t:"Corrections",p:"Se tromper coûte moins cher si on corrige vite. Le chrono part au pire moment de l’écart. Si l’avion revient à temps et reste en place, la correction est bonne.",
+ fig:timeFig,cap:"En vert, le temps laissé pour réussir une bonne correction.",
+ m:"Doubler tous les temps change 5 passes sur 84. Retirer le bénéfice du doute en fait baisser 23.",
+ k:[D+"start_s",D+"middle_s",D+"in_close_s",D+"ramp_s","corrections.benefit_of_doubt_at_touchdown","corrections.oscillation_swing_deg"]},
+{id:"danger",t:"Danger",p:"Une approche dangereuse reçoit C, 0 point, même si l’avion accroche un brin. Ces limites se déplacent, mais le programme refuse qu’on les supprime.",
+ fig:cutFig,cap:"Dans les 463 derniers mètres, dépasser la limite de hauteur suffit une fois. Pour la descente ou l’inclinaison, il faut atteindre la limite trois mesures de suite.",
+ m:"Attention à la descente : avec une limite à 6 m/s, on passe de 2 à 15 passes dangereuses.",
+ k:["cut.glideslope_low_deg","cut.sink_rate_mps","cut.bank_deg"]},
+{id:"parfaite",t:"Passe parfaite",p:"La note _OK_ vaut 5 points. Il faut une passe sans aucun écart, qui reste dans cette petite fenêtre, avec une finale de la bonne durée. Un simple toucher (touch-and-go) ne peut pas l’avoir.",
+ fig:perfectFig,cap:"En pointillés, la limite où un écart commence à compter. Élargir la fenêtre verte au-delà ne change rien.",
+ m:"Aucune passe ne l’a obtenue, même avec des limites très larges. La finale dure le plus souvent autour de 20 s : seulement 10 passes sur 84 tiennent entre 15 et 18 s.",
+ k:["perfect.glideslope_high_deg","perfect.glideslope_low_deg","perfect.lineup_deg","perfect.groove_time_min_s","perfect.groove_time_max_s"]}
+];
+const SECTION_OF=Object.fromEntries(SECTIONS.flatMap(s=>s.k.map(k=>[k,s.id])));
+
+// ---------- Drawings, redrawn from the current values ----------
+// Each returns [drawing, sentence with the current values]. "hot" is the setting being
+// edited: its limit is drawn thicker.
+let plane="F-14",hot=null;
+const FILL={target:"var(--target)",small:"var(--small)",medium:"var(--medium)",large:"var(--large)"};
+const svg=(w,h,body,label)=>`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${label}">${body}</svg>`;
+const sw=f=>`<i class="swatch" style="background:${FILL[f]}"></i>`;
+const thick=k=>hot===k?3.5:1.5;
+// F/A-18 Hornet, 100 units long, nose to the right: outlines traced from NASA's public-domain
+// three-view of the F-18 HARV (Wikimedia Commons, "F-18 HARV 3 view.gif").
+const AIR={
+side:"M-31.3 -11.2 -36.5 -11.2 -37.5 -9.6 -36.6 -8.8 -36.6 -8.3 -37.1 -7.4 -36.3 -6.8 -35.3 1.3 -36.4 0.6 -37.5 0.5 -38 0 -44.3 0.3 -44.8 0.8 -44.9 1.6 -47 2.7 -48.6 2.6 -50 3.2 -47.5 4.3 -46.1 4.3 -44.5 4.7 -44.2 4.5 -44.3 4.9 -45.5 5 -48.7 5 -49.2 5.4 -49.4 6.5 -49 7.2 -47.7 7.8 -45.1 8.3 -44.5 8 -44.2 8.1 -44.2 8.7 -43.6 9.2 -45.1 9.4 -45.6 10 -45.4 10.7 -44.9 11.2 -44.3 11.2 -43.9 10.7 -27.5 10.3 -20.6 10.9 -3.3 11.2 -2.2 10.8 -1.5 10.2 2.8 9.8 15.1 10.3 33.1 10.3 33.8 11.2 34.3 11.2 34.8 10.4 44.4 10.2 48.6 9.4 50 8.6 49.3 7.7 45.8 6 39.6 4 30.9 1.9 24.9 -1 22.3 -1.8 16.6 -1.6 11 -0.8 8.5 -0.7 7.9 -1.7 5.3 -1.9 4.9 -1.4 4.8 -0.8 -3.8 -0.3 -4 -1.6 -4.5 -2.1 -5 -2.1 -5.5 -1.6 -5.7 -0.3 -5.9 -0.2 -20 0.5 -29.8 -10.6 -30.3 -11.1Z",
+top:"M-16.6 -35.6 -12.8 -35.6 -12.4 -34.9 -5.5 -35 -3.4 -34.4 -2.8 -34.5 -2.8 -35.2 -2.4 -35.6 -1.3 -34.1 -1.2 -33.6 -2.2 -32.6 -2.8 -33.3 -3.3 -33.3 -5.3 -32.6 -12.3 -32.6 -0.4 -8.5 7.1 -8.2 18 -6.2 25.5 -5.3 27.7 -4.6 30.1 -3.3 38.4 -3.2 43.6 -2.6 49 -1.1 50 -0.3 50 0.3 48.7 1.2 42.7 2.8 37.3 3.2 30.1 3.3 27.7 4.6 25.5 5.3 18 6.2 8.3 8 -0.4 8.5 -12.3 32.6 -5.3 32.6 -3.3 33.3 -2.8 33.3 -2.2 32.6 -1.2 33.6 -2 35.2 -2.4 35.6 -2.8 35.2 -2.8 34.5 -3.4 34.4 -5.5 35 -12.4 34.9 -12.8 35.6 -16.6 35.6 -17.6 35.1 -23.5 35.2 -23.8 34.8 -24.2 22.9 -24.5 22.6 -25.3 8.7 -31.3 10.9 -34.6 10.6 -44 19 -48.1 18.9 -49.1 18.5 -49.9 17.7 -50 16.3 -45.2 6.3 -48.3 6.2 -49.7 5.4 -49.7 2.2 -49.4 2 -49.7 0.6 -48.9 0 -49.7 -0.6 -49.4 -1.9 -49.7 -2.2 -49.7 -5.4 -48.3 -6.2 -45.2 -6.3 -50 -16.3 -50 -17.2 -49.8 -17.8 -48.5 -18.8 -44 -19 -34.6 -10.6 -31.3 -10.9 -25.3 -8.7 -24.5 -22.6 -24.2 -22.9 -23.8 -34.8 -23.5 -35.2 -17.6 -35.1Z",
+back:"M10.2 -10.8 10.7 -10.2 7.1 2.4 8.7 2.8 32.7 4.9 32.6 4.4 33 4 33.5 4.5 34.5 4.5 35 4 35.4 4.4 35.2 4.7 35.4 6.4 35 6.8 34.7 6.5 33.3 6.5 33 6.8 32.7 6.2 16.1 5.6 18.9 6.1 19.3 6.5 18.8 7 7.7 6.9 7.9 8.6 6.8 9.7 5.6 9.7 3.6 10.4 1.4 10 0.8 10.8 0.3 10.6 -0.8 10.8 -1.4 10 -3.6 10.4 -5.7 9.6 -6.9 9.7 -7.9 8.6 -7.7 6.9 -18.9 7 -19.3 6.5 -18.8 6 -16.1 5.6 -32.5 6.2 -32.8 6.8 -33.2 6.5 -35 6.8 -35.4 6.4 -35.1 4.7 -35.4 4.4 -35 4 -34.5 4.5 -33.5 4.5 -32.8 4 -32.4 4.8 -8.7 2.8 -7.1 2.4 -10.6 -10 -10.7 -10.4 -10.3 -10.8 -9.5 -9.9 -5.5 0.3 -5 -0.2 -3.7 -0.1 -2.1 -2.5 -1.2 -3.3 -0.3 -3.6 1.5 -3.1 3.8 -0.1 4.1 -0.3 5.1 -0.2 5.5 0.3 9.4 -9.7Z"};
+// Nimitz-class carrier, in metres. "top": flight deck outline from "Aircraft carrier
+// comparison.svg" (Wikimedia Commons, CC0), turned so that the angled deck runs along x, with
+// the touchdown point at the origin, 67 m past the ramp. "side": profile drawn for this page to
+// the class's dimensions, from the ramp (x = 0) to the bow, heights above the waterline.
+const CVN={
+top:"M-63.6 -25.8 -66.9 -16.2 -67.1 16.5 -57.5 18.1C-56.3 20.2 -54.6 22 -52.2 23.5L-34.1 29.4 -33 33.8 150.4 63.1 176.2 49.1 254 54.2 254.9 49.5 259.9 49.4 260 47.1 255.2 46.1 258 28.9 182.6 11.2 155.8 -15.3 127.1 -20 114.5 -18.6 -23.1 -40.6 -30.5 -23.8Z",
+side:"M0 17.5Q0 19.5 2.5 19.5H84V33H82.5V37H90.5V33H89V19.5H98V34H100V41H103V46.5H108V63H110.5V56H114V53.5H110.5V46.5H116V41H121V34.5H126V19.5H333L331.5 17 322 0H11L9 6 3 11 0 14.5Z"};
+const RAMP=67;
+const craft=(view,x,y,scale,turn=0)=>`<path transform="translate(${x} ${y}) rotate(${turn}) scale(${scale})" d="${AIR[view]}" fill="var(--navy)"/>`;
+function fan(kind){
+ const side=kind==="side",axis=side?"glideslope":"lineup";
+ const keys=["small","moderate","gross"].map(s=>`${axis}.${s}_deg`),sizes=keys.map(k=>V[k]);
+ const ref=side?100:150,tan=a=>Math.tan(a*Math.PI/180);
+ // 750 m of approach, then the ship at the same horizontal scale.
+ const K=0.68,X0=536,H=232,deck=176,sea=deck+19.5*1.3,mid=116;
+ const X=d=>X0-K*d,Y=d=>side?deck-0.11*d:mid;
+ const scale=110/tan(Math.max(side?3:4,sizes[2]));
+ // Seen from the side the corridor ends at the touchdown point, from above at the ramp.
+ const end=side?0:RAMP,W=X(end);
+ // Inside the reference distance the corridor keeps its width.
+ const edge=(sign,a)=>[750,ref,end].map(d=>`${X(d).toFixed(1)},${(Y(d)+sign*scale*tan(a)*Math.max(d,ref)/750).toFixed(1)}`);
+ const band=(a,c)=>`<polygon points="${[...edge(-1,a),...edge(1,a).reverse()].join(" ")}" fill="${FILL[c]}"/>`;
+ const h=keys.indexOf(hot),outline=h<0?"":[-1,1].map(sign=>`<polyline points="${edge(sign,sizes[h]).join(" ")}" fill="none" stroke="var(--navy)" stroke-width="3"/>`).join("");
+ let body=`<defs><clipPath id="fan-${kind}"><rect width="${W}" height="${H}"/></clipPath></defs><g clip-path="url(#fan-${kind})"><rect width="${W}" height="${H}" fill="${FILL.large}"/>${band(sizes[2],"medium")}${band(sizes[1],"small")}${band(sizes[0],"target")}<path d="M${X(750)} ${Y(750)}L${W} ${Y(end)}" stroke="var(--navy)" stroke-width="2" stroke-dasharray="7 6"/>${outline}</g>`;
+ if(side)body+=`<rect y="${sea}" width="720" height="${H-sea}" fill="var(--sea)"/><path transform="translate(${X(RAMP)} ${sea}) scale(${K} -1.3)" d="${CVN.side}" fill="var(--navy)"/>${craft("side",X(430),Y(430),.74,-4)}`;
+ else body+=`<g transform="translate(${X0} ${mid}) scale(${K})"><path d="${CVN.top}" fill="var(--navy)"/><path d="M-67 0H158" stroke="#fff" stroke-width="1.4" stroke-dasharray="9 7"/><path d="M-24 -13V13M-12 -13V13M0 -13V13M12 -13V13" stroke="#fff" stroke-width=".9" opacity=".7"/></g>${craft("top",X(430),mid,.74)}`;
+ body+=`<text class="b" x="14" y="30">${side?"Trop haut":"Trop à gauche"}</text><text class="b" x="14" y="${side?sea-10:220}">${side?"Trop bas":"Trop à droite"}</text>`;
+ const metres=x=>fr(tan(x)*ref,2)+" m";
+ return [`<div class="fan">${svg(720,H,body,side?"Couloir de hauteur vu de côté, jusqu’au porte-avions":"Couloir d’alignement vu du dessus, jusqu’à la piste oblique")}</div>`,
+  `Dans les ${ref} derniers mètres : ${sizes.map((v,i)=>sw(["small","medium","large"][i])+["petit","moyen","gros"][i]+" dès "+metres(v)).join(" · ")}.`];
+}
+function aoaFig(){
+ const [a,b,c,d]=PLANES[plane],g=V["aoa.gross_deg"],gl=b-g,gr=c+g;
+ const pad=Math.max(1,g*.15),lo=Math.floor(gl-pad),hi=Math.ceil(gr+pad);
+ const X=v=>25+(v-lo)/(hi-lo)*670;
+ const band=(x,y,f)=>y>x?`<rect x="${X(x)}" y="32" width="${X(y)-X(x)}" height="38" fill="${FILL[f]}"/>`:"";
+ const lamps=`<path d="M56 19l9 -9 9 9" fill="none" stroke="#a12f25" stroke-width="4"/><circle cx="${X((b+c)/2)}" cy="14" r="7" fill="none" stroke="#976900" stroke-width="4"/><path d="M646 10l9 9 9 -9" fill="none" stroke="#096047" stroke-width="4"/>`;
+ const chart=band(lo,gl,"large")+band(gl,a,"medium")+band(Math.max(a,gl),b,"small")+band(b,c,"target")+band(c,Math.min(d,gr),"small")+band(d,gr,"medium")+band(gr,hi,"large");
+ const ticks=[lo,(lo+hi)/2,hi].map(v=>`<text x="${X(v)}" y="96" text-anchor="middle">${fr(v)}°</text>`).join("");
+ const edges=hot==="aoa.gross_deg"?`<path d="M${X(gl)} 27V75M${X(gr)} 27V75" stroke="var(--navy)" stroke-width="3.5"/>`:"";
+ return [`<div class="aoa-chart">${svg(720,108,lamps+`<text x="88" y="23">Trop rapide</text><text x="633" y="23" text-anchor="end">Trop lent</text>`+chart+edges+ticks,"Bandes d’incidence en degrés")}</div>`,
+  `${plane} · ${sw("target")}Bonne vitesse entre ${fr(b)} et ${fr(c)}°. ${sw("small")}Petit écart juste en dehors de cette zone. ${sw("medium")}Moyen dès ${fr(a)}° côté rapide ou ${fr(d)}° côté lent, sauf si le seuil de gros écart est déjà atteint. ${sw("large")}Gros dès ${fr(gl)}° ou moins, ou ${fr(gr)}° ou plus.<br>Écart retenu dès ${fr(V["aoa.min_duration_s"])} s. Gros écart dès ${fr(V["aoa.gross_min_duration_s"])} s à ce niveau. Zigzag retenu dès ${fr(V["aoa.oscillation_swing_deg"])}°. Pire note due à la vitesse : ${V["aoa.cap_at_ok_parentheses"]?"(OK)":"--"}.`];
+}
+function timeFig(){
+ const names=["Loin","Au milieu","Près","Tout près du pont"],vals=ZONES.map(z=>V[D+z[0]+"_s"]),max=Math.max(6,...vals)*1.12,W=v=>v/max*396;
+ let s="";
+ names.forEach((n,i)=>{
+  const y=6+i*40,v=vals[i],on=hot===D+ZONES[i][0]+"_s";
+  s+=`<text class="b" x="0" y="${y+20}">${n}</text><rect x="260" y="${y}" width="450" height="28" rx="4" fill="${FILL.small}"/><rect x="260" y="${y}" width="${W(v)}" height="28" rx="4" fill="${FILL.target}"${on?` stroke="var(--navy)" stroke-width="3"`:""}/><text x="${266+W(v)}" y="${y+20}">${fr(v)} s</text>`;
+ });
+ return [`<div class="time-chart">${svg(720,164,s,"Temps laissé pour corriger dans chaque zone")}</div>`,
+  `Au toucher, un écart encore ouvert reçoit une correction ${V["corrections.benefit_of_doubt_at_touchdown"]?"moyenne":"mauvaise"}. Zigzag retenu dès ${fr(V["corrections.oscillation_swing_deg"])}°.`];
+}
+function cutFig(){
+ const kl="cut.glideslope_low_deg",ks="cut.sink_rate_mps",kb="cut.bank_deg",low=V[kl],sink=V[ks],bank=V[kb];
+ const title=(x,t)=>`<text class="b" x="${x}" y="18" text-anchor="middle">${t}</text>`;
+ // Too low: everything under the limit line is red. The dashed line is the glide path.
+ const T=[176,150],sea=T[1]+19.5*.8,at=(deg,r)=>{const a=(24-deg*6)*Math.PI/180;return [+(T[0]-r*Math.cos(a)).toFixed(1),+(T[1]-r*Math.sin(a)).toFixed(1)];};
+ const p1=`<path d="M${T}L${at(low,400)}L-400 500H${T[0]}Z" fill="${FILL.large}" clip-path="url(#cut-low)"/><clipPath id="cut-low"><rect width="240" height="186"/></clipPath><path d="M${T}L${at(0,240)}" stroke="var(--navy)" stroke-width="2" stroke-dasharray="6 5"/><path d="M${T}L${at(low,400)}" stroke="var(--navy)" stroke-width="${thick(kl)}"/><rect y="${sea}" width="240" height="${186-sea}" fill="var(--sea)"/><path transform="translate(${T[0]-RAMP*.42} ${sea}) scale(.42 -.8)" d="${CVN.side}" fill="var(--navy)"/>${craft("side",...at(low,118),.5,-4)}${title(120,`Trop bas : ${val(kl,low)}`)}`;
+ const Y=v=>38+v/14*130;
+ const p2=`<rect x="103" y="38" width="34" height="130" rx="4" fill="${FILL.target}"/><rect x="103" y="${Y(sink)}" width="34" height="${168-Y(sink)}" fill="${FILL.large}"/><path d="M97 ${Y(sink)}H143" stroke="var(--navy)" stroke-width="${thick(ks)}"/><rect x="94" y="${Y(3)}" width="4" height="${Y(4)-Y(3)}" fill="var(--t)"/><text class="fine" x="87" y="${Y(3.5)+5}" text-anchor="end">normal</text><text class="b" x="148" y="${Y(sink)+5}">${val(ks,sink)}</text>${title(120,"Descend trop vite")}`;
+ const r=74,cx=120,cy=108,P=a=>`${(cx+r*Math.cos(a*Math.PI/180)).toFixed(1)} ${(cy+r*Math.sin(a*Math.PI/180)).toFixed(1)}`;
+ let p3="";
+ for(const side of [0,180])for(const sign of [1,-1])p3+=`<path d="M${cx} ${cy}L${P(side+sign*bank)}A${r} ${r} 0 0 ${sign>0?1:0} ${P(side+sign*90)}Z" fill="${FILL.large}"/><path d="M${cx} ${cy}L${P(side+sign*bank)}" stroke="var(--navy)" stroke-width="${thick(kb)}"/>`;
+ p3+=`<path d="M${cx-r} ${cy}H${cx+r}" stroke="var(--muted)" stroke-dasharray="5 5"/>${craft("back",cx,cy,1.7,bank)}${title(cx,`Trop penché : ${val(kb,bank)}`)}`;
+ return [`<div class="draw-parts">${svg(240,186,p1,"Limite de hauteur sous la pente")}${svg(240,186,p2,"Limite de descente")}${svg(240,186,p3,"Limite d’inclinaison")}</div>`,
+  `Note C dès ${val(kl,low)} sous la pente, ${val(ks,sink)} de descente ou ${val(kb,bank)} d’inclinaison.`];
+}
+function perfectFig(){
+ const kh="perfect.glideslope_high_deg",kw="perfect.glideslope_low_deg",ku="perfect.lineup_deg",ka="perfect.groove_time_min_s",kz="perfect.groove_time_max_s";
+ const h=V[kh],l=V[kw],u=V[ku],a=V[ka],b=V[kz],cx=180,cy=110;
+ const gs=V["glideslope.small_deg"],ls=V["lineup.small_deg"],S=Math.min(76,92/gs,156/ls);
+ const x0=cx-u*S,x1=cx+u*S,y0=cy-h*S,y1=cy+l*S;
+ const line=(k,d)=>hot===k?`<path d="${d}" stroke="var(--navy)" stroke-width="3.5"/>`:"";
+ const p1=`<rect x="10" y="8" width="340" height="204" rx="6" fill="#dbe8f0"/><rect x="${x0}" y="${y0}" width="${x1-x0}" height="${y1-y0}" fill="${FILL.target}" stroke="var(--t)"/><rect x="${cx-ls*S}" y="${cy-gs*S}" width="${2*ls*S}" height="${2*gs*S}" fill="none" stroke="var(--ink)" stroke-dasharray="6 5"/>${line(kh,`M${x0} ${y0}H${x1}`)}${line(kw,`M${x0} ${y1}H${x1}`)}${line(ku,`M${x0} ${y0}V${y1}M${x1} ${y0}V${y1}`)}${craft("back",cx,cy,.72)}<text class="fine" x="18" y="26">trop haut</text><text class="fine" x="18" y="203">trop bas</text>`;
+ const X=v=>22+(v-5)/35*315;
+ let p2=`<text class="b" x="22" y="44">Durée de la finale</text><rect x="22" y="84" width="315" height="30" rx="4" fill="${FILL.small}"/><rect x="${X(a)}" y="84" width="${X(b)-X(a)}" height="30" fill="${FILL.target}"/>${line(ka,`M${X(a)} 80V118`)}${line(kz,`M${X(b)} 80V118`)}<path d="M${X(20)} 62V122" stroke="var(--navy)" stroke-width="3"/><text x="${X(20)+8}" y="74" style="font-size:13px">tes passes : environ 20 s</text>`;
+ for(let v=10;v<=40;v+=10)p2+=`<text class="fine" x="${X(v)}" y="140" text-anchor="${v===40?"end":"middle"}">${v} s</text>`;
+ p2+=`<text x="22" y="176">Parfaite entre ${fr(a)} et ${fr(b)} s</text>`;
+ return [`<div class="draw-parts perfect-parts">${svg(360,220,p1,"Fenêtre de hauteur et d’alignement")}${svg(360,220,p2,"Fenêtre de durée")}</div>`,
+  `Parfaite : de ${val(kw,l)} sous la pente à ${val(kh,h)} au-dessus, à ${val(ku,u)} de l’axe au plus, finale de ${fr(a)} à ${fr(b)} s.`];
+}
+
+// ---------- Page ----------
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],id=k=>"k-"+k.replace(/\./g,"-");
+function control(k){
+ const [label,help,u,up,color]=C[k],i=id(k),bool=!isNum(k);
+ const origin=bool?"Revenir au choix d’origine":`Revenir à ${val(k,SCHEMA[k].def)}`;
+ const status=`<div class="status"><span class="tag" id="${i}-tag"></span><button class="link back" data-back="${k}" aria-label="${origin} · ${label}">${origin}</button></div>`;
+ let set;
+ if(bool){
+  set=`<div class="choice" role="radiogroup" aria-labelledby="${i}-title" aria-describedby="${i}-help">${[true,false].map((b,n)=>`<label><input type="radio" name="${i}" data-k="${k}" value="${b}"><span>${u[n]}</span></label>`).join("")}</div><div class="row">${status}</div>`;
+ }else{
+  const ends=up==="lenient"?["Plus sévère","Plus indulgent"]:["Plus indulgent","Plus sévère"];
+  // The field is a spin button: arrow keys step it, so the two buttons stay out of the tab order.
+  set=`<div class="row"><div class="stepper"><button data-step="-1" data-k="${k}" tabindex="-1" aria-label="Diminuer · ${label}">−</button><span class="field"><input id="${i}" type="text" inputmode="decimal" autocomplete="off" role="spinbutton" data-k="${k}" aria-describedby="${i}-help ${i}-hint"><span class="unit" aria-hidden="true">${u}</span></span><button data-step="1" data-k="${k}" tabindex="-1" aria-label="Augmenter · ${label}">+</button></div>${status}</div>
+   <div class="slide"><i class="origin"></i><input type="range" data-k="${k}" min="0" max="1000" step="1" aria-labelledby="${i}-title" aria-describedby="${i}-help ${i}-hint"></div>
+   <div class="ends"><span>${ends[0]}</span><span>${ends[1]}</span></div>`;
+ }
+ return `<div class="ctl" data-ctl="${k}"><div class="what"><${bool?"h3":"label"} id="${i}-title"${bool?"":` for="${i}"`}>${color?sw(color):""}${label}</${bool?"h3":"label"}><p id="${i}-help">${help}</p></div><div class="set">${set}</div>${bool?"":`<p class="hint" id="${i}-hint"></p>`}</div>`;
+}
+$("#nav").innerHTML=SECTIONS.map(s=>`<a href="#${s.id}">${s.t}</a>`).join("")+`<a href="#fichier">Ton fichier</a><a href="#bench">Banc d’essai</a>`;
+$("#main").innerHTML=`<p class="legend" aria-hidden="true"><span><i class="k-origin"></i>valeur d’origine</span><span><i class="k-free"></i>plage possible</span><span><i class="k-blocked"></i>retenu par un réglage voisin</span></p>`+
+SECTIONS.map(s=>`<section id="${s.id}"><h2>${s.t}</h2><p>${s.p}</p>
+<figure>${s.id==="vitesse"?`<div class="pick" role="group" aria-label="Avion du dessin et du banc">${Object.keys(PLANES).map(p=>`<button data-plane="${p}">${p}</button>`).join("")}</div>`:""}<div data-fig="${s.id}"></div><figcaption data-sum="${s.id}"></figcaption></figure>
+<p class="cap">${s.cap}</p><div>${s.k.map(control).join("")}</div><p class="measured"><b>Mesuré sur 84 passes.</b> ${s.m}</p></section>`).join("")+
+`<section id="fichier"><h2>Ton fichier</h2>
+<h3 id="changes-title" tabindex="-1"></h3><ul id="changes"></ul>
+<p>Les mesures de cette page viennent de 84 passes humaines de septembre 2026, surtout sur F-14, et pour les deux tiers d’un seul pilote. Elles montrent l’effet d’un réglage changé seul. Elles ne disent pas quelle valeur est la bonne.</p>
+<ol><li>Relie le dossier de LSO en haut de la page et enregistre. Sinon, télécharge le fichier et pose-le à côté de <code>lso.exe</code> sous son nom exact : <code>lso.toml</code>.</li>
+<li>Pour voir son effet sur tes vraies passes sans rien modifier, lance :<br><code>lso.exe --config lso.toml grade-ab &lt;dossier des rapports&gt;</code></li>
+<li>Relance LSO : il lit le fichier une seule fois, au démarrage. Les passes déjà notées ne changent pas.</li></ol>
+<div class="acts"><button id="save2">Télécharger lso.toml</button><button id="open2">Ouvrir un fichier</button><button id="copy">Copier le texte</button><span id="copied" role="status" class="muted"></span></div>
+<pre id="toml" tabindex="0" aria-label="Contenu de lso.toml"></pre>
+<p class="cap">Silhouettes : F/A-18 Hornet d’après le plan trois-vues du F-18 HARV de la NASA (domaine public) ; pont d’un porte-avions de classe Nimitz d’après « Aircraft carrier comparison.svg », Wikimedia Commons (CC0).</p></section>`;
+
+// ---------- Bench ----------
+const CORR=[["0.5","corrigé en 0,5 s"],["1","corrigé en 1 s"],["2","corrigé en 2 s"],["4","corrigé en 4 s"],["open","encore là au toucher"],["swing","deux zigzags, puis retour dans la cible"],["worse","ça empire après une correction"]];
+const clean=()=>({plane:"F-14",gs:{dev:0,zone:"ramp",corr:"open"},lu:{dev:0,zone:"ramp",corr:"open"},aoa:{dev:0,zone:"ramp",corr:"open"},hold:2,sink:3.5,bank:3,groove:17});
+const EX={
+ "Passe propre":p=>p,
+ "Un peu haut à la fin":p=>{p.gs.dev=.6},
+ "Décalé, vite corrigé":p=>{p.lu={dev:-1.6,zone:"middle",corr:"1"}},
+ "Trop lent au pont":p=>{p.aoa.dev=2.4},
+ "Trop bas":p=>{p.gs={dev:-2.7,zone:"in_close",corr:"2"}}};
+const example=n=>{const p=clean();EX[n](p);return p};
+let activeExample="Un peu haut à la fin",P=example(activeExample);
+const opts=(a,v)=>a.map(([k,t])=>`<option value="${k}"${k===v?" selected":""}>${t}</option>`).join("");
+const say={gs:d=>d===0?"pile sur la pente":`${fr(Math.abs(d),1)}° trop ${d>0?"haut":"bas"}`,lu:d=>d===0?"pile dans l’axe":`${fr(Math.abs(d),1)}° à ${d>0?"droite":"gauche"}`,aoa:d=>d===0?"bonne vitesse":`${fr(Math.abs(d),1)}° hors de la bonne zone, trop ${d>0?"lent":"rapide"}`};
+function bench(){
+ const ax=(k,n,r,more="")=>`<fieldset><legend>${n}</legend><div class="row"><span id="b-${k}"></span></div><input type="range" data-b="${k}.dev" min="${-r}" max="${r}" step="0.1" value="${P[k].dev}" aria-label="${n} : écart"><div id="on-${k}" class="hold"><div class="two"><select data-b="${k}.zone" aria-label="${n} : à quel endroit">${opts(ZONES,P[k].zone)}</select><select data-b="${k}.corr" aria-label="${n} : correction">${opts(CORR,P[k].corr)}</select></div>${more}</div></fieldset>`;
+ const one=(k,n,a,b,st)=>`<div class="row"><span>${n}</span><span id="b-${k}"></span></div><input type="range" data-b="${k}" min="${a}" max="${b}" step="${st}" value="${P[k]}" aria-label="${n}">`;
+ $("#bench").innerHTML=`<h2>Banc d’essai</h2><p>Essaie une passe inventée en Case I, avec un brin pris et des mesures complètes. Chaque axe a un seul écart. Au plus près du pont, le banc place cet écart à 150 m. Le délai part du pire écart et s’arrête au début de la correction. L’avion revient ensuite dans la cible et y reste.</p>
+ <div class="notes"><div class="note" id="n0"><span>Règles d’origine</span><b></b><span></span></div><div class="note" id="n1"><span>Tes réglages</span><b></b><span></span></div></div>
+ <p class="why" id="why"></p><p id="versus"></p><span id="bench-status" class="sr" role="status" aria-atomic="true"></span>
+ <div class="pick">${Object.keys(EX).map(n=>`<button data-ex="${n}" aria-pressed="${n===activeExample}">${n}</button>`).join("")}</div>
+ ${ax("gs","Hauteur",5)}${ax("lu","Alignement",6)}${ax("aoa","Vitesse",5,one("hold","Durée de l’écart de vitesse",.2,10,.1))}
+ <label>Avion du banc et du dessin<select data-b="plane">${opts(Object.keys(PLANES).map(x=>[x,x]),P.plane)}</select></label>
+ <fieldset><legend>Tout près du pont</legend>${one("sink","Descente près du pont",2,13,.1)}${one("bank","Avion penché près du pont",0,50,1)}${one("groove","Durée de la finale",5,40,.5)}</fieldset>
+ <p>La descente et l’inclinaison choisies durent au moins trois mesures près du pont. La vitesse est mesurée avec un vent connu. Avec « deux zigzags », chaque changement de sens parcourt la moitié de l’écart choisi. La correction commence une seconde après le pic. Le vrai programme suit les mouvements sur toute la finale.</p>`;
+}
+function drawBench(){
+ for(const k of ["gs","lu","aoa"]){$("#b-"+k).textContent=say[k](P[k].dev);$("#on-"+k).hidden=P[k].dev===0;}
+ for(const el of $$("[data-b][type=range]")){
+  const [k]=el.dataset.b.split(".");
+  if(say[k])el.setAttribute("aria-valuetext",say[k](P[k].dev));
+ }
+ $("#b-hold").textContent=fr(P.hold,1)+" s";$("#b-sink").textContent=fr(P.sink,1)+" m/s";$("#b-bank").textContent=fr(P.bank)+"°";$("#b-groove").textContent=fr(P.groove,1)+" s";
+ for(const k of ["hold","sink","bank","groove"]){
+  $(`[data-b="${k}"]`).setAttribute("aria-valuetext",$("#b-"+k).textContent);
+ }
+ const a=gradePass(P,defaults()),b=gradePass(P,V);
+ const put=(el,r)=>{el.className="note "+{"_OK_":"g0","OK":"g0","(OK)":"g1","--":"g2","C":"g3"}[r.g];el.children[1].textContent=r.g;el.children[2].textContent=`${POINTS[r.g]} point${POINTS[r.g]>1?"s":""}`;};
+ put($("#n0"),a);put($("#n1"),b);
+ $("#why").textContent=b.why[0].toUpperCase()+b.why.slice(1);
+ const same=a.g===b.g,versus=$("#versus");
+ versus.className=same?"same":"differs";
+ versus.textContent=same?"Même note qu’avec les règles d’origine.":`Tes réglages changent la note : ${a.g} devient ${b.g}.`;
+ const summary=`Règles d’origine : ${a.g}. Tes réglages : ${b.g}, ${POINTS[b.g]} points. ${b.why}`;
+ if($("#bench-status").textContent!==summary)$("#bench-status").textContent=summary;
+}
+
+// ---------- Messages ----------
+// A message sits over the page: showing one never moves what is being edited.
+let toastTimer=0,toastUndo=null;
+function announce(text){if(text && $("#live").textContent!==text)$("#live").textContent=text;}
+function toast(text,{error=false,undo=null}={}){
+ clearTimeout(toastTimer);toastUndo=undo;
+ $("#toast").hidden=false;$("#toast").classList.toggle("error",error);
+ $("#toast-text").textContent=text;
+ $("#toast-act").hidden=!undo;$("#toast-act").textContent="Annuler";
+ $("#live").textContent="";announce(text);
+ if(!error)toastTimer=setTimeout(hideToast,undo?14000:7000);
+}
+function hideToast(){clearTimeout(toastTimer);$("#toast").hidden=true;toastUndo=null;}
+$("#toast-close").onclick=hideToast;
+$("#toast-act").onclick=()=>{const undo=toastUndo;hideToast();undo?.();};
+
+// ---------- Refresh ----------
+const NOTES=new Map();  // setting → sentence under its slider: why a value was held back
+let savedState="";
+function state(){return JSON.stringify(KEYS.map(k=>V[k]));}
+const snapshot=()=>({V:{...V},fileProfile,saved:savedState});
+function restore(s){V=s.V;fileProfile=s.fileProfile;savedState=s.saved;NOTES.clear();refresh();}
+function drawFigures(){
+ for(const s of SECTIONS){
+  const [drawing,sentence]=s.fig();
+  $(`[data-fig="${s.id}"]`).innerHTML=drawing;$(`[data-sum="${s.id}"]`).innerHTML=sentence;
+ }
+}
+// typing: the field being typed in, left exactly as typed.
+function refresh(typing){
+ const changed=KEYS.filter(k=>V[k]!==SCHEMA[k].def);
+ for(const k of KEYS){
+  const def=SCHEMA[k].def,diff=V[k]!==def,row=$(`[data-ctl="${k}"]`),tag=$("#"+id(k)+"-tag");
+  const lenient=isNum(k)?(V[k]>def)===(C[k][3]==="lenient"):V[k];
+  tag.className="tag "+(diff?(lenient?"lenient":"strict"):"same");
+  tag.textContent=diff?(lenient?"Plus indulgent":"Plus sévère"):"Valeur d’origine";
+  row.classList.toggle("changed",diff);
+  row.querySelector(".back").classList.toggle("off",!diff);
+  if(!isNum(k)){row.querySelectorAll("[data-k]").forEach(el=>{el.checked=String(V[k])===el.value;});continue;}
+  const L=limits(k),field=$("#"+id(k)),range=row.querySelector("[type=range]"),slide=row.querySelector(".slide");
+  if(field!==typing){field.value=fr(V[k]);field.setAttribute("aria-invalid","false");}
+  field.setAttribute("aria-valuenow",V[k]);field.setAttribute("aria-valuemin",L.lo);field.setAttribute("aria-valuemax",L.hi);
+  field.setAttribute("aria-valuetext",val(k,V[k]));
+  range.value=Math.round(toPos(k,V[k])*1000);
+  range.setAttribute("aria-valuetext",val(k,V[k]));
+  const stop=x=>`calc(var(--thumb)/2 + (100% - var(--thumb))*${toPos(k,x).toFixed(4)})`;
+  range.style.setProperty("--a",L.lo>SCHEMA[k].min?stop(L.lo):"0px");range.style.setProperty("--b",L.hi<SCHEMA[k].max?stop(L.hi):"100%");
+  slide.style.setProperty("--def",toPos(k,def).toFixed(4));
+  $("#"+id(k)+"-hint").textContent=NOTES.get(k)||"";
+ }
+ const n=changed.length,counted=`${n} réglage${n>1?"s":""} modifié${n>1?"s":""}`;
+ $("#count").textContent=n?counted:"Réglages d’origine";
+ $("#count").classList.toggle("some",n>0);
+ $("#reset").disabled=n===0;
+ for(const a of $$("#nav a"))a.classList.toggle("mod",changed.some(k=>"#"+SECTION_OF[k]===a.hash));
+ $("#changes-title").textContent=n?`${counted} par rapport à l’origine`:"Aucun réglage modifié : ce fichier donne les notes d’origine.";
+ $("#changes").innerHTML=changed.map(k=>{
+  const show=x=>isNum(k)?val(k,x):C[k][2][x?0:1];
+  return `<li><a href="#${id(k)}-title">${LABEL[k]}</a><span class="delta"><s>${show(SCHEMA[k].def)}</s> → <b>${show(V[k])}</b></span><button class="link" data-back="${k}" aria-label="Revenir à l’origine · ${LABEL[k]}">Revenir à l’origine</button></li>`;
+ }).join("");
+ $("#toml").textContent=toToml(V,fileProfile);
+ $("#copied").textContent="";
+ for(const b of $$("[data-plane]"))b.setAttribute("aria-pressed",String(b.dataset.plane===plane));
+ drawFigures();
+ drawBench();
+ drawLink();
+}
+
+// ---------- Moving one setting ----------
+const parse=t=>{const s=t.replace(/\s/g,"").replace(",",".");return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)?Number(s):NaN;};
+function put(k,x,why=""){
+ V[k]=x;
+ if(why)NOTES.set(k,why);else NOTES.delete(k);
+ announce(why);
+}
+function nudge(k,dir,times=1){
+ const s=STEP(k),onGrid=Math.abs(V[k]/s-Math.round(V[k]/s))<1e-6;
+ const first=onGrid?V[k]+dir*s:(dir>0?Math.ceil(V[k]/s):Math.floor(V[k]/s))*s;
+ const {x,why}=hold(k,round2(first+dir*s*(times-1)));
+ put(k,x,why);refresh();
+}
+// Leaving a field: a number that does not fit is brought to the nearest one that does.
+function settle(field){
+ const k=field.dataset.k,x=parse(field.value);
+ // A value that fits was already taken while it was typed.
+ if(!accepts(k,x)){
+  if(Number.isFinite(x)){const h=hold(k,x);put(k,h.x,`Ramené à ${val(k,h.x)}. ${h.why}`);}
+  else NOTES.delete(k);
+ }
+ refresh();
+}
+function back(k,fromList){
+ const def=SCHEMA[k].def;
+ if(isNum(k) && !accepts(k,def)){
+  const why=`L’origine (${val(k,def)}) ne passe pas pour l’instant. ${limitText(k,def>V[k]?"hi":"lo")}`;
+  NOTES.set(k,why);refresh();
+  if(fromList)toast(`« ${LABEL[k]} » : ${why}`);else announce(why);
+  return false;
+ }
+ put(k,def);refresh();
+ return true;
+}
+document.addEventListener("input",e=>{
+ const t=e.target,k=t.dataset.k;
+ if(k && t.type==="range"){
+  const {x,why}=hold(k,snap(k,fromPos(k,t.value/1000)));
+  put(k,x,why);refresh();
+ }else if(k && t.type==="radio"){
+  put(k,t.value==="true");refresh();
+ }else if(k){
+  const x=parse(t.value),empty=t.value.trim()==="";
+  if(accepts(k,x)){put(k,x);t.setAttribute("aria-invalid","false");}
+  else{
+   t.setAttribute("aria-invalid",String(!empty));
+   if(empty)NOTES.delete(k);
+   else NOTES.set(k,Number.isFinite(x)?`Hors limite. ${limitText(k,x>V[k]?"hi":"lo")}`:`Écris un nombre, par exemple ${fr(SCHEMA[k].def)}.`);
+  }
+  refresh(t);
+ }else if(t.dataset.b){
+  const [a,b]=t.dataset.b.split("."),v=t.type==="range"?Number(t.value):t.value;
+  if(b)P[a][b]=v;else P[a]=v;
+  if(a!=="plane"){
+   activeExample="";
+   $$("[data-ex]").forEach(el=>el.setAttribute("aria-pressed","false"));
+  }
+  if(a==="plane"){plane=v;refresh();}else drawBench();
+ }
+});
+document.addEventListener("focusin",e=>{if(e.target.matches(".stepper input"))e.target.select();});
+document.addEventListener("focusout",e=>{
+ const t=e.target;
+ if(t.matches(".stepper input"))settle(t);
+});
+document.addEventListener("keydown",e=>{
+ const t=e.target,k=t.dataset?.k;
+ if(e.key==="Escape" && bar.classList.contains("expanded")){closeMenu();$("#menu").focus();return;}
+ if(e.key==="Escape" && !$("#toast").hidden){hideToast();return;}
+ if(!k || !isNum(k) || e.altKey || e.ctrlKey || e.metaKey)return;
+ const field=t.type==="text",up=field?["ArrowUp"]:["ArrowUp","ArrowRight"],down=field?["ArrowDown"]:["ArrowDown","ArrowLeft"];
+ let handled=true;
+ if(up.includes(e.key))nudge(k,1);
+ else if(down.includes(e.key))nudge(k,-1);
+ else if(e.key==="PageUp")nudge(k,1,10);
+ else if(e.key==="PageDown")nudge(k,-1,10);
+ else if(!field && e.key==="Home"){put(k,limits(k).lo);refresh();}
+ else if(!field && e.key==="End"){put(k,limits(k).hi);refresh();}
+ else if(field && e.key==="Enter")settle(t);
+ else handled=false;
+ if(handled){e.preventDefault();if(field)t.select();}
+});
+// The − and + buttons repeat while they are held down.
+let repeat=0;
+const stopRepeat=()=>{clearTimeout(repeat);clearInterval(repeat);};
+document.addEventListener("pointerdown",e=>{
+ const t=e.target.closest("[data-step]");
+ if(!t || e.button)return;
+ const go=()=>nudge(t.dataset.k,Number(t.dataset.step));
+ go();stopRepeat();
+ repeat=setTimeout(()=>{repeat=setInterval(go,70);},450);
+});
+for(const type of ["pointerup","pointercancel","pointerleave","blur"])window.addEventListener(type,stopRepeat,true);
+document.addEventListener("click",e=>{
+ const t=e.target.closest("button");if(!t)return;
+ if(t.dataset.step){if(e.detail===0)nudge(t.dataset.k,Number(t.dataset.step));}  // keyboard: the pointer already acted
+ else if(t.dataset.back){
+  const k=t.dataset.back,fromList=Boolean(t.closest("#changes"));
+  if(!back(k,fromList))return;
+  if(fromList)$("#changes-title").focus({preventScroll:true});
+  else $(`[data-k="${k}"]:checked, .stepper input[data-k="${k}"]`).focus();
+ }
+ else if(t.dataset.plane){plane=t.dataset.plane;P.plane=plane;$('[data-b="plane"]').value=plane;refresh();}
+ else if(t.dataset.ex){const n=t.dataset.ex;activeExample=n;P=example(n);P.plane=plane;
+  for(const el of $$("[data-b]")){
+   const [key,field]=el.dataset.b.split(".");
+   el.value=field?P[key][field]:P[key];
+  }
+  $$("[data-ex]").forEach(el=>el.setAttribute("aria-pressed",String(el.dataset.ex===n)));
+  drawBench();}
+});
+// The drawing shows which limit belongs to the setting under the pointer or the keyboard.
+function heat(k){if(hot!==k){hot=k;drawFigures();}}
+const ctlOf=el=>el?.closest?.("[data-ctl]")?.dataset.ctl ?? null;
+$("#main").addEventListener("pointerover",e=>heat(ctlOf(e.target) ?? ctlOf(document.activeElement)));
+$("#main").addEventListener("pointerleave",()=>heat(ctlOf(document.activeElement)));
+$("#main").addEventListener("focusin",e=>heat(ctlOf(e.target)));
+$("#main").addEventListener("focusout",e=>heat(ctlOf(e.relatedTarget)));
+
+// ---------- Header, file and menu ----------
+const bar=$(".bar");
+function closeMenu(){
+ bar.classList.remove("expanded");
+ $("#menu").setAttribute("aria-expanded","false");
+}
+$("#menu").onclick=()=>$("#menu").setAttribute("aria-expanded",String(bar.classList.toggle("expanded")));
+document.addEventListener("click",e=>{
+ if(e.target.closest("a, #commands button"))closeMenu();
+ // A link to a setting lands on its field.
+ const link=e.target.closest("#changes a");
+ if(link)$("#"+link.hash.slice(1).replace(/-title$/,""))?.focus?.();
+});
+// Closing the mobile menu changes the anchor offset before the next layout callback.
+$("#nav").addEventListener("click",e=>{
+ const link=e.target.closest("a");
+ if(!link || !bar.classList.contains("expanded"))return;
+ closeMenu();
+ document.documentElement.style.setProperty("--bar-height",bar.offsetHeight+"px");
+ const target=$(link.hash);
+ if(target){target.tabIndex=-1;target.focus({preventScroll:true});}
+});
+new ResizeObserver(()=>{
+ document.documentElement.style.setProperty("--bar-height",bar.offsetHeight+"px");
+}).observe(bar);
+// ---------- The folder of LSO: saving in place, and what the running LSO loaded ----------
+// LSO writes lso.status.json beside its configuration file (src/status_file.rs): the settings
+// it loaded at startup, and a time it refreshes while it runs. The page compares them with its
+// own values. It can only do so in a browser that lets a page read and write a chosen folder.
+const FS="showDirectoryPicker" in window,STATUS_FILE="lso.status.json";
+const same=(a,b)=>Boolean(a && b) && KEYS.every(k=>a[k]===b[k]);
+// The configuration file of the folder. Without one, LSO runs on the origin values.
+const noFile=()=>({exists:false,bytes:null,text:null,v:defaults(),error:"",name:null});
+let dir=null,remembered=null,fileName="lso.toml",disk=noFile(),witness=null,misses=0,lastCode="";
+const utf8=bytes=>new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+async function readBytes(name){
+ try{return await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer();}
+ catch(e){if(e.name==="NotFoundError")return null;throw e;}
+}
+async function writeFile(name,data){
+ const w=await (await dir.getFileHandle(name,{create:true})).createWritable();
+ await w.write(data);await w.close();
+}
+function readWitness(bytes){
+ if(bytes===null)return null;
+ try{
+  const w=JSON.parse(utf8(bytes)),v={},time=x=>{if(!Number.isFinite(x))throw 0;return x;};
+  for(const k of KEYS){
+   v[k]=(PREFIX+k).split(".").reduce((o,p)=>o[p],w.grading_config.settings);
+   if(typeof v[k]!==typeof SCHEMA[k].def)throw 0;
+  }
+  const file=w.config_file_name,plain=typeof file==="string" && /^[^\\/:*?"<>|]+$/.test(file) && !/^\.+$/.test(file);
+  return {ok:true,v,started:time(w.started_unix_ms),alive:time(w.alive_unix_ms),beat:time(w.heartbeat_interval_s),
+   stopped:w.stopped_unix_ms ?? null,file:plain?file:"lso.toml"};
+ }catch{return {ok:false};}  // written by another version of LSO
+}
+// A killed LSO leaves no stop mark: it is taken as stopped once three refreshes are missing.
+const running=w=>w.stopped===null && Date.now()-w.alive<(3*w.beat+5)*1000;
+const when=ms=>{
+ const d=new Date(ms),clock=d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
+ return d.toDateString()===new Date().toDateString()?clock:`le ${d.toLocaleDateString("fr-FR",{day:"numeric",month:"long"})} à ${clock}`;
+};
+const plural=(n,one,many=one+"s")=>`${n} ${n>1?many:one}`;
+function linkState(){
+ if(!FS)return {code:"nofs",tone:"idle",title:"Enregistrement direct indisponible",detail:"Ce navigateur ne laisse pas la page écrire dans le dossier de LSO. Avec Chrome ou Edge, elle enregistre lso.toml elle-même et t’indique si LSO l’utilise. Ici, télécharge le fichier, pose-le à côté de lso.exe, puis relance LSO."};
+ if(!dir)return {code:"off",tone:"idle",title:"Dossier de LSO non relié",detail:"Relie le dossier qui contient lso.exe et lso.toml. La page y lit tes réglages, les enregistre, et t’indique si LSO les utilise ou s’il faut le relancer."};
+ const w=witness,on=Boolean(w?.ok) && running(w);
+ if(disk.error)return {code:"bad",tone:"warn",short:`${fileName} refusé`,title:`${fileName} est refusé`,detail:`${disk.error} LSO refuse de démarrer avec ce fichier. Enregistrer le remplace par les réglages de la page.`};
+ if(!same(V,disk.v))return {code:"unsaved",tone:"warn",short:"Non enregistré",title:"Modifications non enregistrées",detail:on?"Enregistre, puis relance LSO : il ne lit le fichier qu’à son démarrage.":"Enregistre : LSO lira le fichier à son prochain démarrage."};
+ const kept=disk.exists?"Enregistré":`Pas de fichier ${fileName}`;
+ if(!w)return {code:"nowitness",tone:"idle",short:kept,title:kept,detail:`Aucun témoin de LSO dans ce dossier (${STATUS_FILE}) : LSO n’a pas encore tourné ici, ou sa version n’en écrit pas. Il lit ${fileName} à chaque démarrage.`};
+ if(!w.ok)return {code:"oddwitness",tone:"idle",short:kept,title:kept,detail:"Le témoin de LSO vient d’une autre version et la page ne sait pas le lire. Relance LSO pour être sûr qu’il utilise ces réglages."};
+ if(!on)return {code:"stopped",tone:"idle",short:"LSO arrêté",title:"LSO est arrêté",detail:`Il lira ces réglages à son prochain démarrage. Dernier signe de vie : ${when(w.stopped ?? w.alive)}.`};
+ if(same(V,w.v))return {code:"inuse",tone:"ok",short:"LSO utilise ces réglages",title:"LSO utilise ces réglages",detail:`Il tourne depuis ${when(w.started)} avec exactement ces valeurs.`};
+ const n=KEYS.filter(k=>V[k]!==w.v[k]).length;
+ return {code:"restart",tone:"warn",short:"Relance LSO",title:"Relance LSO pour appliquer",detail:`Il tourne depuis ${when(w.started)} avec d’autres valeurs (${plural(n,"réglage différent","réglages différents")}). Il ne relit pas le fichier en marche.`};
+}
+function drawLink(){
+ const s=linkState(),linked=Boolean(dir),set=(el,text)=>{if(el.textContent!==text)el.textContent=text;};
+ const ask=remembered && !linked?`Reprendre le dossier « ${remembered.name} »`:"Relier le dossier de LSO";
+ bar.classList.toggle("linked",linked);
+ $("#pill").hidden=!linked;$("#pill").className=s.tone;set($("#pill span"),s.short ?? "");
+ $("#lso-state").className="state "+s.tone;set($("#lso-state"),s.title);set($("#lso-detail"),s.detail);
+ set($("#lso-where"),linked?`Dossier « ${dir.name} » · fichier ${fileName}`:"");
+ for(const b of [$("#link"),$("#link2")]){b.hidden=!FS || linked;set(b,ask);}
+ $("#other").hidden=!FS || linked || !remembered;
+ $("#unlink").hidden=!linked;
+ $("#open").hidden=FS;
+ $("#save").hidden=FS && !linked;set($("#save"),linked?"Enregistrer":"Télécharger lso.toml");
+ $("#save").setAttribute("aria-disabled",String(linked && !["unsaved","bad"].includes(s.code)));
+ if(s.code!==lastCode){if(linked && lastCode)announce(s.title);lastCode=s.code;}
+}
+// One read or write of the folder at a time. A folder that stops answering is let go.
+let chain=Promise.resolve(),waiting=false;
+const queue=f=>(chain=chain.then(f).catch(lost));
+function lost(e){
+ if(!dir)return;
+ const name=dir.name,clean=same(V,disk.v);
+ dir=null;witness=null;disk=noFile();fileName="lso.toml";savedState=clean?state():"";
+ drawLink();
+ toast(`Le dossier « ${name} » ne répond plus (${e?.message ?? e}). Relie-le à nouveau. Tes réglages restent dans la page.`,{error:true});
+}
+const typingField=()=>{const a=document.activeElement;return a?.matches?.(".stepper input") && a.getAttribute("aria-invalid")==="true"?a:undefined;};
+// Read the folder again. first: it was just linked. adopt: the page may take the values of the file.
+async function sync({first=false,adopt=true}={}){
+ if(!dir)return;
+ let w=readWitness(await readBytes(STATUS_FILE));
+ if(w && !w.ok && witness?.ok && ++misses<2)w=witness;else misses=0;  // one unreadable read is not a verdict
+ const name=w?.ok?w.file:"lso.toml",bytes=await readBytes(name),next=noFile();
+ if(bytes!==null){
+  next.exists=true;next.bytes=bytes;next.v=null;
+  try{next.text=utf8(bytes);}catch{next.error="Il n’est pas en UTF-8.";}
+  if(!next.error)try{const r=fromToml(next.text);next.v=r.v;next.name=r.name;}catch(e){next.error=e.message;}
+ }
+ const restarted=!first && Boolean(w?.ok) && (!witness?.ok || w.started!==witness.started);
+ const clean=same(V,disk.v),moved=name!==fileName || next.exists!==disk.exists || next.text!==disk.text;
+ const before=snapshot(),take=adopt && next.exists && Boolean(next.v) && !same(V,next.v) && (first || (clean && moved));
+ fileName=name;witness=w;disk=next;
+ if(next.exists && next.v)fileProfile=next.name;
+ if(take){V={...next.v};NOTES.clear();refresh(typingField());}else drawLink();
+ if(first){
+  const n=KEYS.filter(k=>V[k]!==SCHEMA[k].def).length,where=`Dossier « ${dir.name} » relié`;
+  if(next.error)toast(`${where}, mais ${name} est refusé. ${next.error} Tes réglages n’ont pas changé.`,{error:true});
+  else if(!next.exists){
+   const has=async file=>{try{await dir.getFileHandle(file);return true;}catch{return false;}};
+   const odd=!w && !(await has("lso.exe"));
+   toast(`${where}. Il n’a pas encore de ${name} : Enregistrer le créera.`+(odd?" Il ne contient pas lso.exe non plus : vérifie que c’est le bon dossier.":""));
+  }else toast(`${where} : ${name} lu, ${n?`${plural(n,"réglage différent","réglages différents")} de l’origine`:"tous les réglages sont ceux d’origine"}.`,take?{undo:()=>restore(before)}:{});
+ }else if(take)toast(`${name} a changé dans le dossier : la page l’a relu.`,{undo:()=>restore(before)});
+ else if(restarted && lastCode==="inuse")toast("LSO a redémarré : il utilise maintenant ces réglages.");
+}
+async function link(handle){
+ try{
+  if(!handle)handle=await showDirectoryPicker({id:"lso",mode:"readwrite"});
+  else if(await handle.requestPermission({mode:"readwrite"})!=="granted"){toast("Le navigateur n’a pas donné accès à ce dossier.",{error:true});return;}
+ }catch(e){
+  if(e.name!=="AbortError")toast(`Le dossier n’a pas pu être relié (${e.message}).`,{error:true});
+  return;
+ }
+ queue(async()=>{
+  dir=remembered=handle;disk=noFile();witness=null;fileName="lso.toml";lastCode="";
+  remember(handle);
+  await sync({first:true});
+ });
+}
+function unlink(){
+ const clean=same(V,disk.v);
+ dir=remembered=null;witness=null;disk=noFile();fileName="lso.toml";savedState=clean?state():"";
+ remember(null);drawLink();
+ toast("Dossier délié. La page ne lit et n’écrit plus rien dans ce dossier.");
+}
+async function saveToFolder(){
+ if(!dir)return;
+ const name=fileName;
+ let previous,kept=false;
+ try{
+  previous=await readBytes(name);
+  // A file this page did not write may carry notes of its own: its first replacement keeps a copy.
+  if(previous!==null && !new TextDecoder().decode(previous).includes(SIGNED)){await writeFile(name+".bak",previous);kept=true;}
+  await writeFile(name,toToml(V,fileProfile));
+ }catch(e){toast(`${name} n’a pas été enregistré (${e.message}). Tes réglages restent dans la page.`,{error:true});return;}
+ await sync({adopt:false});
+ const code=linkState().code;
+ toast(`${name} enregistré. `+(code==="restart"?"Relance LSO pour l’appliquer.":code==="inuse"?"LSO utilise déjà ces valeurs.":"LSO le lira à son prochain démarrage.")
+  +(kept?` L’ancien fichier est gardé sous ${name}.bak.`:""),{undo:()=>queue(async()=>{
+   if(previous===null)await dir.removeEntry(name);else await writeFile(name,previous);
+   await sync({adopt:false});
+   toast(`${name} est revenu à son contenu d’avant. Tes réglages restent dans la page.`);
+  })});
+}
+setInterval(()=>{
+ if(!dir || document.hidden || waiting)return;
+ waiting=true;queue(()=>sync()).finally(()=>{waiting=false;});
+},4000);
+document.addEventListener("visibilitychange",()=>{if(dir && !document.hidden)queue(()=>sync());});
+// The linked folder is remembered by the browser, for the next visit.
+const idb=(mode,use)=>new Promise((done,fail)=>{
+ const open=indexedDB.open("reglages-lso",1);
+ open.onupgradeneeded=()=>open.result.createObjectStore("kv");
+ open.onerror=()=>fail(open.error);
+ open.onsuccess=()=>{
+  const t=open.result.transaction("kv",mode),r=use(t.objectStore("kv"));
+  t.oncomplete=()=>{open.result.close();done(r.result);};
+  t.onerror=t.onabort=()=>fail(t.error);
+ };
+});
+const remember=h=>idb("readwrite",s=>h?s.put(h,"dir"):s.delete("dir")).catch(()=>{});
+
+function dirty(){return dir?Boolean(disk.v) && !same(V,disk.v):savedState!==state();}
+window.addEventListener("beforeunload",e=>{if(dirty()){e.preventDefault();e.returnValue="";}});
+$("#reset").onclick=()=>{
+ const before=snapshot();
+ V=defaults();NOTES.clear();refresh();
+ toast("Tous les réglages sont revenus à l’origine.",{undo:()=>restore(before)});
+};
+function download(){
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([toToml(V,fileProfile)],{type:"application/octet-stream"}));
+ a.download="lso.toml";document.body.append(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+ savedState=state();
+ toast("Téléchargement de lso.toml lancé. Pose le fichier à côté de lso.exe, puis relance LSO.");
+}
+$("#save").onclick=()=>{
+ if(!dir)download();
+ else if($("#save").getAttribute("aria-disabled")==="true")toast(`Rien à enregistrer : ${fileName} contient déjà ces réglages.`);
+ else queue(saveToFolder);
+};
+$("#save2").onclick=download;
+$("#link").onclick=$("#link2").onclick=()=>link(remembered);
+$("#other").onclick=()=>link(null);
+$("#unlink").onclick=unlink;
+$("#copy").onclick=async()=>{
+ const content=toToml(V,fileProfile);
+ try{await navigator.clipboard.writeText(content);savedState=state();$("#copied").textContent="Texte copié.";}
+ catch{getSelection().selectAllChildren($("#toml"));$("#copied").textContent="Texte sélectionné. Utilise la commande Copier de ton appareil.";}
+};
+async function openFile(f){
+ try{
+  let decoded;
+  try{decoded=utf8(await f.arrayBuffer());}
+  catch{throw new Error("Enregistre le fichier en UTF-8.");}
+  const r=fromToml(decoded),before=snapshot();
+  V=r.v;fileProfile=r.name;NOTES.clear();refresh();savedState=state();
+  const n=KEYS.filter(k=>V[k]!==SCHEMA[k].def).length;
+  toast(`${f.name} ouvert : ${n?`${plural(n,"réglage différent","réglages différents")} de l’origine`:"tous les réglages sont ceux d’origine"}.`
+   +(r.ignored.length?` Comme LSO, la page ignore les valeurs en trop dans ${r.ignored.join(", ")}.`:""),{undo:()=>restore(before)});
+ }catch(err){toast(`${f.name} n’a pas été ouvert. ${err.message} Tes réglages n’ont pas changé.`,{error:true});}
+}
+$("#open").onclick=$("#open2").onclick=()=>$("#file").click();
+$("#file").onchange=async e=>{
+ const f=e.target.files[0];
+ if(f)await openFile(f);
+ e.target.value="";
+};
+// A file can also be dropped anywhere on the page.
+const hasFile=e=>[...(e.dataTransfer?.types ?? [])].includes("Files");
+window.addEventListener("dragover",e=>{if(hasFile(e)){e.preventDefault();document.body.classList.add("dropping");}});
+window.addEventListener("dragleave",e=>{if(!e.relatedTarget)document.body.classList.remove("dropping");});
+window.addEventListener("drop",e=>{
+ if(!hasFile(e))return;
+ e.preventDefault();document.body.classList.remove("dropping");
+ if(e.dataTransfer.files[0])openFile(e.dataTransfer.files[0]);
+});
+const sections=$$("main section");
+function markSection(){
+ const top=bar.getBoundingClientRect().bottom+40;
+ const active=sections.filter(s=>s.getBoundingClientRect().top<=top).at(-1)?.id;
+ const benchTop=$("#bench").getBoundingClientRect().top;
+ const benchActive=matchMedia("(max-width:1080px)").matches && benchTop<=top;
+ for(const a of $$("#nav a")){
+  if(a.hash==="#"+(benchActive?"bench":active))a.setAttribute("aria-current","location");
+  else a.removeAttribute("aria-current");
+ }
+}
+window.addEventListener("scroll",markSection,{passive:true});
+// A drawing that stays in view must not cover the setting the page scrolls to.
+const figureHeights=new ResizeObserver(entries=>{
+ for(const e of entries)e.target.closest("section").style.setProperty("--fig",e.target.offsetHeight+"px");
+});
+$$("main figure").forEach(f=>figureHeights.observe(f));
+bench();refresh();
+savedState=state();
+markSection();
+// A folder linked on an earlier visit comes back by itself when the browser still allows it.
+if(FS)idb("readonly",s=>s.get("dir")).then(async h=>{
+ if(!h)return;
+ remembered=h;drawLink();
+ if(await h.queryPermission({mode:"readwrite"})==="granted")queue(async()=>{dir=h;await sync({first:true});});
+}).catch(()=>{});
+</script>
+</body>
+</html>

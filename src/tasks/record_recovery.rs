@@ -159,6 +159,9 @@ struct RecoveryReport<'a> {
     confidence: &'a str,
     grading_version: &'static str,
     grading_source: &'static str,
+    /// Tuning configuration the pass was graded with: profile, origin, SHA-256 of the
+    /// effective settings and the settings themselves (`crate::config`).
+    grading_config: &'a crate::config::EffectiveConfig,
     wire_estimated: Option<u8>,
     wire_dcs: Option<u8>,
     wire_divergent: bool,
@@ -546,6 +549,12 @@ fn pilot_notes(track: &crate::track::TrackResult) -> PilotNotes {
             crate::grading::describe_measured_deviations(
                 &track.gate_deviations,
                 &track.trajectory_deviations,
+                // V/STOL reads no setting: it is graded, and described, with compiled values.
+                &if track.carrier_info.is_vstol() {
+                    crate::grading::CatobarGradingPolicy::default()
+                } else {
+                    track.grading_config.catobar_policy()
+                },
             ),
         )
     } else {
@@ -1844,6 +1853,7 @@ pub async fn record_recovery(
         confidence,
         grading_version: GRADING_VERSION,
         grading_source: GRADING_SOURCE,
+        grading_config: &track.grading_config,
         wire_estimated,
         wire_dcs,
         wire_divergent,
@@ -1995,6 +2005,8 @@ pub async fn record_recovery(
             secondary_causes_json: serde_json::to_string(&secondary_causes)
                 .unwrap_or_else(|_| "[]".to_string()),
             grading_version: GRADING_VERSION.to_string(),
+            grading_profile: track.grading_config.profile.clone(),
+            grading_config_sha256: track.grading_config.sha256.clone(),
             wire_estimation_confidence: track.wire_estimation.confidence.to_string(),
             grading_availability: grading_availability.to_string(),
             assessment_scope: assessment_scope.as_str().to_string(),

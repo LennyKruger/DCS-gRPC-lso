@@ -1,6 +1,7 @@
 mod client;
 mod cloud_presets;
 mod commands;
+mod config;
 mod data;
 mod db;
 mod draw;
@@ -12,6 +13,7 @@ mod lso_notation;
 mod metrics;
 mod mission_weather;
 mod recovery_case;
+mod status_file;
 mod tasks;
 mod telemetry;
 #[cfg(test)]
@@ -43,6 +45,12 @@ struct Opts {
     /// Number of daily log files kept in `--log-dir`; the oldest are deleted at rotation.
     #[clap(long, default_value_t = logging::DEFAULT_MAX_LOG_FILES, value_name = "N")]
     log_max_files: usize,
+    /// Tuning configuration file (TOML). Without this flag LSO reads `lso.toml` beside the
+    /// executable when there is one, otherwise it uses the values compiled into the program.
+    /// Read once at startup; used by `run`, `file` and `grade-ab`. May be given before or
+    /// after the subcommand.
+    #[clap(long, global = true, value_name = "FILE")]
+    config: Option<std::path::PathBuf>,
     #[clap(subcommand)]
     command: Command,
 }
@@ -82,6 +90,18 @@ enum Command {
 #[tokio::main]
 async fn main() {
     let opts: Opts = Opts::parse();
+    // Read before anything is recorded or logged: an invalid tuning file stops the process
+    // here instead of grading with values the operator did not intend.
+    let config_path = match config::load_for_startup(opts.config.as_deref()) {
+        Ok((loaded, path)) => {
+            config::install(loaded);
+            path
+        }
+        Err(err) => {
+            eprintln!("LSO cannot start: {err}");
+            std::process::exit(2);
+        }
+    };
     let max_level = match opts.verbose {
         0 => tracing::Level::INFO,
         1 => tracing::Level::DEBUG,
@@ -119,6 +139,19 @@ async fn main() {
         );
     }
 
+    // Only the commands that record or replay passes announce it: the offline diagnostics
+    // print tables on the same stdout.
+    if matches!(opts.command, Command::Run(_) | Command::File(_)) {
+        let active = config::active();
+        tracing::info!(
+            profile = %active.profile,
+            sha256 = %active.sha256,
+            source = ?active.source,
+            file = ?config_path.as_ref().map(|path| path.display().to_string()),
+            "grading configuration"
+        );
+    }
+
     // shutdown gracefully on CTRL+C
     let shutdown = Shutdown::new();
     let shutdown_handle = shutdown.handle();
@@ -129,6 +162,20 @@ async fn main() {
         }
     });
 
+    // Only the live recorder tells the settings page what it loaded: a replay or a diagnostic
+    // ends within seconds and grades nothing a pilot will fly next.
+    let status = match &opts.command {
+        Command::Run(_) => status_file::StatusFile::new(
+            config_path.as_deref(),
+            config::exe_dir().as_deref(),
+            config::active(),
+        ),
+        _ => None,
+    };
+    let status_task = status
+        .clone()
+        .map(|status| tokio::spawn(status.keep_alive(shutdown_handle.clone())));
+
     let result = match opts.command {
         Command::Run(opts) => commands::run::execute(*opts, shutdown_handle).await,
         Command::File(opts) => commands::file::execute(opts),
@@ -138,6 +185,15 @@ async fn main() {
         Command::Weather(opts) => commands::weather::execute(opts).await,
         Command::CloudPresets(opts) => commands::cloud_presets::execute(opts),
     };
+    if let Some(task) = status_task {
+        task.abort();
+        let _ = task.await;
+    }
+    if let Some(status) = &status {
+        if let Err(error) = status.write(true).await {
+            tracing::debug!(%error, "cannot mark the status file as stopped");
+        }
+    }
     let failed = if let Err(err) = result {
         tracing::error!(error = %err, error_chain = ?err, "LSO terminated with an error");
         true
