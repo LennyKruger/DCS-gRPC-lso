@@ -156,7 +156,11 @@ Développement attendu :
 - figer par `Track` la configuration effective complète et la sérialiser avec un SHA-256 sémantique
   canonique, indépendant des commentaires, espaces et ordre TOML ;
 - faire accepter à `groove-ab` une ou plusieurs configurations pour comparer un corpus en lecture
-  seule.
+  seule ;
+- exprimer en secondes les gardes aujourd'hui comptées en échantillons (un écart compte ou se
+  referme après 2 mesures, une correction est stable après 2 mesures), avec 0,1 s par défaut, soit
+  la valeur actuelle à 20 Hz. Décision du 20 décembre 2026 : ne pas changer ces valeurs ; un essai
+  à 0,25 s et 0,5 s sur 110 passes locales ne déplace que 1 à 4 notes, dans les deux sens.
 
 Tests requis : absence de fichier = comportement compilé courant bit-à-bit ; configuration partielle ;
 rejet de chaque incohérence ; priorité et résolution des chemins ; hash stable et sensible à toute
