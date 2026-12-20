@@ -76,7 +76,7 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 Branche `dev`, 20 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **464 réussis, 0 échec, 1 ignoré** (461 tests du
+- `cargo test --locked --no-fail-fast` : **471 réussis, 0 échec, 1 ignoré** (468 tests du
   binaire + 3 tests de provenance) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe --config <essai> grade-ab .ignore` avec `benefit_of_doubt_at_touchdown = false` : sur
@@ -101,7 +101,13 @@ Branche `dev`, 20 décembre 2026 :
   discontinuité temporelle ; la revue visuelle d’un PNG nominal est propre ; le corpus multi-circuits
   de septembre 2026 ne peut pas être rerendu depuis ses JSON, qui ne sérialisent pas `pattern_datums` ;
 - un test dédié couvre le repli de la référence AoA sur la probe haute quand la probe basse reste la
-  sentinelle vent `180°/0,0 m/s` après retry.
+  sentinelle vent `180°/0,0 m/s` après retry ;
+- la simulation V/STOL ([src/vstol_simulation.rs](src/vstol_simulation.rs), tests uniquement) fait
+  voler dans `Track` une passe Case 1 AV-8B/Tarawa complète, du vent arrière au posé vertical, sur
+  un navire en route : passe de référence (roll-out à 0,75 NM, groove à 350 ft) posée sur le spot,
+  trois portes valides, `OK` et 5,0 points ; même lecture quels que soient le cap et la vitesse du
+  navire ; second `Land` refusé ; bonus de spot A/B/C/D appliqué de bout en bout. C'est une
+  simulation géométrique : elle ne prouve rien du comportement de DCS.
 
 Le corpus humain `.ignore/tests-20260908-1-humans`, capturé avec le binaire propre au commit
 `42ebdecd499526ef9cbc42d7e7d139d37c388bd4` et les traces `-vv`, contient 28 rapports F-14B(U) de
@@ -416,12 +422,16 @@ note) ; NAVAIR 00-80T-105 §6.2.4.2/6.2.4.3 (groove Case I) ; NAVAIR 00-80T-111 
 chapitre 23 et fiches A-5/A-9 (phases V/STOL, évaluation humaine hover/cross/VL/puissance/
 assiette/spot/cap relatif).
 
-Copies PDF locales de ces manuels, déposées sous `docs/` : `docs/NATOPS/LSO-NATOPS-MAY09.pdf`
-(NAVAIR 00-80T-104), `docs/NATOPS/CV-NATOPS-JUL09.pdf` (NAVAIR 00-80T-105, avec une extraction
-texte `docs/NATOPS/CV-NATOPS-JUL09.md` ; §4.2 et §6.4 donnent les minima Case I/II/III et la
-fenêtre de nuit), `docs/AV8-CASE-I-II-III.pdf` (extrait
-chapitre 6 de NAVAIR 00-80T-111, procédures de recovery Case I/II/III V/STOL), `docs/AV8-CVN-SPOT.pdf`
-(diagramme de référence des spots de pont AV-8B — image, sans texte extractible). **Ces quatre PDF
+Copies PDF locales de ces manuels, dans le dossier `.ignore/` (local, ignoré par git) :
+`LSO-NATOPS-MAY09.pdf` (NAVAIR 00-80T-104), `CV-NATOPS-JUL09.pdf` (NAVAIR 00-80T-105 ; §4.2 et
+§6.4 donnent les minima Case I/II/III et la fenêtre de nuit),
+`00-80T-111 - VSTOL Shipboard and LSO Manual Jul2004 1Mb.pdf` (NAVAIR 00-80T-111 complet, texte
+extractible ; §6.3 décrit le circuit Case 1 V/STOL, §16.7 l'échelle de points, la figure 23-1 les
+symboles), `AV8-CASE-I-II-III.pdf` (extrait du chapitre 6 du même manuel, procédures de recovery
+Case I/II/III V/STOL — images), `AV8-CVN-SPOT.pdf` (diagramme de référence des spots de pont
+AV-8B — image, sans texte extractible) et `NAVMAC 3500.51B W CH 1.pdf` (manuel T&R AV-8B,
+NAVMC 3500.51B Ch 1 de 2014 ; aucune tolérance de notation, seulement une moyenne de passe de 2,5
+exigée en FCLP d'école). **Ces PDF
 sont des documents doctrinaux de référence, pas une spécification du projet** : ils ne servent qu'à
 vérifier, ponctuellement et manuellement, qu'une règle `OFFICIAL` citée dans ce fichier correspond
 bien à la doctrine réelle — jamais à en extraire de nouveaux seuils numériques pour le grading sans
@@ -745,9 +755,9 @@ portes (preuves déjà validées bracket/skew), avec le même pardon anti-bruit 
 (`PERSISTENCE_MIN_CONSECUTIVE_SAMPLES`, 2) sur la trajectoire continue — et (2) le temps de groove
 (`groove_time_secs`) est connu et tombe dans `15,0..=18,0` s (`OK_PERFECT_GROOVE_TIME_MIN_S`/
 `_MAX_S`). Seuil de temps `OFFICIAL` (NAVAIR 00-80T-105 §6.2.4.3, "a 15 - 18 second groove"),
-appliqué identiquement à tous les CATOBAR (F-14/F-18/T-45) malgré la pente différente du T-45,
-faute de référence de vitesse d'approche par type — limite connue, non résolue. Bande d'amplitude
-`PROJECT-DERIVED`, empruntée telle quelle au mod open-source MOOSE `Ops.Airboss`
+appliqué identiquement à tous les CATOBAR (F-14/F-18/T-45, tous à 3,5° de pente dans
+`src/data.rs`), faute de référence de vitesse d'approche par type — limite connue, non résolue.
+Bande d'amplitude `PROJECT-DERIVED`, empruntée telle quelle au mod open-source MOOSE `Ops.Airboss`
 (`AIRBOSS.GLE`/`AIRBOSS.LUE` `_max`/`_min`), même filiation que `GS_SLIGHT_*`/
 `LU_SLIGHT`. Jamais lié au brin (aucun NATOPS ne relie brin et note) ; un touch-and-go plafonne systématiquement un tier sous
 `grade_from_gates`, jamais `_OK_`. `lso.exe cadence-ab` ne rejoue pas la détection de toucher, donc
@@ -813,6 +823,36 @@ seuil aujourd'hui. Un contact suivi d'un départ est normalisé en un go-around/
 jamais en `Bolter` (concept CATOBAR non transposé tel quel). Des contacts dupliqués sont conservés
 comme preuve de robustesse plutôt qu'écrasés. Aucune de ces observations ne prouve l'ordre ou la
 fiabilité des événements DCS réels côté Tarawa — voir [tasking-roadmap.md](tasking-roadmap.md).
+
+Points V/STOL (`Track::finish()`, `src/track.rs`) : une passe posée vaut la moyenne des trois
+portes plus le bonus de spot, plafonnés à 5,0, que le bonus change ou non la note. La note finale
+se lit sur ces points (`OK` à partir de 4,0, `(OK)` de 3,0, `--` de 2,0, sinon `C`), alors que la
+note d'approche passe à `OK` dès 3,5 de moyenne ; `_OK_` n'existe pas en V/STOL. L'échelle
+0/1/2/3/4/5 est `OFFICIAL` (NAVAIR 00-80T-111 §16.7) ; moyenne, bonus et seuils sont
+`PROJECT-DERIVED`.
+
+Lecture d'une passe Case 1 simulée ([src/vstol_simulation.rs](src/vstol_simulation.rs)) : circuit
+aux chiffres de NAVAIR 00-80T-111 §6.3 (travers à 0,9 NM et 600 ft, 90 à 425 ft, groove de 1/2 à
+3/4 NM volé à 300-350 ft, pente de 3° jusqu'à 120 ft par le travers du spot), virage d'approche
+supposé en demi-cercle dans le repère du navire, décélération constante dans le groove.
+
+- La porte 3/4 NM est franchie pendant le virage dès que le roll-out se fait plus près : elle
+  porte alors le lineup du virage, 0,2° pour un roll-out à 0,7 NM, 2,0° à 0,6 NM (porte `--`,
+  approche `(OK)`) et 6,0° à 0,5 NM.
+- Pour un roll-out à 0,4 NM, ce lineup dépasse la garde de 10° : la porte est invalide et la passe
+  posée n'est pas notée (`insufficient_gates`). La raison sérialisée de la porte est alors
+  `stale_gate_bracket`, la recherche de bracket étant retentée sur les échantillons suivants.
+- Un groove tenu à 300 ft se lit 0,74° bas à 3/4 NM (porte `(OK)`), contre 0,11° à 350 ft : la
+  référence est la droite à 3° vers 120 ft, qui passe à 359 ft à cette distance.
+- L'entrée en groove (boîte, plafond 300 ft) se fait vers 0,56 NM, après la porte 3/4 NM.
+- `touchdown_horizontal_speed_mps` est une vitesse dans le repère monde : un posé vertical sur un
+  navire à 15 kt porte 7,7 m/s.
+
+Référence de toucher AV-8B (`AV8B.landing_reference`, `src/data.rs`) : `(3,43 ; -1,896 ; 0)` dans
+le repère avion commun (x tribord, y haut, z avant, celui des crosses CATOBAR), soit 3,43 m à
+tribord de l'origine de l'avion, alors que son commentaire vise le poste pilote, 3,43 m vers
+l'avant. L'effet sur la distance au spot, et la façon dont le spot 7.5 a été calibré, restent à
+vérifier — voir [tasking-roadmap.md](tasking-roadmap.md).
 
 AoA dans `datums`/`pattern_datums` est corrigé du vent une fois une référence de vent établie
 (deux appels `AtmosphereService.GetWind` à l'entrée du groove, interpolés par altitude), sinon
@@ -1409,6 +1449,12 @@ Ne jamais modifier silencieusement `.cargo/audit.toml`.
 - [CHANGES.md](CHANGES.md) : historique changelog synthétique de toutes les versions.
 - [README.md](README.md) : usage utilisateur (installation, options CLI).
 - [VSTOL.md](VSTOL.md) : spécification V/STOL AV-8B/Tarawa.
+- [notation-appontage.html](notation-appontage.html) : notice pilote illustrée de la notation
+  CATOBAR (un seul fichier hors ligne, en français) : parcours de la détection à la note, zones,
+  tailles d'écart, AoA par avion, Cut, épisodes, barème de convention, `_OK_` et six passes
+  commentées, avec les valeurs compilées. À relire, comme [primer.md](primer.md), après tout
+  changement de règle ou de valeur compilée observable par un pilote ; elle ne nomme ni
+  `lso.toml` ni ses réglages.
 
 Dans `docs/` : [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md) (administration),
 [docs/RUN_OPTIONS_NORMAL_AND_TEST.md](docs/RUN_OPTIONS_NORMAL_AND_TEST.md) (options de lancement),

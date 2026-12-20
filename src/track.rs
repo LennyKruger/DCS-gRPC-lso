@@ -3332,10 +3332,13 @@ impl Track {
                 (approach_grade, approach_points)
             };
         // A neutral `WO?` takes the initiator the DCS mark names (`WO` ordered by the LSO,
-        // `OWO` by the pilot); with no mark, or on any other grade, nothing changes.
+        // `OWO` by the pilot); with no mark, or on any other grade, nothing changes. The points
+        // follow the grade only when the mark changed it: a V/STOL recovery whose spot bonus
+        // moved it to another grade keeps its own points (approach average plus bonus).
+        let grade_before_waveoff_mark = pass_grade;
         pass_grade =
             crate::grading::apply_dcs_waveoff_initiator(pass_grade, self.dcs_grading.as_deref());
-        if pass_grade != approach_grade {
+        if pass_grade != grade_before_waveoff_mark {
             grade_points = pass_grade.points();
         }
 
@@ -6508,6 +6511,75 @@ mod tests {
         assert_eq!(result.grading, Grading::ApproachOnly);
         assert_eq!(result.pass_grade, PassGrade::Ok);
         assert_eq!(result.grade_points, None);
+    }
+
+    #[test]
+    fn vstol_recovery_keeps_approach_average_plus_spot_bonus_when_the_bonus_changes_the_grade() {
+        // VSTOL.md: final points = averaged approach points + spot bonus, capped at 5.0. The
+        // points used to be reset to the round value of the final grade whenever the bonus moved
+        // the pass to another grade than its approach grade.
+        let carrier_info = CarrierInfo::by_type("LHA_Tarawa").unwrap();
+        let plane_info = AirplaneInfo::by_type("AV8BNA").unwrap();
+        let spot = match &carrier_info.recovery {
+            CarrierRecovery::Vstol { landing_point, .. } => *landing_point,
+            CarrierRecovery::Arrested => unreachable!(),
+        };
+        // (lineup at the 3/4 NM gate, metres past the spot, approach grade, final grade, points)
+        let cases = [
+            (0.0, 0.0, PassGrade::Ok, PassGrade::Ok, 5.0),
+            (
+                2.5,
+                0.0,
+                PassGrade::OkParentheses,
+                PassGrade::Ok,
+                10.0 / 3.0 + 1.0,
+            ),
+            (
+                2.5,
+                2.0,
+                PassGrade::OkParentheses,
+                PassGrade::Ok,
+                10.0 / 3.0 + 0.75,
+            ),
+            (1.5, 2.0, PassGrade::Ok, PassGrade::Ok, 11.0 / 3.0 + 0.75),
+            (
+                1.5,
+                8.0,
+                PassGrade::Ok,
+                PassGrade::OkParentheses,
+                11.0 / 3.0,
+            ),
+            (0.0, 8.0, PassGrade::Ok, PassGrade::Ok, 4.0),
+        ];
+        for (lineup_deg, past_spot_m, approach_grade, final_grade, points) in cases {
+            let mut track = Track::new("pilot", carrier_info, plane_info);
+            track.entered_groove = true;
+            track.gate_deviations = GateDeviations {
+                at_three_quarter_nm: Some(GateDatum {
+                    lineup_deg,
+                    ..gate(1.2)
+                }),
+                at_half_nm: Some(gate(2.0)),
+                at_quarter_nm: Some(gate(3.0)),
+                three_quarter_quality: valid_quality(),
+                half_quality: valid_quality(),
+                quarter_quality: valid_quality(),
+                case_iii_straight_in: false,
+            };
+            let touchdown = Transform {
+                time: 10.0,
+                position: spot - plane_info.landing_reference + DVec3::new(0.0, 0.0, past_spot_m),
+                ..Transform::default()
+            };
+            assert!(track.landed(&Transform::default(), &touchdown));
+
+            let result = track.finish();
+            let case = format!("lineup {lineup_deg} deg, {past_spot_m} m past the spot");
+            assert_eq!(result.approach_grade, approach_grade, "{case}");
+            assert_eq!(result.pass_grade, final_grade, "{case}");
+            let awarded = result.grade_points.expect("a recovered pass earns points");
+            assert!((awarded - points).abs() < 1e-9, "{case}: {awarded}");
+        }
     }
 
     #[test]

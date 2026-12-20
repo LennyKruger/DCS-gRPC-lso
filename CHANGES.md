@@ -57,6 +57,16 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- Simulated AV-8B/Tarawa Case 1 pass (`src/vstol_simulation.rs`, tests only): a pattern built
+  from the NAVAIR 00-80T-111 section 6.3 numbers is flown through the real `Track` from the
+  downwind leg to the vertical landing, on a moving ship. It gives V/STOL its first end-to-end
+  tests (recovery on the spot, three gates, spot bonus, duplicate `Land`, any ship heading and
+  speed) and records how the gates-only rule reads a short groove, a 300 ft groove and a groove
+  shorter than the manual allows. A geometric simulation, not evidence of DCS behaviour.
+- Pilot guide `notation-appontage.html` (French, one offline file, embedded fonts): how a CATOBAR
+  pass is graded, from detection to the grade, with drawings of the zones, the deviation sizes,
+  the AoA bands of each aircraft, the Cut limits, the episodes, the convention table, `_OK_` and
+  six invented passes. It shows the compiled values and names no setting.
 - Settings page `tools/reglages-lso.html` (French, one offline file): explains every `lso.toml` key
   in plain words with drawings that follow the values, compares the built-in and edited rules on an
   invented Case I pass, opens an existing `lso.toml` and writes a new one. The page uses the dark
@@ -150,6 +160,12 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Fixed
 
+- A recovered V/STOL pass lost the fraction of its points whenever the spot bonus moved it to
+  another grade than its approach grade: an approach averaging 3.33 landed on the spot earned
+  4.0 instead of 4.33, while 3.67 plus 0.75 kept its 4.42. The comparison that gives a `WO`/`OWO`
+  waveoff its own points was made against the approach grade; it is now made against the grade
+  held just before the DCS waveoff mark is applied (`Track::finish`, `src/track.rs`). CATOBAR
+  points are unchanged.
 - Lineup and glideslope errors in the last 100 m were shrunk in proportion to the remaining
   distance, so the grader was nearly blind at the wires. The 16 September near-deck sizing
   (`near_deck_equivalent_deg`, `src/grading.rs`) recovered the error as tan(angle) × distance,
