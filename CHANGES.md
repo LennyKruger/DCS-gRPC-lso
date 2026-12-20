@@ -8,6 +8,15 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- Documentation aligned with the production CATOBAR grader. `CatobarGradingPolicy::CONVENTION`
+  (`src/grading.rs`) has been the default since 15 September 2026: an episode's grade is read
+  from the convention table (`convention_effective_severity`: size of the peak, correction
+  quality, early or late zone) and no longer computed as "corrected level × zone weight"
+  (1.0/1.2/1.5/2.0), which only `BASELINE`/`PROTOTYPE` keep for tests and `lso grade-ab`.
+  AGENTS.md, primer.md, tasking-roadmap.md and `docs/HOW_GRADING_WORKS_PLAIN_LANGUAGE.md` still
+  described the weighted score, "no gross AoA tier" and the pre-calibration AoA bands;
+  `docs/GRADING_REFERENCE.md` still said that no automatic rule emits `_OK_` and that lineup is
+  rescaled to 100 m near the deck. No code or grading rule changed.
 - The pilot-facing reason of a deviation still open when the pass ends no longer reads
   "correction réelle après le pic, mais tardive ou incomplète": no correction was observed, so it
   now reads "encore présent en fin de passe, sans avoir eu le temps de le corriger"

@@ -631,86 +631,149 @@ l'état du code (voir "Règles de vérité" plus haut).
   de contact (voir le franchissement de seuil de pont ci-dessus) et est la cause probable la plus
   vraisemblable du biais de -1 brin observé sur l'estimation Rust du câble
   (`Track::wire_estimate_at`, voir [tasking-roadmap.md](tasking-roadmap.md)).
-- Grading v7 (`project-derived-v7`), CASE I CATOBAR uniquement : la trajectoire continue du groove
-  au touchdown est classée séparément sur les axes glideslope, lineup et AoA. Les zones
-  `START` (>1/2 NM), `MIDDLE` (1/2–1/4 NM), `IN_CLOSE` (1/4 NM–150 m) et `RAMP` (<=150 m) portent
-  respectivement les poids abstraits 1,0/1,2/1,5/2,0. Les classes brutes sont GS
-  `<0,5/0,5–1,0/1,0–2,5/>=2,5°`, lineup `<1,0/1,0–2,0/2,0–3,0/>=3,0°` et AoA
-  `OnSpeed/SlightlyFast|SlightlySlow/Fast|Slow`, exclusivement via `AirplaneInfo::aoa_rating` de
-  `src/data.rs`; aucun niveau AoA « extrême » n'existe et l'AoA seule ne produit jamais un Cut.
-  Une anomalie ordinaire isolée est ignorée ; les runs consécutifs non nuls deviennent des
-  `GradingEpisode`. Le pic est le maximum de gravité puis, à égalité, l'erreur normalisée la plus
-  éloignée de la cible ; une égalité complète retient le premier sample. L'analyse commence au pic.
-  Une correction bonne retire un niveau, moyenne conserve le niveau, mauvaise en ajoute un, borné
-  à 0..3. Elle emploie une fenêtre de tendance de 4 s à `0,075°/s`, le franchissement durable d'un
-  niveau dans le délai de la zone du pic (START 3,0 s, MIDDLE 2,5 s, IN CLOSE 1,5 s, RAMP 0,75 s),
-  au moins deux samples stabilisés, et l'oscillation à deux inversions d'au moins 0,3°. Au RAMP,
-  une amélioration non stabilisée avant la fin exploitable est mauvaise. Pour l'AoA, l'erreur signée
-  vaut zéro dans OnSpeed, négative côté Fast et positive côté Slow, avec pour amplitude la distance
-  à la limite OnSpeed la plus proche, exclusivement dérivée de `AirplaneInfo::aoa_rating`. La
-  gravité effective vaut niveau corrigé × poids de la zone du pic ; seul le pire épisode décide, sans
-  somme ni double sanction : `<1,5 => OK`, `<3,0 => (OK)`, sinon `--`. Sans référence AoA fiable,
-  les épisodes AoA restent sérialisés avec `affects_grade=false`, diagnostic explicite et gravité
-  effective nulle. Toutes ces zones, coefficients, bandes et règles de correction sont
-  **PROJECT-DERIVED** et attendent une validation face à des appréciations de LSO humains.
-  La géométrie proche du pont garde `NEAR_TOUCHDOWN_LINEUP_REFERENCE_M = 150 m` et
-  `NEAR_TOUCHDOWN_ANGLE_REFERENCE_M = 75 m`; `trajectory_deviations[].lineup_deviation_m` conserve
-  l'écart signé brut. La politique `CatobarGradingPolicy::CONVENTION` (`src/grading.rs`) termine
-  les trois séries au toucher physique (`physical_touchdown_time` : `<=1,2 m`, taux de chute
-  `<=1,5 m/s` après une vraie descente, dans la zone RAMP) et, dans les 100 derniers mètres
-  (`near_deck_reference_distance_m`), classe la pente par la hauteur qu'elle représente à 100 m :
-  `near_deck_equivalent_deg` retrouve d'abord l'erreur de hauteur avec le dénominateur réellement
-  employé par la trajectoire (`max(x, 75 m)`), puis la ramène à 100 m, de sorte que les bandes
-  `<0,5/1,0/2,5°` valent 0,87/1,75/4,4 m de hauteur jusqu'au toucher. Le lineup n'y subit aucune
-  seconde mise à l'échelle : `lineup_deg` porte déjà la référence fixe de 150 m dans toute la
-  fenêtre tardive, donc ses bandes `<1/2/3°` valent 2,6/5,2/7,9 m d'écart latéral constants de
-  150 m au toucher (option retenue le 26 octobre 2026 : continuité d'un écart constant, pas de
-  saut à 100 m). Jusqu'au 26 octobre, la mise à l'échelle appliquée à un angle déjà référencé
-  divisait l'erreur latérale par `150/x` dans les 100 derniers mètres et l'erreur de hauteur par
-  `75/x` sous 75 m : 4,1 m à droite aux brins (pass Case III du 25 octobre, DCS `_LRIW_` gross)
-  lisaient 0,16°. `lso.exe grade-ab` convertit les rapports antérieurs au 12 septembre 2026 (sans
-  `lineup_deviation_m`, lineup référencé à 75 m) vers la référence 150 m avant de les renoter.
-  Indépendamment du classificateur, un Cut dédié (seuils
-  `PROJECT-DERIVED`, **non chiffrés par NATOPS** — les deux NATOPS de référence ne codifient
-  `TMRD`/`W`/`TMA`/`DLW`/`DRW` que comme codes de commentaire qualitatifs, jamais un nombre)
-  sanctionne un sink rate (`SINK_RATE_CUT_MPS = 8.0 m/s`, environ le double du régime nominal de
-  poser CATOBAR sans flare ~600-800 ft/min) ou une gîte (`BANK_ANGLE_CUT_DEG = 30°`, le double du
-  seuil de roll-out `GROOVE_ROLLOUT_MAX_BANK_DEG`) soutenus (au moins 3 échantillons consécutifs,
-  garde renforcée par rapport aux 2 échantillons habituels) à l'intérieur du 1/4 NM — même zone que
-  le Cut GS. `sink_rate_mps` = `d(altitude)/dt` entre deux échantillons continus consécutifs
-  (positif = descend, `0.0` pour le premier échantillon d'une passe). `trajectory_deviations` porte
-  aussi `alt_m`/`bank_deg`/`sink_rate_mps` en contexte sur
-  le reste de leur amplitude/tendance (non notée en dehors de ce Cut). Un échantillon n'est plus
-  poussé sous
-  `TRAJECTORY_MIN_DISTANCE_M` (3 m, `src/track.rs`) : les angles sont issus d'un `atan2` entre
-  l'écart et une distance de référence bornée, et sous ce plancher un flare réaliste produisait un
-  angle de plusieurs dizaines de degrés sans signification géométrique (bug confirmé live le 5
-  septembre 2026, corrigé le même jour). Au-dessus de ce plancher mais en dessous de
-  `NEAR_TOUCHDOWN_ANGLE_REFERENCE_M` (75 m, ajouté le 5 septembre 2026 suite à un second test live
-  le même jour), le même effet existait sous une forme plus modérée mais tout aussi trompeuse : un
-  écart quasi constant de quelques décimètres (confirmé présent dès 50 m sur les cinq appontages du
-  second test, appontages propres comme Cut) grossissait mécaniquement jusqu'à des dizaines de
-  degrés dans les derniers mètres, faisant retomber à `NoGrade` deux passes par ailleurs
-  irréprochables — dont une notée `_OK_` par DCS lui-même. Corrigé en substituant cette distance de
-  référence fixe à `x` dans le calcul vertical une fois `x` sous ce seuil
-  (`trajectory_deviation_angles_deg`, partagée par `Track::next` et `replay_gate_and_trajectory`) :
-  Le lineup utilise séparément 150 m, calibré sur les 28 rapports humains F-14B(U) du 8 septembre
-  2026 : un écart réel et important continue de dégrader la note, seul l'arrondi normal et
-  attendu près du pont n'explose plus artificiellement. Voir
-  [tasking-roadmap.md](tasking-roadmap.md) pour le détail des deux bugs.
+- Grading v7 (`project-derived-v7`, `GRADING_VERSION` dans `src/tasks/record_recovery.rs`), CATOBAR
+  uniquement (pattern Case I et straight-in Case III) : `compute_catobar_assessment_with_policy`
+  (`src/grading.rs`) découpe la trajectoire continue, de l'entrée en groove au toucher, en épisodes
+  sur trois axes indépendants (glideslope, lineup, AoA), puis lit la note du pire épisode dans la
+  table de convention plus bas. La politique de production est `CatobarGradingPolicy::CONVENTION`
+  (= `Default`) ; `Track::finish()` l'obtient par `from_settings`, qui ne fait varier que
+  `touchdown_ends_correction_assessment` (voir "Fichier de réglages"). `BASELINE` et `PROTOTYPE`
+  (gravité = niveau corrigé × poids de zone) ne servent qu'aux tests et aux colonnes de comparaison
+  de `lso.exe grade-ab`. Zones, bandes, délais, table et interrupteurs sont tous
+  **PROJECT-DERIVED** et attendent une confrontation à des appréciations de LSO humains.
+  - Interrupteurs de `CONVENTION` : `lso_convention_table = true`,
+    `touchdown_ends_correction_assessment = true`, `aoa_min_episode_duration_s = 1,0`,
+    `aoa_requires_calibrated_type = true`, `aoa_large_error_deg = 2,0`,
+    `aoa_large_min_duration_s = 1,0`, `aoa_oscillation_min_swing_deg = 1,0`,
+    `series_ends_at_physical_touchdown = true`, `near_deck_reference_distance_m = 100,0`.
+  - Séries notées : glideslope et lineup viennent de `trajectory_deviations`, l'AoA de `datums`
+    (`x > 0`) entre le premier et le dernier échantillon retenu de cette trajectoire. Les trois
+    séries s'arrêtent juste avant le toucher physique (`physical_touchdown_time`) : premier
+    échantillon de la zone `RAMP` avec `alt_m <= 1,2 m` et `sink_rate_mps <= 1,5 m/s`, précédé dans
+    la seconde d'un taux de chute `>= 2,0 m/s`. Les échantillons suivants, pris au roulage avant
+    l'événement de toucher DCS, ne sont pas notés ; une passe encore en vol au point de toucher
+    garde sa série entière.
+  - Zones, selon la distance au point de toucher : `START` au-delà de 926 m, `MIDDLE` de 926 à
+    463 m, `IN CLOSE` de 463 à 150 m, `RAMP` à 150 m ou moins (`LATE_WINDOW_DISTANCE_M`). La zone
+    d'un épisode est celle de son pic.
+  - Taille par échantillon (`none`, `small`, `medium`, `large`) : glideslope
+    `<0,5 / <1,0 / <2,5 / >=2,5°` et lineup `<1,0 / <2,0 / <3,0 / >=3,0°` en valeur absolue ; AoA par
+    `AirplaneInfo::aoa_rating` (`src/data.rs`) : `OnSpeed` nul, `SlightlyFast`/`SlightlySlow`
+    petit, `Fast`/`Slow` moyen, et gros dès que l'échantillon est à 2,0° ou plus hors de la bande
+    `OnSpeed`. Une suite d'échantillons AoA gros couvrant moins de 1,0 s est ramenée à moyen,
+    échantillon par échantillon (`demote_short_gross_runs`). L'erreur AoA signée vaut zéro dans
+    `OnSpeed`, est négative côté `Fast` et positive côté `Slow` ; son amplitude est la distance au
+    bord `OnSpeed` le plus proche, trouvé par recherche sur `aoa_rating` (`normalized_aoa_error`).
+    L'AoA seule ne produit jamais un Cut.
+  - Près du pont : aucun échantillon de trajectoire sous `TRAJECTORY_MIN_DISTANCE_M = 3 m`
+    (`src/track.rs`). `trajectory_deviation_angles_deg` calcule l'angle de pente contre
+    `max(x, 75 m)` (`NEAR_TOUCHDOWN_ANGLE_REFERENCE_M`) et l'angle de lineup contre `max(x, 150 m)`
+    (`NEAR_TOUCHDOWN_LINEUP_REFERENCE_M`) ; `trajectory_deviations[].lineup_deviation_m` garde
+    l'écart latéral signé brut. Dans les 100 derniers mètres, le classificateur taille la pente par
+    la hauteur qu'elle représente à 100 m (`near_deck_equivalent_deg` : erreur de hauteur retrouvée
+    avec le dénominateur réellement employé, `max(x, 75 m)`, puis ramenée à 100 m) : les bandes
+    `0,5/1,0/2,5°` y valent 0,87/1,75/4,4 m de hauteur jusqu'au toucher. Le lineup ne reçoit aucune
+    seconde mise à l'échelle : ses bandes `1/2/3°` valent 2,6/5,2/7,9 m d'écart latéral, constants
+    de 150 m au toucher. `peak_value` porte la valeur mesurée, `peak_normalized_error` l'erreur
+    réellement classée.
+  - Épisode (`GradingEpisode`, `build_axis_episodes`) : commence au premier échantillon non nul
+    d'un axe, se ferme après deux échantillons nuls consécutifs (`EPISODE_STABLE_SAMPLES`) ou à la
+    fin de la série, et n'est retenu qu'avec au moins deux échantillons non nuls
+    (`PERSISTENCE_MIN_CONSECUTIVE_SAMPLES`) : une anomalie isolée est ignorée. Le pic est
+    l'échantillon de plus grande taille puis, à égalité, de plus grande erreur absolue ; une
+    égalité complète retient le premier. La correction est jugée sur ce qui suit le pic.
+  - Qualité de correction, première règle satisfaite (`correction`, `correction_reason`) :
+    1. `not_assessed` si l'épisode n'affecte pas la note (AoA non éligible, voir plus bas) ;
+    2. `poor`, `repeated_significant_inversions` : au moins deux inversions de sens d'au moins
+       0,3° (glideslope, lineup) ou 1,0° (AoA) ;
+    3. `poor`, `aggravation_after_improvement` : taille repartie à la hausse après une
+       stabilisation ;
+    4. aucune amélioration, c'est-à-dire ni baisse d'une taille tenue deux échantillons, ni pente
+       d'au plus `-0,075°/s` sur les 4 dernières secondes de l'épisode : `average`,
+       `trajectory_ended_before_correction_could_be_assessed`, si l'épisode est encore ouvert au
+       dernier échantillon de la série et que `touchdown_ends_correction_assessment` est vrai ;
+       sinon `poor`, `no_real_post_peak_improvement` ;
+    5. pic en `RAMP` avec moins de deux échantillons stabilisés : même partage, `average` avec le
+       même motif, sinon `poor`, `ramp_correction_not_stabilized_before_trajectory_end` ;
+    6. `good`, `post_peak_improvement_within_zone_deadline_and_stabilized` : baisse durable d'une
+       taille dans le délai de la zone du pic (`START` 3,0 s, `MIDDLE` 2,5 s, `IN CLOSE` 1,5 s,
+       `RAMP` 0,75 s), tenue au moins deux échantillons ;
+    7. sinon `average`,
+       `real_post_peak_improvement_late_incomplete_or_insufficiently_stabilized`.
+  - Éligibilité AoA : un épisode AoA n'affecte la note que si la référence de vent est établie
+    (sinon `diagnostic = aoa_reference_unavailable_no_grade_effect`), si le type porte
+    `aoa_grading_calibrated = true` (F/A-18C, F-14A/B/B(U), T-45 ; sinon
+    `aoa_reference_not_calibrated_for_type_no_grade_effect`) et s'il dure au moins 1,0 s (sinon
+    `aoa_excursion_shorter_than_persistence_window_no_grade_effect`). Un épisode non éligible
+    reste sérialisé avec `affects_grade = false` et une gravité effective nulle.
+  - Gravité effective (`convention_effective_severity`) : lue dans la table de convention selon
+    la taille du pic, la qualité de correction et la zone du pic, tôt (`START`, `MIDDLE`) ou tard
+    (`IN CLOSE`, `RAMP`). Une correction `good` n'y compte comme bonne que si l'axe est revenu dans
+    sa bande cible pendant deux échantillons (`return_to_none_delay_s` présent) ; sinon la table
+    la lit comme `average`, sans changer le champ `correction`. La valeur sérialisée est 1,0
+    (`OK`), 2,0 (`(OK)`) ou 3,0 (`--`), plus 0,0/0,1/0,2/0,3 de `START` à `RAMP` : ce dixième ne
+    change jamais la note, il fait désigner l'épisode le plus tardif comme épisode décisif entre
+    deux épisodes de même note. `corrected_severity` (taille −1/0/+1 selon la correction, bornée
+    à 0..3) et `zone_weight` (1,0/1,2/1,5/2,0) restent sérialisés mais n'entrent pas dans
+    `effective_severity`.
+  - Note (`grade_from_episode_set`) : seul l'épisode éligible de plus grande gravité effective
+    décide (à égalité, la plus grande taille de pic), sans somme entre axes : `<1,5` donne `OK`,
+    `<3,0` donne `(OK)`, sinon `--`. Sans épisode éligible, `OK`. La raison pilote
+    (`episode_reason`) s'écrit `<note>: <axe> <taille> en <zone>, <correction>.` : axe « écart de
+    pente », « lineup », « AoA rapide » ou « AoA lent » ; taille « léger », « moyen » ou « gros » ;
+    correction « corrigé rapidement après le pic et stabilisé », « correction réelle après le pic,
+    mais tardive ou incomplète », « encore présent en fin de passe, sans avoir eu le temps de le
+    corriger » (motif `trajectory_ended_before_correction_could_be_assessed`) ou « sans retour
+    stable vers la cible après le pic ».
+  - Cut de sécurité (`danger_cut_reason`), évalué avant le classificateur et prioritaire sur lui :
+    glideslope strictement sous `GS_CUT_LOW_DEG = -2,5°` à la gate 1/4 NM ou sur un seul
+    échantillon continu à 463 m ou moins ; ou, sur au moins 3 échantillons consécutifs
+    (`DANGER_CUT_MIN_CONSECUTIVE_SAMPLES`) à 463 m ou moins, taux de chute
+    `>= SINK_RATE_CUT_MPS = 8,0 m/s` ou gîte absolue `>= BANK_ANGLE_CUT_DEG = 30°`. Ces deux
+    derniers seuils ne sont **pas chiffrés par NATOPS**, qui ne codifie `TMRD`/`W`/`TMA`/`DLW`/`DRW`
+    que comme commentaires qualitatifs. `sink_rate_mps` = `d(altitude)/dt` entre deux échantillons
+    continus consécutifs (positif = descend, `0,0` pour le premier) ; hors de ce Cut,
+    `alt_m`/`bank_deg`/`sink_rate_mps` restent du contexte.
+  - Rapport sans trajectoire continue (rejeu hors ligne d'anciens JSON) : `legacy_gate_only_grade`
+    note sur les seules gates comptées, `--` si glideslope `>= 1,0°` ou lineup `>= 2,0°`, `(OK)` si
+    glideslope `>= 0,5°` ou lineup `>= 1,0°`, sinon `OK`.
+  - `lso.exe grade-ab` convertit les rapports antérieurs au 12 septembre 2026 (sans
+    `lineup_deviation_m`, lineup référencé à 75 m) vers la référence 150 m avant de les renoter.
 
-**Table de note CATOBAR** (`project-derived-v7`, classification d'épisodes `PROJECT-DERIVED`) :
+**Table de note CATOBAR** (`project-derived-v7`, `PROJECT-DERIVED`) :
 
 | Résultat | Règle | Points |
 |---|---|---:|
-| `_OK_` | candidat `OK`, aucun épisode significatif, trajectoire stable, amplitudes strictes `GS +0,4/-0,3°` et `LU 0,5°`, groove 15-18 s ; jamais pour un touch-and-go | 5.0 |
-| `OK` | pire gravité effective `<1,5` | 4.0 |
-| `(OK)` | pire gravité effective de `1,5` inclus à `<3,0` | 3.0 |
-| `--` | pire gravité effective `>=3,0` | 2.0 |
+| `_OK_` | note `OK` sans aucun épisode glideslope/lineup ni épisode AoA éligible, sans aggravation (`>= 0,075°/s`) ni oscillation (2 inversions de 0,3°) sur les 4 dernières secondes, amplitudes strictes `GS +0,4/-0,3°` et `LU 0,5°`, groove 15-18 s (condition de temps levée pour un straight-in Case III) ; jamais pour un touch-and-go, plafonné à `OK` | 5.0 |
+| `OK` | aucun épisode éligible, ou pire épisode lu `OK` dans la table de convention | 4.0 |
+| `(OK)` | pire épisode lu `(OK)` dans la table de convention | 3.0 |
+| `--` | pire épisode lu `--` dans la table de convention | 2.0 |
 | `C` | GS strictement sous `-2,5°` à la gate 1/4 NM, ou n'importe où dans la trajectoire continue à 463 m ou en dessous ; ou sink rate soutenu (>=3 échantillons) `>= 8,0 m/s` ou gîte `>= 30°` à l'intérieur de 463 m | 0.0 |
 | `B` | bolter confirmé, gates comptées valides et aucune des conditions de `C` ; ces conditions priment sur le bolter (`danger_cut_reason`, `src/grading.rs`) : l'issue reste `Bolter`, la note devient `C` | 2.5 |
-| `WO?` | remise de gaz/go-around neutre, initiateur inconnu | aucun |
+| `WO` | remise de gaz sans contact dont le LQM DCS ouvre sur `GRADE:WO` (ordonnée par le LSO DCS, `apply_dcs_waveoff_initiator`) | 1.0 |
+| `OWO` | remise de gaz sans contact dont le LQM DCS ouvre sur `GRADE:OWO` (décision du pilote) | aucun |
+| `WO?` | remise de gaz/go-around dont aucun LQM DCS ne nomme l'initiateur | aucun |
+| `WO(P)` | finale reconnaissable sans entrée en groove (`ApproachOnly` sans roll-out) : pattern waveoff, non notée | aucun |
 | `NC` | télémétrie insuffisante/invalide ou trap non confirmé | aucun |
+
+**Table de convention** (`convention_effective_severity`, `src/grading.rs`) : note lue pour un
+épisode éligible, selon la taille de son pic, la qualité de sa correction et la zone de son pic.
+
+| Taille du pic | Correction | `START`, `MIDDLE` | `IN CLOSE`, `RAMP` |
+|---|---|---|---|
+| petit (`small`) | bonne | `OK` | `OK` |
+| petit | moyenne | `OK` | `(OK)` |
+| petit | mauvaise | `(OK)` | `(OK)` |
+| moyen (`medium`) | bonne | `OK` | `(OK)` |
+| moyen | moyenne | `(OK)` | `(OK)` |
+| moyen | mauvaise | `--` | `--` |
+| gros (`large`) | bonne | `(OK)` | `--` |
+| gros | moyenne ou mauvaise | `--` | `--` |
+
+« Bonne » exige ici `correction = good` **et** le retour de l'axe dans sa bande cible ; un gros
+écart vite réduit à un écart moyen puis tenu là se lit sur la ligne « moyenne ». Un petit écart
+n'atteint jamais `--`, un écart moyen ne l'atteint que mal corrigé, un gros écart y échappe
+seulement s'il est corrigé tôt et bien.
 
 **Ce que `NC` recouvre réellement** — `NC` est un seul symbole d'affichage, jamais une seule raison
 interne ; `cause`/`causes` (voir "Contrats de données") distinguent déjà :
@@ -728,9 +791,11 @@ interne ; `cause`/`causes` (voir "Contrats de données") distinguent déjà :
 `causes.secondary` liste le reste. Un consommateur qui a besoin de cette distinction lit déjà
 `cause`/`causes`, jamais le symbole `NC` seul.
 
-CATOBAR conserve les symboles projet (`OK`, `(OK)`, `--`, `C`, `B`, `WO?`, `NC`) et `_OK_`
-automatique (`is_amplitude_perfect`/`compute_catobar_assessment`, `src/grading.rs`) : uniquement
-depuis une passe déjà `Ok`, sans épisode significatif, si en
+CATOBAR conserve les symboles projet (`OK`, `(OK)`, `--`, `C`, `B`, `WO`, `OWO`, `WO?`, `WO(P)`,
+`NC`) et `_OK_` automatique (`is_amplitude_perfect`/`grade_from_gates_with_reason_and_policy`/
+`compute_catobar_assessment_with_policy`, `src/grading.rs`) : uniquement depuis une passe déjà
+`Ok`, sans aucun épisode glideslope/lineup ni épisode AoA éligible, sans aggravation
+(`trend_worsening_detail`) ni oscillation (`oscillation_detail`) sur les 4 dernières secondes, si en
 plus (1) chaque porte et chaque échantillon continu reste dans `OK_PERFECT_GS_HIGH_DEG`/
 `OK_PERFECT_GS_LOW_DEG` (+0,4°/-0,3°) et `OK_PERFECT_LU_ABS_DEG` (0,5°) — gardes sans pardon sur les
 portes (preuves déjà validées bracket/skew), avec le même pardon anti-bruit qu'ailleurs
@@ -820,8 +885,9 @@ fiabilité des événements DCS réels côté Tarawa — voir [tasking-roadmap.m
 AoA dans `datums`/`pattern_datums` est corrigé du vent une fois une référence de vent établie
 (deux appels `AtmosphereService.GetWind` à l'entrée du groove, interpolés par altitude), sinon
 retombe sur l'approximation brute (jamais une valeur fabriquée) ; `wind_reference_established`
-enregistre lequel des deux cas s'est produit. En CASE I CATOBAR, seuls les échantillons issus
-d'une référence établie peuvent affecter le grade via les tables avion de `src/data.rs`. Sans cette
+enregistre lequel des deux cas s'est produit. En CATOBAR, seuls les échantillons issus d'une
+référence établie peuvent affecter le grade via les tables avion de `src/data.rs`, sous les
+conditions d'éligibilité AoA du grading v7 (voir "Gates, outcomes et câble"). Sans cette
 référence, les épisodes restent diagnostiques (`affects_grade=false`) et n'infligent aucune
 pénalité. V/STOL n'utilise jamais l'AoA pour sa note.
 
@@ -841,10 +907,13 @@ son propre retry, avec `wind_reading_is_groove_entry_fallback` pour le signaler 
 sans référence de groove disponible, `wind_heading_deg`/`wind_speed_mps` restent la valeur brute
 (même suspecte) plutôt que d'inventer une correction. Correctif du 10 septembre 2026, non revalidé
 en mission live — voir [tasking-roadmap.md](tasking-roadmap.md), P1. Les
-tables `aoa_rating` par type (`src/data.rs`) viennent de documentation publique : bracket indexeur
-VRS pour le F/A-18C, manuel Heatblur pour le F-14 (conversion `degrees=((units/1.0989)-3.01)`),
-DisplayElectronicsUnit décompilé pour le VNAO T-45 v1.0.2 — ces tables classent la valeur AoA déjà
-calculée, elles ne la mesurent pas elles-mêmes.
+tables `aoa_rating` par type (`src/data.rs`) classent la valeur AoA déjà calculée, elles ne la
+mesurent pas elles-mêmes. F-14 (toutes variantes, `f14_aoa_rating` : `Fast <= 9,45`,
+`SlightlyFast <= 9,95`, `OnSpeed < 10,8`, `SlightlySlow < 11,25°`) et VNAO T-45 (`<= 8,0`,
+`<= 8,25`, `< 8,75`, `< 9,0°`) portent des seuils mesurés sur l'indexeur du cockpit (vol de
+calibration du 14 septembre 2026, `docs/AOA_CALIBRATION_REVIEW_2026-09-14.md`). Le F/A-18C
+(`<= 6,9`, `<= 7,4`, `< 8,8`, `< 9,3°`) garde le bracket indexeur documenté par VRS, sans
+vérification en cockpit à ce jour ; les trois types ont `aoa_grading_calibrated = true`.
 
 ## Fichier de réglages
 

@@ -189,14 +189,15 @@ locales de `(OK)` à `--` et n'en améliore aucune.
   `< −2,5°`, taux de chute `>= 8 m/s` et gîte `>= 30°` coupent). Décider, avec un corpus noté par
   LSO humain, si les bandes lineup du RAMP doivent se resserrer (option A : 1,75/3,5/5,2 m à
   100 m) et si un « landed right/left in the wires » gross doit devenir un Cut.
-- **Classificateur CASE I CATOBAR v7.** Confronter les zones START/MIDDLE/IN_CLOSE/RAMP, leurs
-  poids 1,0/1,2/1,5/2,0, les bandes GS/lineup/AoA, les délais post-pic 3,0/2,5/1,5/0,75 s, la
-  stabilisation sur deux samples, l'erreur AoA normalisée à OnSpeed, la tendance 4 s à 0,075°/s
-  et l'oscillation 2×0,3° à des
+- **Classificateur CATOBAR v7.** Confronter les zones START/MIDDLE/IN CLOSE/RAMP et leur partage
+  tôt/tard, les huit lignes de la table de convention (`convention_effective_severity`), les
+  bandes GS/lineup/AoA dont le palier AoA « gros » à 2,0° tenu 1,0 s, la persistance AoA de 1,0 s,
+  les délais post-pic 3,0/2,5/1,5/0,75 s, la stabilisation sur deux samples, l'erreur AoA
+  normalisée à OnSpeed, la tendance 4 s à 0,075°/s et l'oscillation 2×0,3° (2×1,0° en AoA) à des
   appréciations synchronisées de LSO humains sur F/A-18C, F-14 et T-45. Chercher explicitement les
   corrections récompensées à tort, les épisodes séparés par un bref retour dans la bande neutre,
-  les surcorrections passant par zéro et les égalités entre axes/zones. Aucun coefficient ni seuil
-  de cette version, y compris la remise de gravité -1/0/+1, n'est validé opérationnellement.
+  les surcorrections passant par zéro et les égalités entre axes/zones. Aucune case de la table ni
+  aucun seuil de cette version n'est validé opérationnellement.
 - **Temps de groove et `_OK_`.** Les corpus disponibles donnent des durées tantôt sous 15 s, tantôt
   au-dessus de 18 s, et aucun `_OK_` live. Déterminer si l’entrée physique par roll-out, la géométrie du
   pattern, le type avion ou la fenêtre 15–18 s expliquent cet échec. La fenêtre est `OFFICIAL`, la

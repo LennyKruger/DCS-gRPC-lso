@@ -4,6 +4,8 @@ This document explains what the program actually does, step by step, from the mo
 
 It was written on 13 September 2026 from two sources only: the code as it stands at commit `664fe5b` (version 0.5.0), and the eight recorded passes in `trap_records/recovery_13-09/`. Every number in it comes from one of those two places. Older documents in `docs/` describe earlier versions of the program and may say something different; where they disagree, this document reflects the code. An appendix at the end says which file each rule lives in, so a developer can check any sentence.
 
+The angle-of-attack part of section 5 and the grading rules of section 9 were brought up to date on 20 December 2026 against the code at commit `1519ebd`: the grade of an episode is read from a table (size, correction, early or late), the F-14 and T-45C angle-of-attack bands are the ones measured in the cockpit on 14 September 2026, and the graded series stop at the physical touchdown. The other sections were not re-checked on that date, and the line numbers in the appendix still refer to commit `664fe5b`.
+
 Two words used everywhere:
 
 - **Sample.** One snapshot of the aircraft and the ship: position, altitude, heading, bank, velocity, and the time on the DCS clock. The program receives twenty of them per second.
@@ -126,13 +128,13 @@ The number is then classified against a band for the aircraft type, in degrees:
 | Type | Fast | Slightly fast | On speed | Slightly slow | Slow |
 |---|---|---|---|---|---|
 | F/A-18C | up to 6.9 | 6.9 to 7.4 | 7.4 to 8.8 | 8.8 to 9.3 | 9.3 and above |
-| F-14 (all) | up to 9.7 | 9.7 to 10.2 | 10.2 to 11.1 | 11.1 to 11.6 | 11.6 and above |
-| T-45C | up to 6.0 | 6.0 to 6.5 | 6.5 to 7.5 | 7.5 to 8.0 | 8.0 and above |
+| F-14 (all) | up to 9.45 | 9.45 to 9.95 | 9.95 to 10.8 | 10.8 to 11.25 | 11.25 and above |
+| T-45C | up to 8.0 | 8.0 to 8.25 | 8.25 to 8.75 | 8.75 to 9.0 | 9.0 and above |
 | AV-8B | below 10 | – | 10 to 12 | – | above 12 |
 
-The T-45 band was derived from the module's own cockpit display code. The F-14 band comes from a forum conversion formula and, on every F-14 pass recorded so far, reads three to four degrees above where the pilots are actually flying, so it is under review (see the 13 September session review). The AV-8B band colours the chart only and never affects a grade.
+The F-14 and T-45C bands were measured on the cockpit indexer lamps during a calibration flight on 14 September 2026 (`docs/AOA_CALIBRATION_REVIEW_2026-09-14.md`). The F/A-18C band is the documented one and has not been checked in the cockpit yet. The AV-8B band colours the chart only and never affects a grade.
 
-The AOA classification is used in two places: the colour of the trace on the chart, and, for carrier-hook aircraft only, as a third grading axis alongside glideslope and lineup (section 9). AOA affects the grade whenever a wind reference exists, including when the deck-level wind reading was substituted.
+The AOA classification is used in two places: the colour of the trace on the chart, and, for carrier-hook aircraft only, as a third grading axis alongside glideslope and lineup (section 9). AOA can affect the grade only when a wind reference exists, including when the deck-level wind reading was substituted, and only through an AOA episode that lasts at least one second.
 
 ---
 
@@ -226,53 +228,70 @@ None of the eight passes on 13 September came near these (worst sink rate 6.75 m
 
 ### Step two: episodes
 
-The trajectory is cut into four zones by distance to the reference point. Each zone has a weight that says how much a deviation there matters.
+Three series are graded: glideslope and lineup from the continuous trajectory, and AOA from the position samples over the same stretch. All three stop at the physical touchdown: the first sample inside the last 150 metres where the hook is within 1.2 metres of the deck and the sink rate has fallen to 1.5 m/s or less after a descent of at least 2 m/s in the preceding second. What comes after is rollout and is not graded. A pass still in the air over the landing point keeps its whole series.
 
-| Zone | Distance | Weight | Time allowed for a "good" correction |
+The trajectory is cut into four zones by distance to the reference point. The grade table in step three only distinguishes "early" (start, middle) from "late" (in close, ramp); the zone also sets the time allowed for a "good" correction.
+
+| Zone | Distance | Early or late | Time allowed for a "good" correction |
 |---|---|---|---|
-| Start | more than 926 m | 1.0 | 3.0 s |
-| Middle | 463 to 926 m | 1.2 | 2.5 s |
-| In close | 150 to 463 m | 1.5 | 1.5 s |
-| Ramp | under 150 m | 2.0 | 0.75 s |
+| Start | more than 926 m | early | 3.0 s |
+| Middle | 463 to 926 m | early | 2.5 s |
+| In close | 150 to 463 m | late | 1.5 s |
+| Ramp | 150 m or less | late | 0.75 s |
 
-Every sample is given a severity on each of three axes:
+Every sample is given a size on each of three axes:
 
 | Axis | None | Small | Medium | Large |
 |---|---|---|---|---|
 | Glideslope (degrees) | under 0.5 | 0.5 to 1.0 | 1.0 to 2.5 | 2.5 and above |
 | Lineup (degrees) | under 1.0 | 1.0 to 2.0 | 2.0 to 3.0 | 3.0 and above |
-| Angle of attack | on speed | slightly fast or slow | fast or slow | never |
+| Angle of attack | on speed | slightly fast or slow | fast or slow | 2.0 degrees or more outside the on-speed band |
 
-An **episode** is a run of consecutive samples where the severity is not "none", ending when two consecutive samples are back to "none". A run of a single sample is ignored as noise; two samples (a tenth of a second) is enough to count.
+A run of "large" AOA samples that lasts less than one second counts as "medium". Inside the last 100 metres the glideslope size comes from the height error, read as the angle it would make at 100 metres: small from 0.87 m, medium from 1.75 m, large from 4.4 m. Lineup is already computed as if from 150 metres (section 5), so small, medium and large mean 2.6, 5.2 and 7.9 metres off the centreline all the way to the wires.
+
+An **episode** is a run of samples where the size is not "none", ending when two consecutive samples are back to "none". An episode with a single such sample is ignored as noise; two samples (a tenth of a second) is enough to count.
 
 For each episode the program records:
 
 - the **peak**: the worst sample, its zone and its value;
-- the **maximum severity**: the worst level reached;
-- the **correction quality**, judged on what happened after the peak:
-  - **Good**: the severity dropped one level within the zone's time allowance and stayed there for at least two samples, and either returned all the way to "none" or ended a level below the peak.
+- the **maximum size**: the worst level reached;
+- the **correction quality**, judged on what happened after the peak, by the first of these that applies:
+  - **Poor**: two or more reversals of direction after the peak (swings of at least 0.3 degrees on glideslope and lineup, 1.0 degree on AOA), or it got worse again after improving.
+  - **Average, no time left**: it never improved, or the peak was in the ramp zone and the improvement had not stabilised, and the episode was still open at the last graded sample (touchdown). The pilot gets the benefit of the doubt. This is the one rule that can be changed without rebuilding the program: `benefit_of_doubt_at_touchdown = false` in `lso.toml` makes these cases "poor".
+  - **Poor**: it never improved, or the peak was in the ramp zone and the improvement did not stabilise, with samples still to come after the episode.
+  - **Good**: the size dropped one level within the zone's time allowance and stayed there for at least two samples.
   - **Average**: it improved, but late or without stabilising.
-  - **Poor**: two or more reversals of direction after the peak (swings of at least 0.3 degrees), or it got worse again after improving, or it never improved, or the peak was in the ramp zone and the trajectory ended (touchdown) before it stabilised.
 
-The correction quality moves the severity level: good takes one level off, average leaves it, poor adds one (capped at large). The result multiplied by the zone weight is the episode's **effective severity**.
-
-Example from pass 1 on 13 September: lineup peaked at 2.7 degrees left at the very start of the groove (medium, in the middle zone), improved slowly and only reached "none" 13.75 seconds later, so the correction was "average"; medium stays level 2, times weight 1.2, effective severity 2.4.
+"Improved" means that the size dropped one level and stayed there for two samples, or that the deviation shrank by at least 0.075 degrees per second over the last four seconds of the episode.
 
 ### Step three: the grade
 
-The episode with the highest effective severity decides:
+Each episode is given a grade from this table, read with the size of its peak, its correction quality and whether its peak was early or late:
 
-| Worst effective severity | Grade | Points |
-|---|---|---|
-| under 1.5 | `OK` | 4.0 |
-| 1.5 to under 3.0 | `(OK)` | 3.0 |
-| 3.0 and above | `--` | 2.0 |
+| Size of the peak | Correction | Start, middle | In close, ramp |
+|---|---|---|---|
+| Small | good | `OK` | `OK` |
+| Small | average | `OK` | `(OK)` |
+| Small | poor | `(OK)` | `(OK)` |
+| Medium | good | `OK` | `(OK)` |
+| Medium | average | `(OK)` | `(OK)` |
+| Medium | poor | `--` | `--` |
+| Large | good | `(OK)` | `--` |
+| Large | average or poor | `--` | `--` |
 
-With the weights above, this means: a small deviation corrected well is free anywhere; a small deviation not corrected is `(OK)` in the middle and in close and `--` at the ramp; a medium deviation is `--` everywhere except the start zone, where it needs a good correction to stay `(OK)`.
+"Good" in this table also requires that the axis came all the way back to "none" for two samples. A large deviation quickly reduced to a medium one and held there is read on the "average" line.
 
-**Perfect pass** (`_OK_`, 5 points) is reserved for a trap where there were no episodes at all, every gate and the whole trajectory stayed within 0.4 degrees high, 0.3 degrees low and 0.5 degrees of lineup, nothing was getting worse in the last four seconds, and the groove time was between 15 and 18 seconds. A touch-and-go that meets this is capped at `OK`.
+The pass takes the worst grade among its episodes: `OK` is 4.0 points, `(OK)` 3.0, `--` 2.0. Deviations on different axes are never added up. A pass with no episode is `OK`. When two episodes give the same grade, the reason names the one closer to the ship.
 
-**AOA and the grade.** The AOA axis takes part in the episodes exactly like glideslope and lineup, with severity "medium" for fast or slow. The "distance from the on-speed band" is used to judge improvement and reversals. If no wind reference was established, AOA episodes are still written to the report but marked as not affecting the grade.
+In short: a small deviation never reaches `--`; a medium one reaches it only when it is badly corrected; a large one avoids it only when it is corrected early and well.
+
+Example from pass 1 on 13 September, read with this table: lineup peaked at 2.7 degrees left at the very start of the groove (medium, in the middle zone), improved slowly and only reached "none" 13.75 seconds later, so the correction was "average"; medium, average, early reads `(OK)`.
+
+In the report each episode also carries a number, `effective_severity`: 1.0 for `OK`, 2.0 for `(OK)`, 3.0 for `--`, plus one tenth per zone from the start (0.0) to the ramp (0.3). The tenth only picks the later episode as the deciding one between two of the same grade. The fields `corrected_severity` and `zone_weight` are still written but take no part in the grade.
+
+**Perfect pass** (`_OK_`, 5 points) is reserved for a trap where there were no episodes at all, every gate and the whole trajectory stayed within 0.4 degrees high, 0.3 degrees low and 0.5 degrees of lineup, nothing was getting worse or swinging back and forth in the last four seconds, and the groove time was between 15 and 18 seconds. A straight-in flown at night or in bad weather (Case III) does not need the groove time. A touch-and-go that meets this is capped at `OK`.
+
+**AOA and the grade.** The AOA axis takes part in the episodes like glideslope and lineup, under three conditions: a wind reference was established, the aircraft type's AOA band is one the program trusts for grading (F/A-18C, F-14, T-45C), and the episode lasts at least one second. Otherwise the episode is still written to the report but marked as not affecting the grade. The "distance from the on-speed band" is used to judge improvement and reversals. AOA alone never causes a Cut.
 
 **Approach only.** A pass with no outcome at all is graded on its groove like any other, but earns no points: only a pass whose ending is known counts towards an average. The reason text is prefixed with "Approach only (outcome unknown)".
 
@@ -325,6 +344,8 @@ For the AV-8B on the Tarawa the recovery is vertical, so most of the above does 
 ---
 
 ## 13. Three passes from 13 September, end to end
+
+The grades and the severity arithmetic in this section are the ones the program produced on 13 September 2026, with the rules of that day: severity level adjusted by the correction, multiplied by a zone weight (1.0, 1.2, 1.5, 2.0), and the earlier AOA bands (T-45 "slow" from 8.0 degrees, F-14 "on speed" from 10.2 to 11.1). They are kept as a record of that session. These three passes have not been graded again with the table of section 9 and the re-measured bands, so their grades today may differ.
 
 **Pass 1, T-45, 18:01 UTC.** Groove confirmed at 870 metres with the aircraft 2.7 degrees left. Gates: 1/2 nm 0.35 degrees high and 3.0 left; 1/4 nm 0.13 high and 2.2 left. The hook reached the deck 17 metres short of the reference point. DCS sent `runway_touch`, then a landing quality mark with `WIRE# 1` and its own grade `C`. Arrest proof: DCS wire, high confidence. The program's own wire estimate said 2 (the hook deflection sample came 290 milliseconds after the wire-1 crossing, outside the 200 millisecond window, and 50 milliseconds after wire 2's). Five episodes; the deciding one was AOA "slow" at the ramp, peak 9.49 degrees against a slow threshold of 8.0, never stabilised before touchdown, so poor correction, level 3, times 2.0, effective 6.0. Grade `--`, 2.0 points.
 

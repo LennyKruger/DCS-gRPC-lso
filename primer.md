@@ -427,10 +427,12 @@ l'étape 3, le programme détermine l'issue :
 - **Remise de gaz ("Wave off")** : l'avion s'est écarté sans jamais toucher le pont. Le
   programme ne sait pas dire, à partir des données brutes, si c'est le pilote qui a décidé de
   remettre les gaz ou un ordre du LSO/de sécurité — donc il l'affiche comme "remise de gaz",
-  sans jamais inventer une cause qu'il ne peut pas prouver. Quand DCS émet explicitement une note
-  `GRADE:WO`, cette note termine la tentative dès que l'avion repart : le circuit suivant commence
-  dans un rapport neuf, afin qu'un second waveoff ou un trap ultérieur ne soit jamais absorbé comme
-  un simple doublon du premier.
+  sans jamais inventer une cause qu'il ne peut pas prouver. Seul le message du LSO de DCS peut
+  nommer le décideur : `GRADE:WO` (remise de gaz ordonnée par le LSO) donne la note `WO`,
+  `GRADE:OWO` (décidée par le pilote) donne `OWO` ; sans message, la note reste `WO?`. Quand DCS
+  émet explicitement une note `GRADE:WO`, cette note termine la tentative dès que l'avion repart :
+  le circuit suivant commence dans un rapport neuf, afin qu'un second waveoff ou un trap ultérieur
+  ne soit jamais absorbé comme un simple doublon du premier.
 
 **Exemple fictif :** Wolf 1-1 → `Recovered`, brin estimé par géométrie = 3, brin annoncé par DCS
 = 3 → les deux concordent, confiance "haute".
@@ -473,15 +475,21 @@ note lisible. Les trois photos ont déjà tranché une question préalable — l
 notable du tout (étape 5) ? — mais une fois cette question réglée, le calcul ne se limite pas à
 "regarder le pire écart parmi les trois photos".
 
-1. **Le programme découpe le groove en quatre zones.** `START` va de la sortie du dernier virage à
+1. **Le programme découpe le groove en quatre zones.** `START` va de l'entrée dans le groove à
    ½ NM, `MIDDLE` de ½ à ¼ NM, `IN CLOSE` de ¼ NM à 150 m et `RAMP` couvre les 150 derniers mètres.
-   La même erreur compte davantage lorsqu'elle survient tard : les poids sont respectivement
-   1,0, 1,2, 1,5 et 2,0. Ces nombres pondèrent une gravité abstraite ; ils ne multiplient jamais
-   directement les angles mesurés.
+   Pour la note, elles se rangent en deux moitiés : « tôt » (`START`, `MIDDLE`), où le pilote a
+   encore la place de corriger, et « tard » (`IN CLOSE`, `RAMP`), où la même erreur coûte plus
+   cher.
 2. **Chaque axe est observé séparément.** La pente, le lineup et l'incidence propre au type d'avion
    sont rangés dans des bandes « aucune », « petite », « moyenne » ou « grosse ». Une seule mesure
    anormale isolée est ignorée. Plusieurs mesures consécutives forment un épisode dont le rapport
    conserve le début, la durée, la zone, le pic, l'évolution et les éventuelles oscillations.
+   Pour l'incidence, « petite » correspond au donut accompagné d'un chevron sur l'indexeur,
+   « moyenne » au chevron seul, et « grosse » à plus de 2° hors de la plage idéale pendant au
+   moins une seconde. Un écart d'incidence qui dure moins d'une seconde reste dans le rapport mais
+   ne change pas la note.
+   La lecture s'arrête à l'instant où les roues touchent le pont : ce qui vient après est du
+   roulage, pas de l'approche.
    Tout près du pont, un angle n'a plus de sens (un mètre de haut fait dix degrés à cinq mètres),
    alors le programme juge les derniers mètres en mètres : la hauteur par rapport à la pente est
    lue comme si l'avion était encore à 100 m, et l'écart latéral comme s'il était encore à 150 m.
@@ -491,33 +499,56 @@ notable du tout (étape 5) ? — mais une fois cette question réglée, le calcu
    au point qu'une dérive de 4 m à droite au toucher passait pour rien ; c'est corrigé, et c'est
    pourquoi un rapport renoté peut maintenant signaler un lineup non corrigé au ramp qui ne
    figurait pas avant.
-3. **La correction change la gravité d'un épisode.** Le programme part du pire instant de
-   l'épisode : une aggravation initiale n'annule donc plus une réaction franche qui suit ce pic.
-   Une correction qui franchit durablement une bande dans le délai propre à l'endroit du pic
-   (3 s au START, 2,5 s au MIDDLE, 1,5 s en IN CLOSE, 0,75 s au RAMP) puis se stabilise sur au
-   moins deux mesures retire un niveau. Une correction réelle mais tardive, lente ou incomplète ne
-   change rien. Une stagnation, une aggravation ou des corrections répétées dans les deux sens
-   ajoutent un niveau. Le programme regarde notamment la tendance sur quatre secondes et compte
-   les inversions suffisamment grandes pour ne pas confondre une oscillation avec du petit bruit.
-4. **Seul le pire épisode décide.** La gravité corrigée est multipliée par le poids de sa zone. Les
-   erreurs de plusieurs axes ne sont jamais additionnées, ce qui évite de punir deux fois un même
-   moment de pilotage. Une valeur finale sous 1,5 donne un candidat `OK`, de 1,5 à moins de 3 donne
-   `(OK)`, et 3 ou davantage donne `--`.
-5. **`_OK_`, la passe parfaite.** Elle reste accessible uniquement depuis un candidat `OK` sans
-   épisode significatif, avec une trajectoire stable, les amplitudes strictes déjà exigées et un
-   groove de 15 à 18 secondes. Elle ne dépend jamais du brin accroché et un touch-and-go reste
-   plafonné à `OK`.
+3. **Le programme juge comment l'écart a été corrigé.** Il part du pire instant de l'épisode et
+   regarde ce que le pilote en fait ensuite. Trois verdicts sont possibles :
+   - **bonne correction** : l'écart diminue franchement dans le délai propre à l'endroit du pic
+     (3 s au START, 2,5 s au MIDDLE, 1,5 s en IN CLOSE, 0,75 s au RAMP), tient sur au moins deux
+     mesures, et l'avion revient dans la plage idéale ;
+   - **correction moyenne** : il y a une vraie correction, mais tardive, lente ou incomplète. Un
+     gros écart vite ramené à un écart moyen qui dure ensuite est une correction moyenne, pas une
+     bonne ;
+   - **mauvaise correction** : aucune amélioration, une rechute après une amélioration, ou des
+     corrections répétées dans les deux sens (au moins deux allers-retours nets, pour ne pas
+     confondre une oscillation avec du petit bruit).
+4. **Une grille donne la note de chaque épisode.** Le programme la lit avec trois informations :
+   la taille de l'écart à son pire instant, la qualité de la correction, et le moment (tôt ou
+   tard).
+
+   | Taille de l'écart | Correction | Tôt (`START`, `MIDDLE`) | Tard (`IN CLOSE`, `RAMP`) |
+   |---|---|---|---|
+   | Petit | bonne | `OK` | `OK` |
+   | Petit | moyenne | `OK` | `(OK)` |
+   | Petit | mauvaise | `(OK)` | `(OK)` |
+   | Moyen | bonne | `OK` | `(OK)` |
+   | Moyen | moyenne | `(OK)` | `(OK)` |
+   | Moyen | mauvaise | `--` | `--` |
+   | Gros | bonne | `(OK)` | `--` |
+   | Gros | moyenne ou mauvaise | `--` | `--` |
+
+   En clair : un petit écart ne descend jamais jusqu'à `--` ; un écart moyen n'y descend que s'il
+   est mal corrigé ; un gros écart n'y échappe que s'il est corrigé tôt et bien.
+5. **Seul le pire épisode décide.** La note de la passe est la plus mauvaise note parmi ses
+   épisodes. Les erreurs de plusieurs axes ne sont jamais additionnées, ce qui évite de punir deux
+   fois un même moment de pilotage. Une passe sans aucun épisode est `OK`. Si deux épisodes donnent
+   la même note, la raison affichée cite celui qui s'est produit le plus près du pont.
+6. **`_OK_`, la passe parfaite.** Elle reste accessible uniquement depuis une passe `OK` sans
+   aucun épisode, avec une trajectoire stable jusqu'au bout, des écarts encore plus serrés que
+   ceux de la grille et un groove de 15 à 18 secondes. Elle ne dépend jamais du brin accroché et
+   un touch-and-go reste plafonné à `OK`.
 
 | Le résultat de cette analyse | Note | Points |
 |---|---|---:|
-| Approche parfaite (voir point 4) et temps de groove 15-18 s | `_OK_` | 5.0 |
-| Pire épisode pondéré sous 1,5 | `OK` | 4.0 |
-| Pire épisode pondéré entre 1,5 et moins de 3 | `(OK)` | 3.0 |
-| Pire épisode pondéré à 3 ou davantage | `--` | 2.0 |
+| Approche parfaite (voir point 6) et temps de groove 15-18 s | `_OK_` | 5.0 |
+| Aucun épisode, ou pire épisode noté `OK` par la grille | `OK` | 4.0 |
+| Pire épisode noté `(OK)` par la grille | `(OK)` | 3.0 |
+| Pire épisode noté `--` par la grille | `--` | 2.0 |
 | Très bas et dangereux à la toute dernière photo (¼ NM), ou taux de descente/gîte franchement dangereux et soutenu à ce même endroit | `C` (Cut) | 0.0 |
 | Bolter confirmé (voir étape 6), après une approche qui n'était pas dangereuse | `B` | 2.5 |
 | Bolter après une approche dangereuse (mêmes critères que la ligne `C`) | `C` (Cut) | 0.0 |
-| Remise de gaz | `WO?` | pas de points |
+| Remise de gaz ordonnée par le LSO de DCS (son message commence par `GRADE:WO`) | `WO` | 1.0 |
+| Remise de gaz décidée par le pilote, d'après le message de DCS (`GRADE:OWO`) | `OWO` | pas de points |
+| Remise de gaz sans message de DCS pour dire qui l'a décidée | `WO?` | pas de points |
+| Finale abandonnée avant d'être alignée sur l'axe (l'avion n'est jamais entré dans le groove) | `WO(P)` | pas de points |
 | Preuve insuffisante pour juger | évaluation partielle, issue seule, ou `NC` si rien d'utile ne subsiste | pas de points |
 
 Une limite technique n'efface plus ce qui est certain. Le rapport sépare désormais l'issue de la
@@ -527,18 +558,19 @@ par DCS, un bolter, un touch-and-go ou une remise de gaz restent visibles. Le gr
 servir de recours clairement étiqueté, mais n'est jamais converti en note ou points du projet.
 
 **Exemple fictif :** Wolf 1-1 présente un écart moyen de lineup en `IN CLOSE`, puis revient vers
-l'axe mais trop tard pour stabiliser complètement la finale. Cet épisode est déterminant et la
-raison affichée est courte : **`(OK): lineup moyen en IN CLOSE, corrigé tardivement ou
-incomplètement.`**
+l'axe mais trop tard pour stabiliser complètement la finale. La grille donne `(OK)` (écart moyen,
+correction moyenne, tard). Cet épisode est déterminant et la raison affichée est courte :
+**`(OK): lineup moyen en IN CLOSE, correction réelle après le pic, mais tardive ou incomplète.`**
 
 **Et si l'écart est encore là au moment du toucher ?** Le pilote n'a alors plus le temps de
-corriger. Le programme lui laisse le bénéfice du doute : l'écart compte pour sa taille mesurée,
-ni plus ni moins, et la raison affichée le dit : **« encore présent en fin de passe, sans avoir eu
-le temps de le corriger »**.
+corriger. Le programme lui laisse le bénéfice du doute : l'écart est lu dans la grille comme une
+correction moyenne, ni bonne ni mauvaise, et la raison affichée le dit : **« encore présent en
+fin de passe, sans avoir eu le temps de le corriger »**.
 
 Ce choix est le premier réglage que l'on peut changer sans toucher au programme, dans le fichier
 `lso.toml` posé à côté de `lso.exe` : `benefit_of_doubt_at_touchdown = true` (bénéfice du doute,
-valeur d'origine) ou `false` (l'écart compte alors comme mal corrigé, un cran plus sévère). Le
+valeur d'origine) ou `false` (l'écart compte alors comme mal corrigé, ce qui peut faire baisser
+la note d'un cran selon la ligne de la grille). Le
 fichier est lu au démarrage ; il faut relancer le programme pour appliquer un changement. Une
 faute de frappe dans le fichier empêche le démarrage et indique la ligne fautive. Chaque rapport
 garde le nom et l'empreinte des réglages qui ont servi à noter la passe, pour ne jamais comparer
@@ -548,13 +580,13 @@ sans le savoir deux passes notées avec des règles différentes.
 > (`PROJECT-DERIVED`, version `project-derived-v7`), pas une reconstruction certifiée de la
 > doctrine officielle de l'US Navy — le rapport et la documentation technique le rappellent
 > systématiquement. L'AoA est mesurée comme une distance signée à la bande OnSpeed propre à
-> l'avion. Les zones, délais, coefficients, bandes d'écart, stabilisation minimale, seuils de
-> tendance et d'oscillation et remises de gravité sont des choix
+> l'avion. Les zones, délais, bandes d'écart, stabilisation minimale, seuils de tendance et
+> d'oscillation, ainsi que la grille de notes elle-même, sont des choix
 > du projet et doivent encore être confrontés à des appréciations de LSO humains. Puissance,
 > assiette et mouvement du pont ne sont toujours pas notés.
 
 > **Sur `_OK_` précisément :** le symbole `_OK_` et son sens ("passe parfaite") sont bien officiels
-> (manuel LSO américain, section 11.4.1). La durée de groove 15-18 s citée au point 4 est aussi un
+> (manuel LSO américain, section 11.4.1). La durée de groove 15-18 s citée au point 6 est aussi un
 > vrai texte officiel (manuel des procédures porte-avions, section 6.2.4.3) — mais aucun des deux
 > manuels ne dit comment transformer ces deux informations en une règle de calcul automatique. La
 > fenêtre d'amplitude resserrée, elle, vient d'ailleurs : un mod de notation LSO open-source
@@ -580,11 +612,12 @@ vitesse et de l'orientation de l'avion), désormais corrigée du vent une fois c
 début de groove. Ce n'est toujours pas la vraie valeur lue sur l'instrument de bord du cockpit :
 une piste explorée pour la lire directement depuis le modèle 3D de l'avion (le "draw argument") a
 été abandonnée faute de source fiable pour identifier la bonne valeur par type d'avion — voir
-`tasking-roadmap.md`. Pour une approche CASE I CATOBAR, elle entre maintenant dans les épisodes en
-réutilisant uniquement les bandes déjà connues pour le F/A-18C, le F-14 ou le T-45. Si la référence
-de vent n'a pas pu être établie, l'épisode reste visible dans le JSON mais n'enlève aucun point.
-Il n'existe pas de bande AoA « extrême » dans cette version et l'AoA seule ne peut jamais provoquer
-un Cut. L'AV-8B/Tarawa conserve strictement sa notation antérieure sans AoA.
+`tasking-roadmap.md`. Pour une approche CATOBAR, elle entre dans les épisodes avec les plages
+propres au F/A-18C, au F-14 et au T-45. Si la référence de vent n'a pas pu être établie, ou si
+l'écart d'incidence dure moins d'une seconde, l'épisode reste visible dans le JSON mais ne change
+pas la note. Un écart de plus de 2° hors de la plage idéale, tenu au moins une seconde, compte
+comme « gros ». L'AoA seule ne peut jamais provoquer un Cut. L'AV-8B/Tarawa conserve strictement
+sa notation sans AoA.
 
 Le rapport garde aussi, pour chaque instant de la trajectoire continue (étape 4), le taux de
 descente et l'angle de gîte (bank) de l'avion — deux éléments qu'un vrai LSO commente à l'oral (un
