@@ -336,6 +336,99 @@ groove de 15 à 18 s (médiane 20 s, 55 au-dessus de 18 s) : à regarder avant d
 - Calibrer en mission l’occupation exacte du spot 7.5. Les spots 7 et 8 restent inactifs jusqu’à une
   calibration dédiée.
 - Exercer la politique de skew 100/300 ms avec un porte-avions en virage et en accélération.
+- Aucun rapport ni ACMI AV-8B dans les corpus locaux : garder l'ACMI et le JSON de la première
+  session V/STOL pour en faire des fixtures. La seule passe live connue (13 septembre 2026, `NC`,
+  santé télémétrie rouge) n'a pas été analysée.
+
+**Chantier approuvé le 20 décembre 2026 : notation V/STOL par phases sur la télémétrie continue.**
+Le V/STOL réutilise le moteur d'épisodes CATOBAR (écart, pic, qualité de correction, barème de
+convention, pire épisode) avec ses propres réglages, sur trois phases : approche (du roll-out à
+l'arrivée par le travers du spot, pente et lineup), stationnaire à bâbord (hauteur contre 120 ft,
+position avant/arrière, distance au navire, en mètres) et rapprochement puis posé (hauteur de la
+translation, régularité, taux de descente, dérive au toucher, distance au spot). Aucune AoA.
+
+1. **Enregistrer et afficher, sans effet sur la note.** Série continue poursuivie pendant le
+   stationnaire, la translation et la descente (elle s'arrête aujourd'hui dès que l'avion ne se
+   rapproche plus, et sous 3 m de la référence) ; vitesse relative au navire ; détecteur de phases ;
+   bloc JSON additif absent en CATOBAR ; simulation `src/vstol_simulation.rs` étendue pour le
+   prouver.
+2. **Voler quelques passes AV-8B/Tarawa réelles** et en garder ACMI et JSON comme fixtures.
+3. **Fixer les seuils sur ces vols, puis basculer la note** de la moyenne des trois portes vers les
+   épisodes. C'est à cette étape seulement que se décident : l'entrée en groove V/STOL sur roll-out
+   (détecteur distinct de celui du Case I), les tailles d'écart propres au V/STOL (constantes
+   distinctes), `_OK_` V/STOL, le devenir du bonus de spot et la correction de la référence de
+   toucher avec recalibration du spot. Le stationnaire reste un élément noté ou un diagnostic,
+   jamais un `C` automatique.
+
+Garde CATOBAR à chaque étape : tests complets verts et `grade-ab` sans aucune note changée sur les
+rapports CATOBAR locaux.
+
+Constats de la simulation Case 1 du 20 décembre 2026 (`src/vstol_simulation.rs`, géométrie
+supposée, à confronter à un vol réel avant toute décision) :
+
+- **Porte 3/4 NM lue dans le virage — à arbitrer.** Le manuel donne un groove de 1/2 à 3/4 NM ;
+  pour un roll-out à 0,6 NM ou moins, la porte 3/4 NM porte le lineup du virage (2° à 6°) et coûte
+  une note à une approche volée sur l'axe ; pour un roll-out à 0,4 NM elle est invalide et la passe
+  posée n'est pas notée (encore valide à 0,45 NM, avec 9° de lineup). C'est le défaut déjà traité
+  en CATOBAR par l'entrée en groove confirmée. Décider d'une entrée en groove V/STOL (roll-out) ou
+  d'un autre jeu de mesures.
+- **Référence de pente à 3/4 NM — à arbitrer.** Un groove tenu à 300 ft, bas de la plage du
+  manuel, se lit 0,74° bas à 3/4 NM, parce que la référence est une droite à 3° sans palier.
+- **Seuils d'étiquette — à arbitrer.** L'approche passe à `OK` dès 3,5 de moyenne, la note finale à
+  4,0 seulement : une approche `OK` à 3,67 posée à plus de 5 m du spot devient `(OK)`. `_OK_`
+  n'existe pas en V/STOL alors que 5,0 points sont atteignables et que NAVAIR 00-80T-111 §16.7
+  donne 5,0 à l'`OK` souligné. `grade_reason` nomme la note d'approche, pas la note finale.
+- **Référence de toucher AV-8B — bug probable, à vérifier.** `AV8B.landing_reference` porte ses
+  3,43 m sur l'axe latéral du repère avion (z est l'axe avant), alors qu'elle vise le poste
+  pilote. Si le spot 7.5 a été calibré avec ce même décalage, un posé aligné sur le navire se lit
+  juste et un posé au cap décalé se lit faux (de l'ordre de 0,85 m à 10° d'écart, par le calcul).
+  Corriger exige de recalibrer le spot en mission : ne pas toucher à l'un sans l'autre.
+- **Vitesse au premier contact.** `touchdown_horizontal_speed_mps` est dans le repère monde : un
+  posé vertical sur un navire en route porte la vitesse du navire. La rendre relative au navire
+  avant de s'en servir pour distinguer VL et RVL.
+- **Raison d'une porte invalide écrasée.** `capture_gate_from_window` retente le bracket sur les
+  échantillons suivants ; une porte refusée pour son lineup ou son altitude finit étiquetée
+  `stale_gate_bracket`. Observé en V/STOL ; la fonction est commune à CATOBAR. Le verdict ne
+  change pas, le diagnostic si.
+- **Phases terminales non mesurées.** Décélération, stationnaire, cross et posé vertical ne
+  donnent aucune mesure hormis la distance au spot. Un bloc diagnostic sans effet sur la note
+  (altitude et écart par le travers, hauteur du cross, taux de descente, cap et dérive au toucher)
+  préparerait une notation par phases.
+
+Repères documentaires pour ces arbitrages (recherche du 20 décembre 2026). Aucune source publique
+ne chiffre une tolérance de notation V/STOL : la doctrine est qualitative, les seuls chiffres
+trouvés viennent du script MOOSE `Ops.Airboss`, qui est un précédent logiciel et non une doctrine.
+
+- **Doctrine (NAVAIR 00-80T-111, juillet 2004, seule édition trouvée en ligne).** Les phases X, IM
+  et IC sont les trois tiers de la pente, pas des distances fixes ; s'y ajoutent le cross (du
+  travers jusqu'au-dessus du spot) et le stationnaire. `OK` souligné = passe parfaite, `OK` = écarts
+  raisonnables bien corrigés, `(OK)` = écarts raisonnables, `--` = sous la moyenne mais sûre, `C` =
+  écarts dangereux après le point de waveoff. §6.3 : palier à 300-350 ft dans le groove puis
+  interception de la pente à 3° ; arrêt contrôlé par le travers du spot à 120 ft ; pas de cross
+  avant « Cleared to cross » ; cross en palier à 50 ft au-dessus du pont ; tête du pilote au-dessus
+  du spot et train principal sur la tramline, nez éventuellement dans le vent ; les appels « Check »
+  déplacent l'avion par pas de 10 ft.
+- **Manuel T&R AV-8B (NAVMC 3500.51B Ch 1, 2014, `.ignore/NAVMAC 3500.51B W CH 1.pdf`).** Aucune
+  tolérance chiffrée non plus : chaque vol FCLP d'école (un Case 1, 4 VL, 3 STO) exige une moyenne
+  de passe de 2,5 (échelle non rappelée, sans doute celle du §16.7), 30 posés verticaux au moins
+  sont exigés pour FCLP(D), et tout le reste renvoie
+  au manuel 00-80T-111, au NATOPS LHA/LHD (00-80T-106) et au guide de standardisation de VMAT-203,
+  ces deux derniers n'ayant pas été lus.
+- **MOOSE `Ops.Airboss` (AV-8B, mentions « Pene testing »).** Bandes élargies sur navire V/STOL :
+  pente +0,7/+1,4/+1,9° et −0,5/−1,2/−1,5°, lineup 1,8/2,8/3,8/4,5° (CVN : 0,4/0,8/1,5°,
+  −0,3/−0,6/−0,9° et 0,5/1/2/3°). Début de groove à 3/4 NM seulement ailes à plat (gîte ≤ 3,5°).
+  Un gros écart toléré en IC ou à la rampe sans tomber à `--`. Aucune AoA dans la note ni dans le
+  waveoff. Waveoff entre 1/4 NM et 75 m à +2,6/−2,2° de pente ou 4,1° de lineup. « Cleared to
+  land » quand l'avion est dans une boîte de 60 m sur 30 m par le travers du spot avec moins de
+  30 km/h d'écart de vitesse au navire ; « Stabilized » au-dessus du spot (boîte de 20 m) sous
+  15 km/h ; posé sans cette autorisation = `C`. `_OK_` : aucun écart et groove de 60 à 65 s.
+- **Ce que cela éclaire.** La pente à 3° coupe 350 ft à 0,72 NM et 300 ft à 0,57 NM : à 3/4 NM un
+  avion en palier dans la plage du manuel est sous la droite par construction. La lecture « basse »
+  de la porte 3/4 NM et sa lecture en virage relèvent donc du même défaut de mesure, pas du
+  pilotage. Les bandes V/STOL actuelles sont les constantes compilées CATOBAR
+  (`GS_SLIGHT_*`, `GS_SIGNIFICANT`, `LU_SLIGHT`, `LU_MEDIUM`, `src/grading.rs`) : toute bande propre
+  au V/STOL doit passer par des constantes distinctes, ces constantes étant aussi les valeurs par
+  défaut CATOBAR.
 
 ## Détection du cas de recovery (Case I / II / III)
 
