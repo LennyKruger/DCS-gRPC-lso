@@ -112,10 +112,10 @@ Sur le HEAD `e62506d`, qui inclut la correction de segmentation des waveoffs :
 
 Sur le working tree courant :
 
-- `cargo test --locked --no-fail-fast` : **434 réussis, 0 échec, 1 ignoré** (431 tests du
+- `cargo test --locked --no-fail-fast` : **435 réussis, 0 échec, 1 ignoré** (432 tests du
   binaire + 3 tests de provenance), branche `dev` du 20 décembre 2026 (inclut la correction de la
-  mise à l'échelle près du pont, la rotation des journaux et l'absence de points pour une
-  approche à l'issue inconnue) ;
+  mise à l'échelle près du pont, la rotation des journaux, l'absence de points pour une
+  approche à l'issue inconnue et le Cut prioritaire sur le bolter) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe grade-ab` avant/après la correction de la mise à l'échelle près du pont, sur 192
   rapports locaux (`Weather/`, `trap_records/`) : 34 lignes changent, dont 9 symboles de note
@@ -702,7 +702,7 @@ l'état du code (voir "Règles de vérité" plus haut).
 | `(OK)` | pire gravité effective de `1,5` inclus à `<3,0` | 3.0 |
 | `--` | pire gravité effective `>=3,0` | 2.0 |
 | `C` | GS strictement sous `-2,5°` à la gate 1/4 NM, ou n'importe où dans la trajectoire continue à 463 m ou en dessous ; ou sink rate soutenu (>=3 échantillons) `>= 8,0 m/s` ou gîte `>= 30°` à l'intérieur de 463 m | 0.0 |
-| `B` | bolter confirmé et gates comptées valides | 2.5 |
+| `B` | bolter confirmé, gates comptées valides et aucune des conditions de `C` ; ces conditions priment sur le bolter (`danger_cut_reason`, `src/grading.rs`) : l'issue reste `Bolter`, la note devient `C` | 2.5 |
 | `WO?` | remise de gaz/go-around neutre, initiateur inconnu | aucun |
 | `NC` | télémétrie insuffisante/invalide ou trap non confirmé | aucun |
 

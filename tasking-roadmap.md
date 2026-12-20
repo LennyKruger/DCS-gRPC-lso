@@ -166,6 +166,10 @@ corpus puis en mission selon sa portée.
 
 ### Calibration du grading et de la géométrie
 
+- **Cut prioritaire sur le bolter — à revalider live.** Depuis le 20 décembre 2026 un bolter
+  CATOBAR précédé d'une approche dangereuse (mêmes trois critères que le Cut) est noté `C`,
+  0 point, au lieu de `B`. Vérifié par tests et sur un rapport enregistré ; reste à observer en
+  mission, sur les surfaces pilote, une issue `Bolter` portant la note `C`.
 - **Lineup et pente près du pont — correction du 26 octobre 2026 à revalider live.** La
   référence lineup de 150 m (12 septembre) et la mise à l'échelle à 100 m de la politique
   `CONVENTION` (16 septembre) se doublaient : l'erreur latérale était divisée par `150/x` dans les

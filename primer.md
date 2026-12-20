@@ -515,7 +515,8 @@ notable du tout (étape 5) ? — mais une fois cette question réglée, le calcu
 | Pire épisode pondéré entre 1,5 et moins de 3 | `(OK)` | 3.0 |
 | Pire épisode pondéré à 3 ou davantage | `--` | 2.0 |
 | Très bas et dangereux à la toute dernière photo (¼ NM), ou taux de descente/gîte franchement dangereux et soutenu à ce même endroit | `C` (Cut) | 0.0 |
-| Bolter confirmé (voir étape 6) | `B` | 2.5 |
+| Bolter confirmé (voir étape 6), après une approche qui n'était pas dangereuse | `B` | 2.5 |
+| Bolter après une approche dangereuse (mêmes critères que la ligne `C`) | `C` (Cut) | 0.0 |
 | Remise de gaz | `WO?` | pas de points |
 | Preuve insuffisante pour juger | évaluation partielle, issue seule, ou `NC` si rien d'utile ne subsiste | pas de points |
 

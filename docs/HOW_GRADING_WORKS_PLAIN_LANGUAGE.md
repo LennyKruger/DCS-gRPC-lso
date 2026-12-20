@@ -276,7 +276,7 @@ With the weights above, this means: a small deviation corrected well is free any
 
 **Approach only.** A pass with no outcome at all is graded on its groove like any other, but earns no points: only a pass whose ending is known counts towards an average. The reason text is prefixed with "Approach only (outcome unknown)".
 
-**Bolter** is `B`, 2.5 points, regardless of how the approach looked, as long as the gates are valid.
+**Bolter** is `B`, 2.5 points, as long as the gates are valid and the approach was not dangerous. The Cut checks (more than 2.5 degrees low, sustained sink rate of 8 m/s or bank of 30 degrees, inside 1/4 NM) run first: a dangerous approach followed by a bolter is `C`, 0 points, and the outcome still reads "Bolter". A poor but safe approach does not change the `B`.
 
 ### What the pilot is told
 

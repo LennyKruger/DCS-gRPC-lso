@@ -833,11 +833,22 @@ pub fn compute_pass_grade_with_reason_and_policy(
             PassGrade::WaveoffUnknown,
             "WO?: went around; can't tell from the data who or what caused it.".to_string(),
         ),
-        Grading::Bolter if gates.all_valid(groove_entry_time) => (
-            PassGrade::Bolter,
-            "B: hook touched down but didn't catch a wire; the approach itself was on track."
-                .to_string(),
-        ),
+        // A dangerous approach is a Cut whatever happened at the deck: missing every wire must
+        // not turn it into 2.5 points, more than a trap graded `--`. Same three checks, same
+        // order, as a trap or a touch-and-go (`danger_cut_reason`).
+        Grading::Bolter if gates.all_valid(groove_entry_time) => {
+            match danger_cut_reason(gates, trajectory) {
+                Some(reason) => (
+                    PassGrade::Cut,
+                    format!("{reason} The bolter that followed does not change the Cut."),
+                ),
+                None => (
+                    PassGrade::Bolter,
+                    "B: hook touched down but didn't catch a wire; the approach itself was on track."
+                        .to_string(),
+                ),
+            }
+        }
         Grading::Recovered { .. } if gates.all_valid(groove_entry_time) => {
             grade_from_gates_with_reason(gates, trajectory, groove_time_secs, groove_entry_time)
         }
@@ -1704,38 +1715,7 @@ pub(crate) fn grade_from_gates_with_reason_and_policy(
     groove_entry_time: Option<f64>,
     policy: &CatobarGradingPolicy,
 ) -> (PassGrade, String) {
-    // Dangerously low at the 1/4-nm gate → Cut pass. GS_CUT_LOW_DEG is negative, so this
-    // triggers when the hook is well below the ideal glide path at close range. Also checked
-    // at every continuous sample inside the 1/4-nm gate distance, not only at the exact gate
-    // crossing: a brief dip below threshold that recovers before crossing 463 m is just as
-    // dangerous as one measured exactly at the gate. A sustained excessive sink rate or bank
-    // angle in that same zone (`dangerous_sink_rate_or_bank`) is graded the same way — see its
-    // doc comment for why those thresholds carry no NATOPS-numeric backing, unlike GS_CUT_LOW_DEG.
-    if let Some(g) = gates
-        .at_quarter_nm
-        .as_ref()
-        .filter(|g| g.gs_deviation_deg < GS_CUT_LOW_DEG)
-    {
-        return (
-            PassGrade::Cut,
-            format!(
-                "C: glideslope {:.1}° low at the 1/4 NM gate — dangerously low this close to the ship.",
-                g.gs_deviation_deg.abs()
-            ),
-        );
-    }
-    if let Some(d) = trajectory.iter().find(|d| {
-        d.distance_m <= crate::track::GATE_QUARTER_NM && d.gs_deviation_deg < GS_CUT_LOW_DEG
-    }) {
-        return (
-            PassGrade::Cut,
-            format!(
-                "C: glideslope {:.1}° low inside 1/4 NM — dangerously low this close to the ship.",
-                d.gs_deviation_deg.abs()
-            ),
-        );
-    }
-    if let Some(reason) = dangerous_sink_rate_or_bank_reason(trajectory) {
+    if let Some(reason) = danger_cut_reason(gates, trajectory) {
         return (PassGrade::Cut, reason);
     }
 
@@ -1781,6 +1761,37 @@ pub(crate) fn grade_from_gates_with_reason_and_policy(
     } else {
         (tier, reason)
     }
+}
+
+/// The Cut checks, shared by every CATOBAR outcome that reached the deck (trap, touch-and-go,
+/// bolter) and by an approach whose outcome is unknown; `None` when the approach was not
+/// dangerous. Dangerously low at the 1/4-nm gate: `GS_CUT_LOW_DEG` is negative, so this triggers
+/// when the hook is well below the ideal glide path at close range. Also checked at every
+/// continuous sample inside the 1/4-nm gate distance, not only at the exact gate crossing: a
+/// brief dip below threshold that recovers before crossing 463 m is just as dangerous as one
+/// measured exactly at the gate. A sustained excessive sink rate or bank angle in that same zone
+/// (`dangerous_sink_rate_or_bank_reason`) is graded the same way; see its doc comment for why
+/// those thresholds carry no NATOPS-numeric backing, unlike `GS_CUT_LOW_DEG`.
+fn danger_cut_reason(gates: &GateDeviations, trajectory: &[TrajectoryDeviation]) -> Option<String> {
+    if let Some(g) = gates
+        .at_quarter_nm
+        .as_ref()
+        .filter(|g| g.gs_deviation_deg < GS_CUT_LOW_DEG)
+    {
+        return Some(format!(
+            "C: glideslope {:.1}° low at the 1/4 NM gate — dangerously low this close to the ship.",
+            g.gs_deviation_deg.abs()
+        ));
+    }
+    if let Some(d) = trajectory.iter().find(|d| {
+        d.distance_m <= crate::track::GATE_QUARTER_NM && d.gs_deviation_deg < GS_CUT_LOW_DEG
+    }) {
+        return Some(format!(
+            "C: glideslope {:.1}° low inside 1/4 NM — dangerously low this close to the ship.",
+            d.gs_deviation_deg.abs()
+        ));
+    }
+    dangerous_sink_rate_or_bank_reason(trajectory)
 }
 
 fn legacy_gate_only_grade(
@@ -2817,6 +2828,54 @@ mod tests {
         let g = gates_deg(0.2, 0.3, 0.1, 0.2, 0.1, 0.1);
         assert_eq!(
             compute_pass_grade_with_reason(&Grading::Bolter, &g, &[], None, None).0,
+            PassGrade::Bolter
+        );
+    }
+
+    #[test]
+    fn dangerous_approach_followed_by_a_bolter_is_a_cut() {
+        let g = gates_deg(0.2, 0.3, 0.1, 0.2, 0.1, 0.1);
+        let grade = |trajectory: &[TrajectoryDeviation]| {
+            compute_pass_grade_with_reason(&Grading::Bolter, &g, trajectory, None, None)
+        };
+
+        // Dangerously low inside the quarter mile: one sample is enough, as for a trap.
+        let (low, reason) = grade(&[trajectory_point(300.0, -2.7, 0.0)]);
+        assert_eq!(low, PassGrade::Cut);
+        assert_eq!(low.points(), Some(0.0));
+        assert!(
+            reason.starts_with("C: glideslope 2.7° low inside 1/4 NM"),
+            "{reason}"
+        );
+        assert!(reason.contains("bolter"), "{reason}");
+
+        // Sustained sink rate or bank inside the quarter mile.
+        let sustained = |sink_rate_mps: f64, bank_deg: f64| {
+            (0..3)
+                .map(|step| TrajectoryDeviation {
+                    sink_rate_mps,
+                    bank_deg,
+                    ..trajectory_point(300.0 - 10.0 * f64::from(step), 0.0, 0.0)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(grade(&sustained(8.5, 0.0)).0, PassGrade::Cut);
+        assert_eq!(grade(&sustained(0.0, 31.0)).0, PassGrade::Cut);
+
+        // Low at the 1/4 NM gate itself.
+        let low_gate = gates_deg(0.2, 0.3, 0.1, 0.2, -2.6, 0.1);
+        assert_eq!(
+            compute_pass_grade_with_reason(&Grading::Bolter, &low_gate, &[], None, None).0,
+            PassGrade::Cut
+        );
+
+        // The same deviation outside the quarter mile, or a poor but safe approach, stays `B`.
+        assert_eq!(
+            grade(&[trajectory_point(600.0, -2.7, 0.0)]).0,
+            PassGrade::Bolter
+        );
+        assert_eq!(
+            grade(&[trajectory_point(300.0, -2.4, 2.9)]).0,
             PassGrade::Bolter
         );
     }

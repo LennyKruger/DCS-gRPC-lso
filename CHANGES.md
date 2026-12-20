@@ -8,6 +8,12 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- A CATOBAR bolter is now checked for danger first: more than 2.5° low, or a sustained 8 m/s sink
+  rate or 30° bank, inside 1/4 NM grades `C` (0 points) instead of `B` (2.5 points), with the
+  outcome still `Bolter`. Missing every wire no longer earned more than a trap graded `--`, and
+  the same approach was already a Cut on a trap or a touch-and-go. The checks are shared through
+  `danger_cut_reason` (`src/grading.rs`). On the local reports one bolter of the 19 that carry a
+  continuous trajectory changes (6 September 2026, 2.9° low at 73 m). V/STOL is unchanged.
 - An approach whose outcome is unknown (`ApproachOnly`: the aircraft left the recording before any
   contact, waveoff mark or geometric departure) keeps its measured grade but no longer earns
   points, for CATOBAR and V/STOL alike: `grade_points` is absent and `points_eligible` false in
