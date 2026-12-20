@@ -51,13 +51,13 @@ explicite de l'utilisateur :
 
 Ordre d'application typique en fin de session : coder + tester -> mettre à jour AGENTS.md avec le
 nouvel état factuel -> ajouter l'entrée correspondante dans CHANGES.md -> retirer de
-tasking-roadmap.md ce qui est désormais résolu (ou ajouter ce qui reste ouvert) -> mettre à jour
+tasking-roadmap.md ce qui est résolu (ou ajouter ce qui reste ouvert) -> mettre à jour
 primer.md si le comportement observable par un utilisateur a changé.
 
-Aucun document technique sous `docs/` ne subsiste indépendamment de ce document : le déploiement/
-rollback, la spécification de notation détaillée et les contrats de données sont documentés
-directement dans ce fichier plus bas. La vulgarisation sans jargon de la logique de notation vit
-dans [primer.md](primer.md).
+Le déploiement/rollback, la spécification de notation détaillée et les contrats de données sont
+documentés dans ce fichier plus bas. La vulgarisation sans jargon de la logique de notation vit dans
+[primer.md](primer.md). Les documents de `docs/` sont des références ou des revues datées (voir
+"Fichiers de contexte associés") ; en cas d'écart, le code puis ce fichier font foi.
 
 ## Règles de vérité
 
@@ -74,39 +74,14 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 ## État exécutable vérifié
 
-Baseline exécutée avant modification sur le HEAD propre `8e1228a` :
-
-- `cargo test --locked --no-fail-fast` : **230 réussis, 0 échec** (228 tests du binaire + 2 tests
-  de provenance de build) ;
-- `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres.
-
-Sur le HEAD `e62506d`, qui inclut la correction de segmentation des waveoffs :
-
-- `cargo test --locked --no-fail-fast` : **246 réussis, 0 échec** (244 tests du binaire + 2 tests
-  de provenance) ;
-- `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` et `git diff --check`
-  propres ;
-- `lso.exe groove-ab .ignore/tests-20260907-human` traite les 12 rapports sans les modifier et
-  retrouve une entrée avec le nouveau détecteur sur les 12 ; deux durées restent `N/A` faute de
-  touchdown DCS exploitable.
-
-Sur le working tree courant :
+Branche `dev`, 20 décembre 2026 :
 
 - `cargo test --locked --no-fail-fast` : **447 réussis, 0 échec, 1 ignoré** (444 tests du
-  binaire + 3 tests de provenance), branche `dev` du 20 décembre 2026 (inclut la correction de la
-  mise à l'échelle près du pont, la rotation des journaux, l'absence de points pour une
-  approche à l'issue inconnue, le Cut prioritaire sur le bolter et le fichier de réglages
-  `lso.toml`) ;
+  binaire + 3 tests de provenance) ;
+- `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe --config <essai> grade-ab .ignore` avec `benefit_of_doubt_at_touchdown = false` : sur
   les 110 passes locales notées `OK`/`(OK)`/`--`, 23 passent de `(OK)` à `--` et aucune autre note
   ne change ; avec une configuration égale aux valeurs compilées, aucune colonne n'est ajoutée ;
-- `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
-- `lso.exe grade-ab` avant/après la correction de la mise à l'échelle près du pont, sur 192
-  rapports locaux (`Weather/`, `trap_records/`) : 34 lignes changent, dont 9 symboles de note
-  (5 `--` → `(OK)` sur des rapports antérieurs au 12 septembre renotés à la même référence
-  latérale, 4 `OK` → `(OK)` par une erreur de hauteur sous 75 m désormais visible) et 25
-  changements d'épisode décisif seulement ; aucune passe `_OK_` DCS ne descend ; la passe Case III
-  du 25 octobre 21:48Z reste `(OK)` ;
 - les tests du grading v7 couvrent les quatre zones et leurs délais post-pic, corrections
   bonne/moyenne/mauvaise, aggravation initiale puis correction rapide récompensée,
   stagnation/aggravation/oscillation, bruit isolé, axes multiples
@@ -122,7 +97,7 @@ Sur le working tree courant :
   mètres, l'exposition de l'écart brut et le maintien de la sanction d'un vrai écart de 5 m ;
 - la segmentation pure du pattern couvre un circuit simple, deux survols suivis de la finale et une
   discontinuité temporelle ; la revue visuelle d’un PNG nominal est propre ; le corpus multi-circuits
-  historique ne peut pas être rerendu depuis ses JSON, qui ne sérialisent pas `pattern_datums` ;
+  de septembre 2026 ne peut pas être rerendu depuis ses JSON, qui ne sérialisent pas `pattern_datums` ;
 - un test dédié couvre le repli de la référence AoA sur la probe haute quand la probe basse reste la
   sentinelle vent `180°/0,0 m/s` après retry.
 
@@ -139,11 +114,9 @@ séparation et l'atténuation des circuits antérieurs pour CATOBAR/F-14B(U). De
 V/STOL, pattern compacté à sa limite, overhead et waveoff sans LQM restent à couvrir. Plusieurs
 paires de tracks des deux pilotes se chevauchent jusqu'à publication, dont deux T&G simultanés et
 un bolter concurrent d'un T&G, sans collision d'artefact ni contamination inter-track observée.
-La reconstruction de l'écart latéral brut depuis les trajectoires sérialisées identifie 320
-échantillons répartis sur 12 rapports qui franchissaient `LATE_WINDOW_LU_DEG = 1,5°` uniquement
-parce que le dénominateur tombait de 150 à 75 m ; ils restent sous le seuil lorsque la même
-sévérité de 3,93 m est conservée sur toute la fenêtre. Cette analyse calibre le correctif logiciel,
-mais sa comparaison à une nouvelle vérité LSO en mission reste ouverte.
+Ce corpus calibre la référence lineup fixe de 150 m : avec un dénominateur réduit à 75 m, 320
+échantillons de 12 rapports franchiraient `LATE_WINDOW_LU_DEG = 1,5°` pour un même écart latéral de
+3,93 m. La comparaison à une vérité LSO en mission reste ouverte.
 
 Le rejeu hors ligne `groove-ab` du détecteur Case I courant sur les 12 + 4 + 28 JSON humains des
 7 et 8 septembre retrouve une entrée sur les 44 rapports ; 20 de ces roll-outs restent à bâbord du
@@ -152,24 +125,17 @@ corridor `-0,75°`, ce qui confirme que ce diagnostic n'est pas traité comme un
 RPC/événement/UTC/vitesse absente ; ce résultat ne constitue aucune validation mission live du
 comportement courant.
 
-La première session humaine du 7 septembre a été capturée avec un binaire issu d'un working tree dirty au
-commit `b6308bc`, sans `-vv`. Elle fournit le corpus de calibration, mais ne constitue une
-revalidation live ni des changements courants ni de la dernière corrélation de brin par onset. La
-seconde session (`.ignore/tests-20260907-2-human`, `-vv`) a exercé le code post-corrections via un
-binaire encore déclaré dirty au commit `8e1228a` : six approches réelles ont été reconstruites (deux
-T&G crosse haute, un bolter, deux `GRADE:WO`, puis un trap DCS `WIRE# 2`). Les deux waveoffs et le
-trap ont été fusionnés dans une seule track parce que le premier LQM n'établissait pas une issue ;
-le correctif inclus dans HEAD traite désormais un `GRADE:WO` matching comme l'issue terminale de
-la tentative et attend le départ géométrique normal pour la fermer. Le corpus propre du 8 septembre
-valide cette séparation pour un WO suivi de trois T&G puis d'un trap `WIRE# 2`; deux WO consécutifs
-restent à exercer. Voir [tasking-roadmap.md](tasking-roadmap.md) pour les autres limites.
+Les sessions humaines du 7 septembre ont été capturées avec des binaires issus d'un working tree
+dirty (commits `b6308bc` et `8e1228a`) : elles servent de corpus de calibration, pas de validation
+live. Deux waveoffs consécutifs restent à exercer. Voir [tasking-roadmap.md](tasking-roadmap.md)
+pour les autres limites.
 
 ## Produit et périmètre métier
 
 DCS-gRPC-lso est un client Rust/Tokio externe à DCS World (`lso.exe`). Il détecte les recoveries,
 collecte les transforms avion/navire, construit une trajectoire relative, capture trois gates,
 corrèle les événements, estime le câble, calcule un score de projet et produit les artefacts de
-débrief (JSON, PNG, ACMI, SQLite, Discord, board HTTP).
+débrief (JSON, PNG, ACMI, SQLite, Discord).
 
 - CATOBAR : F/A-18C, F-14A, F-14B, F-14B(U), VNAO T-45 sur Nimitz/Forrestal.
 - V/STOL expérimental : AV-8B NA sur LHA Tarawa uniquement (voir [VSTOL.md](VSTOL.md)).
@@ -199,8 +165,7 @@ modifier les règles CATOBAR/V/STOL sans demande dédiée.
   `build.rs` (`DCS_GRPC_STUBS_VERSION`, exposée par `crate::client::DCS_GRPC_STUBS_VERSION`) :
   c'est elle que comparent le contrôle de compatibilité et le champ `dcs_grpc_client_stubs` des
   rapports, jamais un littéral tapé à la main.
-- `tonic = 0.13` (plus de dépendance Axum directe depuis le retrait du dashboard embarqué).
-  Contrainte durable : les clients
+- `tonic = 0.13`. Contrainte durable : les clients
   générés par les stubs sont paramétrés par les types de transport de **leur propre** version de
   `tonic` (`tonic::transport::Channel` passé à `MissionServiceClient`/`UnitServiceClient`/
   `WorldServiceClient`, etc.) — la version `tonic` directe de LSO doit donc rester alignée
@@ -219,15 +184,12 @@ modifier les règles CATOBAR/V/STOL sans demande dédiée.
   fonctionnelle au-delà de cette classification n'a été validée live avec la version actuelle des
   stubs.
 - Commit serveur épinglé : `a0dea7fb5f088a57b032243cacd7e76582933e46` (tag `v0.10.0`, release du
-  13 septembre 2026). `v0.10.0` est `v0.9.3` renuméroté après la fusion du fork collègue : par
-  rapport à `v0.9.2` il ne change que `grpc.lua` (helper `GRPC.errorResourceExhausted` restauré,
-  sans lequel `maxActiveRecoveries` faisait planter `StartRecoveryTelemetry`) et cesse de suivre
-  `version.lua` ; aucun changement protobuf sur la ligne `0.9.x`/`0.10.x`. Le serveur déployé doit
-  être exactement cette release, avec `recoveryTelemetry.enabled = true` (voir
-  [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md)).
+  13 septembre 2026). Aucun changement protobuf sur la ligne `0.9.x`/`0.10.x`. Le serveur déployé
+  doit être exactement cette release (`maxActiveRecoveries` fait planter `StartRecoveryTelemetry`
+  sur une release sans le helper `GRPC.errorResourceExhausted`), avec
+  `recoveryTelemetry.enabled = true` (voir [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md)).
 
-**Procédure pour un futur repin du fork** (quand le chemin local sera remplacé par un tag/rev Git
-immuable, ou lors d'une mise à jour ultérieure de ce pin) :
+**Procédure de repin du fork** :
 
 1. Revoir l'historique du fork, le tag/release visé et le SHA de commit exact.
 2. Comparer `Cargo.toml`, `stubs/Cargo.toml`, les changements protobuf, les dépendances de build et
@@ -286,7 +248,7 @@ Frontières implémentées (fichiers vérifiés présents) :
   hors-ligne en lecture seule entre l'entrée/durée enregistrée et le détecteur Case I courant
   sur les `datums` JSON v3. Elle rejoue exactement la géométrie disponible, mais ne peut pas
   reconstruire un UTC de capture, les RPC/événements ni les vitesses absentes de `datums`.
-- [src/mission_weather.rs](src/mission_weather.rs) : source météo unique du futur classement
+- [src/mission_weather.rs](src/mission_weather.rs) : source météo unique du classement
   Case I/II/III (`docs/CASE_RECOVERY_DETECTION_PLAN_2026-09-26.md`, phase 1). Envoie un chunk Lua
   fixe en lecture seule (`MISSION_WEATHER_LUA`, `snippet_version` 1) via `CustomService.Eval`
   ([src/client/custom_client.rs](src/client/custom_client.rs)) et parse strictement la réponse :
@@ -296,19 +258,14 @@ Frontières implémentées (fichiers vérifiés présents) :
   type ou hors plage devient absente avec un `WeatherFieldIssue` ; `PERMISSION_DENIED` (Eval
   désactivé), `UNIMPLEMENTED`, timeout, erreur de script ou réponse non conforme donnent
   `MissionWeatherQuery::Unavailable` avec une raison typée, jamais une erreur. Aucune logique de
-  cas dans Lua et aucune interprétation dans ce module ; il n'est encore appelé par aucune
-  recovery et ne change aucune note. Exige `evalEnabled = true` côté serveur (activé sur le
-  serveur de production) ; le fork n'est pas modifié. Test de fumée live réussi le 27 septembre
-  2026 sur le serveur dédié. Les drapeaux mission de brouillard (`enable_fog`, `fog2`) ne sont pas
-  fiables : une mission `enable_fog = false` sans `fog2` montrait un brouillard réel de 2 000 m,
-  rapporté correctement par `world.weather.getFogVisibilityDistance()` ; aucun script ne le posait
-  au runtime, c'est DCS qui applique le bloc `fog` hérité malgré `enable_fog = false` en l'absence
-  de `fog2`. Seules les valeurs runtime décrivent le brouillard présent. Relevé du 25 octobre 2026
-  (`Weather/weather-20261025-220627-case3-check.json`, mission sans brouillard, `enable_fog =
-  false`, `fog` 0/0, pas de `fog2`) : les deux valeurs runtime valent exactement 0, ce qui confirme
-  sur un échantillon l'hypothèse « brouillard absent quand la valeur runtime est nulle » (C7-a).
-  Ce même relevé, pris sans nom de porte-avions résolu, donne `missing_carrier_position` et un cas
-  `indeterminate` : `--carrier` doit porter le nom d'unité DCS exact (`CVN-72` sur cette mission).
+  cas dans Lua et aucune interprétation dans ce module. Appelé par `lso weather` et par
+  l'enregistrement live, hors boucle d'échantillonnage ; il ne change aucune note. Exige `evalEnabled = true` côté serveur (activé sur le
+  serveur de production). Seules les valeurs runtime (`world.weather`) décrivent le brouillard
+  présent : les drapeaux mission (`enable_fog`, `fog2`) ne sont pas fiables, DCS appliquant le bloc
+  `fog` hérité malgré `enable_fog = false` en l'absence de `fog2` (observé sur le serveur dédié :
+  brouillard réel de 2 000 m). Sans brouillard, les deux valeurs runtime valent exactement 0 (un
+  relevé, C7-a, `Weather/weather-20261025-220627-case3-check.json`). `--carrier` doit porter le nom
+  d'unité DCS exact (`CVN-72`), sinon `missing_carrier_position` et cas `indeterminate`.
   LSO ne dépend d'aucun outil météo tiers (DCS-Dynamic-Weather compris) : il lit uniquement ce que
   DCS rapporte.
 - [src/commands/weather.rs](src/commands/weather.rs) : commande `lso.exe weather [--raw]
@@ -355,7 +312,7 @@ Frontières implémentées (fichiers vérifiés présents) :
   déjà posé/en train de décoller). Volontairement sans vérification de cap pointé vers le
   porte-avions ni d'hémisphère arrière : pendant le break, l'avion est abeam avec le nez perpendiculaire
   à la BRC, et le circuit "overhead" place l'avion devant le porte-avions (initial/break) — ces deux
-  vérifications auraient exclu de vraies approches légitimes.
+  vérifications excluraient de vraies approches légitimes.
 - [src/telemetry.rs](src/telemetry.rs) : politique de fraîcheur monotone, skew, extrapolation et
   reset après coupure — voir "Contrat de télémétrie" plus bas pour les seuils exacts.
 - [src/grading.rs](src/grading.rs) : score projet CATOBAR et modèle V/STOL expérimental — voir
@@ -401,7 +358,7 @@ Contrat `telemetry-contract-v1`, PROJECT-DERIVED :
 - reset de l'aligneur après erreur ;
 - timestamps DCS, réception Unix et horloge monotone distincts.
 
-La santé distingue désormais explicitement :
+La santé distingue explicitement :
 
 - `capture_gap_*` : espacement du temps de capture source ;
 - `delivery_age_*` : âge du snapshot lorsqu'il est livré/lu ;
@@ -414,16 +371,16 @@ Pour la source bufferisée, `delivery_age_ms` reste toujours une métrique de sa
 mais n'est jamais à lui seul une cause d'invalidité : seuls le temps de capture, le skew et les pertes
 lecteur prouvées décident de la couverture. La politique unary conserve son contrôle d'âge source.
 
-La restitution schema-v3 ajoute `assessment_scope` (`full`, `partial`, `outcome_only`, `none`),
+Le rapport porte `assessment_scope` (`full`, `partial`, `outcome_only`, `none`),
 `observed_from_distance_m`, `missing_coverage`, `points_eligible` et `fallback_source` (`project`,
 `dcs_lqm`, `geometry`, `none`). Une évaluation partielle conserve le grade d'approche mesuré mais
 n'accorde aucun point ; l'issue et le `WIRE#` DCS restent indépendants. Les mêmes informations sont
 persistées par migrations SQLite additives et exposées par le board.
 
-Les anciens champs `sample_gap_ms`, `gap_*`, `overflow_count`, `capacity_overflow_count` et
+Les champs legacy `sample_gap_ms`, `gap_*`, `overflow_count`, `capacity_overflow_count` et
 `lost_snapshots` restent sérialisés pour compatibilité. `sample_gap_ms`/`gap_*` gardent la valeur la
-plus défavorable entre capture et livraison ; les nouveaux champs sont la source à utiliser pour
-les distinguer. Les observations unité invalides du buffer conservent individuellement séquence,
+plus défavorable entre capture et livraison ; `capture_gap_*` et `delivery_age_*` sont la source à
+utiliser pour les distinguer. Les observations unité invalides du buffer conservent individuellement séquence,
 `capture_tick`, `capture_time_dcs` si fini, côté avion/navire, code+nom de statut source,
 `source_read_time_dcs` et `received_unix_ms`. L'attribution et l'effet sur le verdict sont décidés
 dans `Track::finish()`, jamais à la réception. Avant groove et après touchdown restent diagnostiques.
@@ -439,14 +396,10 @@ Chaque observation sérialise `attribution_basis`, les bornes/les séquences voi
 segment, trou court couvert et trou bloquant. Cette tolérance ne crée ni position ni échantillon de
 trajectoire.
 
-Les corpus humains F-14B(U) des 7 et 8 septembre 2026 confirment une capture source à 20 Hz
-(`capture_gap_max_ms = 50`), sans perte de séquence ni intervalle source manqué sur les quatre
-rapports exportés. Les évictions internes du ring (2 210 à 7 224) n'y correspondent donc à aucune
-perte lecteur. La livraison reste en revanche tardive (p95 690 à 830 ms, maximum 870 à 1 020 ms),
-sans observation invalide dans les segments notés. Le corpus du 8 septembre confirme à nouveau ce
-découplage sur 28 rapports : aucune perte lecteur malgré 81 196 évictions, p95 de livraison entre
-650 et 880 ms et maximum à 1 030 ms ; la cause et l'effet d'un run sans `-vv` restent à isoler dans
-[tasking-roadmap.md](tasking-roadmap.md).
+Le corpus humain F-14B(U) du 8 septembre 2026 (28 rapports) découple capture et livraison : capture
+source à 20 Hz (`capture_gap_max_ms = 50`), aucune perte de séquence lecteur malgré 81 196 évictions
+internes du ring, mais livraison tardive (p95 650 à 880 ms, maximum 1 030 ms). La cause, et l'effet
+d'un run sans `-vv`, restent à isoler dans [tasking-roadmap.md](tasking-roadmap.md).
 Des rotations répétées du watchdog indiquent un producteur silencieux ou un canal gRPC dégradé, pas
 une raison d'augmenter ce délai de 2 s sans mesure préalable.
 
@@ -488,15 +441,12 @@ l'état du code (voir "Règles de vérité" plus haut).
   (`GateDeviations::three_quarter_counts`/`all_valid`, `src/track.rs` ; `grade_from_gates`,
   `src/grading.rs`) : seules les portes 1/2 NM et 1/4 NM (plus la trajectoire continue) restent
   exigées. Sur un pattern Case I humain, la porte 3/4 NM tombe structurellement dans le virage
-  base-à-finale plutôt que dans le groove (confirmé live 5 septembre 2026 soir : 7 passes sur 8,
-  lineup jusqu'à -10,5° à cette porte), ce qui imposait `--` indépendamment du groove réellement
-  volé ensuite. Aucune source NATOPS ne fait d'un franchissement de porte fixe une condition de
-  qualification. **V/STOL garde la règle historique inconditionnelle** (pas d'entrée en groove
-  confirmée par roll-out à laquelle ancrer cette relaxation) ; `lso.exe cadence-ab` aussi (ne
-  rejoue jamais la détection d'entrée en groove). `PROJECT-DERIVED` : le corpus humain CATOBAR du
-  8 septembre confirme que 24 entrées sur 26 surviennent après cette porte et restent évaluables,
-  dont trois `(OK)` ; la revue humaine de sécurité des écarts de base/finale reste ouverte dans
-  [tasking-roadmap.md](tasking-roadmap.md).
+  base-à-finale plutôt que dans le groove (24 entrées sur 26 surviennent après cette porte dans le
+  corpus humain CATOBAR du 8 septembre 2026) : sa lecture ne décrit pas l'approche. Aucune source
+  NATOPS ne fait d'un franchissement de porte fixe une condition de qualification. **V/STOL exige
+  toujours les trois portes** (pas d'entrée en groove confirmée par roll-out à laquelle ancrer cette
+  relaxation) ; `lso.exe cadence-ab` aussi. `PROJECT-DERIVED` : la revue humaine de sécurité des
+  écarts de base/finale reste ouverte dans [tasking-roadmap.md](tasking-roadmap.md).
 - Démarrage à l'intérieur : `Late`, jamais de donnée inventée.
 - Formule au seuil `x` : `ideal_alt = base_alt + x * tan(pente_avion)` ;
   `gs_deg = atan2(observed_alt - ideal_alt, x)` ; `lineup = atan2(écart_latéral, x)` (voir
@@ -507,8 +457,8 @@ l'état du code (voir "Règles de vérité" plus haut).
   inbound et avec `|bank| > 10°`, puis confirme le roll-out lorsque `|bank| <= 10°` et l'inbound
   persistent pendant `0,75 s` de temps source continu. Un gap de capture `>300 ms` remet la
   confirmation à zéro ; un retour/non-progrès de temps ou une branche repartie de plus de 150 m
-  réinitialise l'état de branche. La distance de 3/4 NM n'est plus un prérequis CATOBAR et ne peut
-  pas retarder un roll-out réel détecté plus tôt. L'entrée ou le franchissement du corridor bâbord
+  réinitialise l'état de branche. La distance de 3/4 NM n'est pas un prérequis CATOBAR : un
+  roll-out réel peut être détecté plus loin. L'entrée ou le franchissement du corridor bâbord
   `-0,75°` est conservé comme indice, jamais comme obligation : undershoot restant à bâbord et
   overshoot traversant l'axe restent admissibles. Lineup `±2°`, route `±10°` et tendance lineup
   `±0,5°/s` restent dans les diagnostics legacy mais leurs booléens `*_blocks_entry` valent faux.
@@ -517,12 +467,12 @@ l'état du code (voir "Règles de vérité" plus haut).
   `groove_entry` sérialise additivement instant de confirmation, début du roll-out, distance,
   altitude relative, lineup, bank, route, progression inbound, côté d'approche, durée/nombre de
   samples, franchissement éventuel du corridor, motif d'armement, trigger et seuils effectifs. Les
-  champs legacy `stability_duration_s`/`stability_sample_count` désignent désormais la durée et le
+  champs legacy `stability_duration_s`/`stability_sample_count` désignent la durée et le
   nombre de samples de confirmation du roll-out, pas une stabilité lineup/route/tendance. Le
   contrat RPC ne fournit pas d'ancre exacte DCS→UTC : `utc_mapping_status` l'indique et le temps
   Unix de réception reste distinct. `groove_entry.trigger` vaut `CASE_I_GROOVE_TRIGGER`
-  (`case_i_port_final_turn_rollout_sustained`) pour cette entrée ; V/STOL conserve exactement sa
-  boîte historique `x <= 3/4 NM`, altitude `<=300 ft`, lineup `<=±10°`.
+  (`case_i_port_final_turn_rollout_sustained`) pour cette entrée ; V/STOL entre en
+  groove dans la boîte `x <= 3/4 NM`, altitude `<=300 ft`, lineup `<=±10°`.
 - Entrée en groove Case III CATOBAR (straight-in, phase 6 du plan de détection du cas) :
   `CaseIIIGrooveDetector` (`src/track.rs`) tourne à côté du détecteur Case I, en live comme en
   rejeu (`replay_gate_trajectory_and_groove`, donc `groove-ab`/`cadence-ab`), avec exactement la
@@ -537,30 +487,20 @@ l'état du code (voir "Règles de vérité" plus haut).
   `approach_side = "straight_in"`, `last_turn_arm_state = "not_required"`, et
   `rollout_started_at_dcs`/`stability_*` décrivent le début et la longueur du segment droit.
   `GateDeviations::case_iii_straight_in` (sérialisé seulement si vrai) passe à vrai : la porte
-  3/4 NM compte toujours (règle historique des trois portes, `three_quarter_counts`) et `_OK_` ne
-  dépend plus du temps de groove 15-18 s (décision D3, amplitude seule). Zones et fenêtres de
-  correction `project-derived-v7` inchangées à partir de 3/4 NM. Corpus locaux (`groove-ab`) :
-  20 septembre 09:25 entre à 1 388 m, (OK) inchangé ; 12 septembre 17:54 OK inchangé ; 6
-  septembre 03:20 `--` enregistré → OK ; 8 septembre 19:12 garde son entrée Case I. Première
-  validation live le 25 octobre 2026 (serveur dédié, Caucasus, nuit, soleil à −13,7°, un pilote,
-  F-14B(U) sur CVN-72, rapport `LSO-20261025-214406-…`) : cas ordonné `III` (`dark`) au début de
-  tentative comme à l'entrée en groove, `flown_approach = straight_in` (segment ailes à plat de
-  5 031 m jusqu'au pont, gîte max 1,0°, lineup max 2,6°), entrée `case_iii_straight_in_three_quarter_nm`
-  à 1 388,5 m, trois portes mesurées à 50 ms sans skew, `case_iii_straight_in = true`, `mismatch =
-  false`, note `(OK)` 3,0 pts avec `WIRE# 4` DCS et Rust concordants, temps de groove 24,8 s sans
-  effet ; ligne SQLite 559 avec `ordered_case = III`, `night = 1`, `flown_approach = straight_in` ;
-  PNG libellé « Case III (night) » à une seule branche. Correspond à C9-a du plan de calibration ;
-  C9-b à C9-g et la comparaison à un LSO humain restent ouverts. `PROJECT-DERIVED`.
+  3/4 NM compte toujours (`three_quarter_counts`) et `_OK_` ne
+  dépend pas du temps de groove 15-18 s (décision D3, amplitude seule). Zones et fenêtres de
+  correction `project-derived-v7` identiques au Case I à partir de 3/4 NM. Une seule validation live
+  (C9-a, 25 octobre 2026, nuit, F-14B(U) sur CVN-72, `LSO-20261025-214406-…`) : entrée à 1 388,5 m,
+  trois portes mesurées, cas ordonné `III`, `flown_approach = straight_in`, `mismatch = false`, note
+  `(OK)`, `WIRE# 4` DCS et Rust concordants. C9-b à C9-g et la comparaison à un LSO humain restent
+  ouverts. `PROJECT-DERIVED`.
 - Franchissement du seuil de pont (`crossed_deck_threshold`, distingue `Bolter` de `WO?`) : ne se
   déclenche que si l'avion est proche du niveau du pont au moment du franchissement
   (`DECK_CROSSING_ALT_CAP_FT = 50 ft`, relatif au pont, crosse comprise) — sinon `WaveoffUnknown`.
-  Corrige un bug confirmé live où une remise de gaz haute (~460 ft au franchissement) était classée
-  `Bolter`. **Insuffisant seul** : un franchissement sans jamais aucun événement DCS corrélé (`Land`/
-  `RunwayTouch`) doit en plus prouver un contact réel avant de conclure `Bolter`
-  (`deck_crossing_confirmed_contact`, hauteur de crosse au franchissement
-  `<= DECK_CONTACT_CONFIRMATION_ALT_M = 1,0 m`, nettement plus strict que les 50 ft ci-dessus qui
-  n'excluent qu'un survol *haut*) ; sinon `WaveoffUnknown`. Corrige un second bug confirmé live où
-  un survol bas mais sans contact (8,7 m, largement sous les 50 ft) était classé `Bolter`. Séparément,
+  Un franchissement sans aucun événement DCS corrélé (`Land`/`RunwayTouch`) doit en plus prouver un
+  contact réel avant de conclure `Bolter` (`deck_crossing_confirmed_contact`, hauteur de crosse au
+  franchissement `<= DECK_CONTACT_CONFIRMATION_ALT_M = 1,0 m`) ; sinon `WaveoffUnknown` : les 50 ft
+  n'excluent qu'un survol haut, pas un survol bas sans contact. Séparément,
   `Track::finish()` refuse un `Bolter` déduit de la seule géométrie (aucun événement de toucher
   corrélé, `landing_time` absent) si le LQM DCS ouvre sur `GRADE:WO` ou `GRADE:OWO`
   (`dcs_grade_is_waveoff`) : l'issue devient `WaveoffUnknown`. Un `Bolter` appuyé sur un toucher
@@ -609,36 +549,27 @@ l'état du code (voir "Règles de vérité" plus haut).
   (`UnitService.GetDrawArgumentValue`, `AirplaneInfo::hook_draw_argument`), jamais déduits du
   comportement seul. Index par type : F/A-18C et VNAO T-45 = 25, F-14A/F-14B/F-14B(U) = 1305
   (`F14_HOOK_DRAW_ARGUMENT`, `src/data.rs`) ; AV-8B = aucun (pas de crosse pour ce workflow). Seuils
-  d'interprétation `<= 0.2` = up, `>= 0.8` = down, avec stabilité exigée (3 échantillons/0,4 s pour
-  "up", 2/0,2 s pour "down" — barre plus haute pour "up" car c'est cette conclusion qui transforme
-  le verdict par défaut `Bolter` en `TouchAndGo`), uniquement sur des échantillons pris dans le
-  dernier 1/4 NM et **avant le premier contact** — désormais figé sur le premier contact
-  *géométrique* de la crosse (`first_hook_ground_contact_time`, hauteur de crosse `<= 0`), et non
-  plus sur l'horodatage de l'événement DCS corrélé (`landing_time`), en retard de ~0,2 à 1 s sur le
-  contact physique confirmé live : un échantillon pris dans cette fenêtre reflète la crosse écrasée
-  sur le pont (`0,0`, soit "up") et aurait pu inventer un `TouchAndGo` sur un vrai trap sans le
-  filet de sécurité du LQM DCS (5 septembre 2026, soir ; correctif non revalidé en mission live).
-  **La polarité 0,2/0,8 du F/A-18C a été confirmée empiriquement en premier**
-  (`HookObservation::polarity = "fa18c_zero_up_one_down_test_corpus"`) ; celle du T-45 et du
-  F-14B(U) est désormais **confirmée en live dans les deux sens** (5 septembre 2026, soir,
-  `"zero_up_one_down_confirmed_live_20260905"`) ; celle du F-14A/F-14B (même index de draw
-  argument que le F-14B(U), mais variante non testée) reste une extension non vérifiée
+  d'interprétation `<= 0.2` = up, `>= 0.8` = down. L'état commandé est lu sur la dernière suite
+  stable d'au plus 3 s (`HOOK_BASELINE_WINDOW_S`) d'échantillons en groove finissant 1,5 s
+  (`HOOK_BASELINE_GUARD_S`) avant la première preuve de contact (toucher corrélé, franchissement du
+  seuil de pont ou contact géométrique de la crosse), ce qui exclut l'excursion de la crosse pendant
+  l'arrêt. Sans échantillon antérieur à cette garde, les échantillons en groove pris avant le premier
+  contact servent de repli. Stabilité exigée : 3 échantillons/0,4 s pour "up", 2/0,2 s pour "down"
+  (barre plus haute pour "up", qui transforme le verdict par défaut `Bolter` en `TouchAndGo`).
+  Polarité (`HookObservation::polarity`) : F/A-18C confirmée sur corpus
+  (`"fa18c_zero_up_one_down_test_corpus"`), T-45 et F-14B(U) confirmées en live dans les deux sens
+  (`"zero_up_one_down_confirmed_live_20260905"`), F-14A/F-14B supposée, non vérifiée
   (`"assumed_zero_up_one_down_pending_live_validation"`). Sans index connu pour un type (ou lecture
   ambiguë/instable), le résultat reste `Unknown` → `Bolter` par défaut, jamais `TouchAndGo` inventé.
   L'échantillonnage de crosse est un sampler indépendant, hors du chemin critique 10-20 Hz de
   position : défaut 4 Hz / timeout 300 ms, configurable dans 2-4 Hz / 250-300 ms
-  (`--hook-sampling-hz`, `--hook-timeout-ms`) ; `--legacy-inline-hook-sampling` restaure l'ancien
-  échantillonnage bloquant inline comme rollback A/B (voir "Observabilité runtime").
+  (`--hook-sampling-hz`, `--hook-timeout-ms`) ; `--legacy-inline-hook-sampling` active un
+  échantillonnage bloquant inline, rollback A/B (voir "Observabilité runtime").
 - Géométrie 3D du point de crosse F-14 (`F14_HOOK`, `src/data.rs`, toutes variantes) : la position
-  extraite via ModelViewer2 plaçait le point de crosse ~0,8-1,1 m sous le niveau réel du pont
-  pendant qu'un F-14B(U) y roulait (le T-45 ne présente pas ce biais, ~0,0 m au toucher). Reçoit une
-  correction verticale empirique `F14_HOOK_VERTICAL_CORRECTION_M = +1,0 m`, `PROJECT-DERIVED` et
-  non une réextraction ModelViewer2 — confirmée live pour le F-14B(U) uniquement (5 septembre 2026,
-  soir), à vérifier aussi sur F-14A/F-14B dès qu'un enregistrement humain existe pour ces variantes,
-  et à remplacer par une vraie remesure ModelViewer2 dès que possible. Alimentait un faux positif
-  de contact (voir le franchissement de seuil de pont ci-dessus) et est la cause probable la plus
-  vraisemblable du biais de -1 brin observé sur l'estimation Rust du câble
-  (`Track::wire_estimate_at`, voir [tasking-roadmap.md](tasking-roadmap.md)).
+  extraite via ModelViewer2 place le point de crosse ~0,8-1,1 m sous le niveau réel du pont au
+  roulage (le T-45 ne présente pas ce biais). `F14_HOOK` porte donc une correction verticale
+  empirique `F14_HOOK_VERTICAL_CORRECTION_M = +1,0 m`, `PROJECT-DERIVED`, confirmée live pour le
+  F-14B(U) uniquement ; à vérifier sur F-14A/F-14B et à remplacer par une remesure ModelViewer2.
 - Grading v7 (`project-derived-v7`, `GRADING_VERSION` dans `src/tasks/record_recovery.rs`), CATOBAR
   uniquement (pattern Case I et straight-in Case III) : `compute_catobar_assessment_with_policy`
   (`src/grading.rs`) découpe la trajectoire continue, de l'entrée en groove au toucher, en épisodes
@@ -813,71 +744,60 @@ portes (preuves déjà validées bracket/skew), avec le même pardon anti-bruit 
 appliqué identiquement à tous les CATOBAR (F-14/F-18/T-45) malgré la pente différente du T-45,
 faute de référence de vitesse d'approche par type — limite connue, non résolue. Bande d'amplitude
 `PROJECT-DERIVED`, empruntée telle quelle au mod open-source MOOSE `Ops.Airboss`
-(`AIRBOSS.GLE`/`AIRBOSS.LUE` `_max`/`_min`), même filiation historique que `GS_SLIGHT_*`/
-`LU_SLIGHT`. Jamais lié au brin (l'ancien couplage MOOSE "brin 3 + 15-18,99 s" reste désactivé, aucun
-NATOPS ne relie brin et note) ; un touch-and-go plafonne systématiquement un tier sous
+(`AIRBOSS.GLE`/`AIRBOSS.LUE` `_max`/`_min`), même filiation que `GS_SLIGHT_*`/
+`LU_SLIGHT`. Jamais lié au brin (aucun NATOPS ne relie brin et note) ; un touch-and-go plafonne systématiquement un tier sous
 `grade_from_gates`, jamais `_OK_`. `lso.exe cadence-ab` ne rejoue pas la détection de toucher, donc
 `groove_time_secs` y vaut toujours `None` : `_OK_` n'apparaît jamais dans une note rejouée Case I,
 seul l'usage live peut l'émettre ; un straight-in Case III rejoué (`case_iii_straight_in`) peut en
 revanche l'atteindre, puisque le temps de groove ne s'y applique pas. Non revalidé en mission live.
 
-Contact sans arrest confirmé : `UnconfirmedArrest`, aucun point. Le
-câble DCS/LQM confirme seulement une valeur strictement comprise entre 1 et 4 ; 0, >4, overflow,
-négatif ou format mal formé sont rejetés. Câble Rust et DCS restent séparés avec
-provenance/divergence/confiance ; les surfaces pilote (Discord, PNG, SQLite/board) n'affichent
-jamais l'estimation Rust si elle diverge du câble DCS/LQM affiché — seul le JSON complet garde les
-deux valeurs pour diagnostic. `cable_estimated`/`wire_estimated` (grading) est désormais toujours
-dérivé de `wire_estimation` (diagnostic JSON), calculé une seule fois dans `Track::finish()` contre
-l'historique complet des franchissements de brin, plutôt que capturé séparément au moment du
-toucher : les deux champs pouvaient diverger sur un même rapport selon que la corrélation
-événementielle du `Land` tombait avant ou après le tick positionnel ayant ajouté le franchissement
-correspondant (bug confirmé live le 5 septembre 2026, corrigé le même jour).
-`wire_estimate_at` (`src/track.rs`) ne retourne plus jamais `confidence: "high"` sans un brin
-confirmé par DCS (`WIRE#` du LQM parsé) : une fenêtre de corrélation serrée prouve seulement que le
-franchissement a été mesuré précisément, jamais que l'avion s'est réellement arrêté à ce brin, ce qui
-produisait une confiance « high » sémantiquement fausse sur un survol/bolter sans aucun accrochage
-(confirmé live 5 septembre 2026, corrigé le 6 septembre 2026). Le biais de fond distinct (brin retenu
-systématiquement trop haut quand l'événement DCS est en retard, la crosse étant entraînée au-delà de
-son brin réel par l'élongation du câble) est désormais traité par un second correctif indépendant
-(6 septembre 2026) : `wire_estimate_at` préfère le premier franchissement de brin survenu au moment
-ou après le début d'une décélération horizontale soutenue détectée en continu
-(`observe_horizontal_deceleration`, `WIRE_ARREST_DECELERATION_MPS2 = 5,0 m/s²` sur
-`WIRE_ARREST_DECELERATION_MIN_CONSECUTIVE_SAMPLES = 2` échantillons consécutifs,
-`PROJECT-DERIVED`, non chiffré NATOPS) plutôt que le dernier franchissement avant l'événement DCS ;
-retombe sur ce dernier comportement dès qu'aucune décélération n'a été observée (bolter/touch-and-go/
-waveoff, ou arrêt dont la signature de décélération a été perdue dans un gap). Dépend de
-`plane.velocity`, que seul le chemin gRPC live remplit : `lso.exe file` (rejeu ACMI/Tacview) laisse
-`velocity` à zéro comme `touchdown_horizontal_speed_mps`, donc ce proxy n'est jamais exercé par un
-rejeu hors-ligne. Nouveau champ diagnostic additif `wire_estimation.arrest_deceleration_onset_time`
-(JSON, jamais noté) expose l'instant détecté.
+Un toucher corrélé prouve un contact, pas un arrêt. `arrest_evidence` retient la première preuve
+disponible (`Track::finish()`, `arrest_confirmation_evidence_with`, `src/track.rs`) :
 
-La porte de corrélation temporelle événement/brin, en amont de la sélection ci-dessus, s'appuie
-désormais sur cet onset quand il est disponible, plutôt que sur le dernier franchissement brut
-uniquement (correctif du 7 septembre 2026, suite à l'analyse d'un log `-vv` live) : confirmé sur une
-session humaine du 6 septembre (6 recoveries, F-14B(U)) que le dernier franchissement brut se situe
-systématiquement 505-1953 ms avant l'événement DCS (au-delà de `SAMPLE_GAP_WARNING_MS = 300 ms`),
-bloquant toute estimation cette soirée-là y compris sur les deux arrestations confirmées `WIRE# 1` —
-alors que l'onset, lui, ne se situait qu'à 180-280 ms de ce même événement. Repli inchangé sur
-l'ancienne vérification (dernier franchissement vs événement) si aucun onset n'est détecté. La même
-session a aussi montré que l'avion reste à vitesse quasi constante 0,9-1,0 s après le franchissement
-géométrique du brin réellement accroché (le premier des quatre franchis, pas le dernier) avant
-qu'une décélération mesurable n'apparaisse ; `WIRE_ARREST_ONSET_TOLERANCE_S` est donc élargi de 0,5
-à 1,2 s pour continuer à sélectionner ce premier franchissement plutôt qu'un suivant. Les deux
-valeurs restent calibrées sur seulement 2 échantillons (même pilote/avion) — non revalidées sur un
-nouvel enregistrement live (ce correctif a été dérivé d'un log déjà capturé, pas d'un nouveau test).
-Voir [tasking-roadmap.md](tasking-roadmap.md), P1, pour l'historique complet et ce qui reste à
-confirmer en mission live.
+1. `dcs_wire` : `WIRE#` du LQM DCS, de 1 à 4 (toute autre valeur ou format mal formé est rejeté) ;
+   confiance `high`, confirmation autoritative (`arrest_confirmation.source = "dcs_lqm"`) ;
+2. `hook_transient` : transitoire de crosse complète corrélée à un franchissement de brin (voir
+   plus bas) ; confiance `medium` ;
+3. `kinematic` : arrêt relatif au bateau brut (`evaluate_deck_arrest_kinematics`, déplacement sur
+   1 s) : vitesse `<= 6 m/s` dans les 8 s du contact, tenue sous 8 m/s pendant 2 s sans trou
+   `> 300 ms`, entre 60 m avant et 160 m après le point de toucher ; confiance `medium`, ne nomme
+   jamais de brin ;
+4. sinon `unconfirmed` : cause `UnconfirmedArrest`, aucun point. Avec une crosse lue "up", un
+   contact sans arrêt confirmé devient `TouchAndGo`.
 
-`arrest_confirmation` fournit en plus une preuve cinématique structurée **diagnostique seulement**.
-Elle exige simultanément : contact `Land`/`RunwayTouch` corrélé ; onset de décélération à `<=1,2 s`
-du contact ; vitesse horizontale avion-navire `<=5 m/s` maintenue au moins `2,0 s` et 3 samples ;
-gaps de capture `<=300 ms` ; crosse `<=3 m` au-dessus du pont ; aucun rebond, départ vers l'avant
-(`>10 m/s`) ni verdict Bolter/T&G/WO contradictoire. Le JSON expose mesures, seuils, sources et motif
-d'acceptation/rejet. Sans `WIRE#`, une signature acceptée est `source:
-"kinematic_diagnostic"`, confiance `medium`, `verdict_effect:
-"diagnostic_only_no_grading_change"` : elle ne lève jamais `UnconfirmedArrest`, ne crée aucun brin
-et n'accorde aucun point. Seul un brin DCS/LQM produit `source: "dcs_lqm"`, confiance `high` et une
-confirmation autoritative. La Phase B reste ouverte dans [tasking-roadmap.md](tasking-roadmap.md).
+`arrest_confirmation.kinematic` est une signature de vitesse distincte, **diagnostique seulement**
+(`verdict_effect: "diagnostic_only_no_grading_change"`) : contact corrélé, onset de décélération à
+`<= 1,2 s` du contact, vitesse avion-navire `<= 5 m/s` tenue 2,0 s et 3 samples, gaps `<= 300 ms`,
+crosse `<= 3 m` au-dessus du pont, sans rebond, départ vers l'avant (`> 10 m/s`) ni issue
+contradictoire. Elle ne lève jamais `UnconfirmedArrest`, ne crée aucun brin et n'accorde aucun point.
+
+Câble Rust et DCS restent séparés avec provenance/divergence/confiance ; les surfaces pilote
+(Discord, PNG, SQLite/board) n'affichent jamais l'estimation Rust si elle diverge du câble DCS/LQM
+affiché — seul le JSON complet garde les deux valeurs pour diagnostic.
+`cable_estimated`/`wire_estimated` (grading) est toujours dérivé de `wire_estimation` (JSON),
+calculé une seule fois dans `Track::finish()` contre l'historique complet des franchissements.
+`wire_estimate_with` essaie trois méthodes, chacune seulement si la précédente ne nomme aucun brin :
+
+1. transitoire de crosse (`hook_deflection_correlated_with_wire_crossing`) : crosse stable
+   `>= 0,8` pendant 0,2 s, déviée `<= 0,7` à moins de 2 s de la référence de toucher, revenue sous
+   8 s ; le brin est le dernier franchissement survenu au plus 200 ms avant la déviation. Une
+   transitoire qui ne nomme aucun brin laisse ses temps dans `wire_estimation` à titre diagnostique ;
+2. position d'arrêt (`stop_position_run_out`) : crosse non relevée, arrêt cinématique confirmé et
+   type doté d'un run-out (`AirplaneInfo::arresting_run_out_m`, 87 m pour les F-14, absent pour
+   F/A-18C et T-45) ; le brin est le franchissement à moins de 6 m de `stop + run_out` ; confiance
+   `medium` ;
+3. sélection de franchissement (`continuous_hook_plane_crossing`, ou
+   `hypothetical_hook_up_plane_crossing` crosse relevée : brin que la crosse aurait accroché, jamais
+   un arrêt) : premier franchissement à partir de 1,2 s (`WIRE_ARREST_ONSET_TOLERANCE_S`) avant
+   l'onset de décélération, sinon dernier franchissement avant le toucher. La référence de toucher
+   doit suivre l'onset (ou ce dernier franchissement, sans onset) de 0 à 300 ms, sinon aucun brin.
+
+L'onset (`observe_horizontal_deceleration`, `wire_estimation.arrest_deceleration_onset_time`) est le
+début de 2 échantillons consécutifs à `>= 5,0 m/s²`, `PROJECT-DERIVED`. Il dépend de
+`plane.velocity`, que seul le chemin gRPC live remplit : jamais exercé par `lso.exe file`. La
+méthode 3 ne rend `high` qu'avec un brin confirmé par DCS et des intervalles `<= 150 ms`. Sa
+tolérance de 1,2 s est calibrée sur deux arrêts d'un même pilote et reste non revalidée en mission
+live — voir [tasking-roadmap.md](tasking-roadmap.md).
 
 V/STOL reste AV-8B/Tarawa, spot intentionnel 7.5, formule locale expérimentale décrite dans
 [VSTOL.md](VSTOL.md). Intended spot, nearest active spot et distance sont séparés. Jamais de note
@@ -913,7 +833,7 @@ jamais falsifiée, et `wind_reference_probes.low_reading_overridden_by_high` sig
 requête de fin de tentative retombe sur cette même probe haute si elle est encore suspecte après
 son propre retry, avec `wind_reading_is_groove_entry_fallback` pour le signaler dans le JSON ;
 sans référence de groove disponible, `wind_heading_deg`/`wind_speed_mps` restent la valeur brute
-(même suspecte) plutôt que d'inventer une correction. Correctif du 10 septembre 2026, non revalidé
+(même suspecte) plutôt que d'inventer une correction. Repli non validé
 en mission live — voir [tasking-roadmap.md](tasking-roadmap.md), P1. Les
 tables `aoa_rating` par type (`src/data.rs`) classent la valeur AoA déjà calculée, elles ne la
 mesurent pas elles-mêmes. F-14 (toutes variantes, `f14_aoa_rating` : `Fast <= 9,45`,
@@ -1024,9 +944,7 @@ thread `non_blocking` de tracing-appender (file de 128 000 lignes, lossy : des l
 plutôt que de bloquer la boucle 10-20 Hz, et le nombre perdu est consigné à la reprise) ; le
 `WorkerGuard` est relâché explicitement avant tout `process::exit` pour vider la file. Dossier
 non créable ou `--log-max-files 0` : message sur stderr et code de sortie 2 avant toute
-initialisation du journal. Le script de lancement local passe ces options et n'utilise plus
-`Tee-Object -Append`, qui ne tournait jamais et écrivait en UTF-16 (1,39 Go, 2,68 M lignes, du
-7 septembre au 25 octobre 2026, dont 90 % de TRACE des sessions `-vv`).
+initialisation du journal. Le script de lancement local passe ces options.
 
 ### Protocole de benchmark
 
@@ -1074,7 +992,7 @@ mission.
 # Candidat : le hook ne peut jamais retarder les transforms
 .\lso.exe -v run -o C:\LSO\ab-independent --no-acmi --hook-sampling-hz 4 --hook-timeout-ms 300
 
-# Rollback/contrôle : ancien comportement bloquant
+# Rollback/contrôle : échantillonnage bloquant
 .\lso.exe -v run -o C:\LSO\ab-inline --no-acmi --legacy-inline-hook-sampling
 ```
 
@@ -1192,17 +1110,16 @@ SQLite : migrations additives 2–10 (`schema_migrations`), index unique partiel
 `INSERT OR IGNORE`, base ouverte en mode WAL avec `busy_timeout` 2 s pour qu'un lecteur externe
 (page LSO du DCS Web Dashboard, qui ouvre `lso.db` directement) puisse interroger le board pendant
 une insertion. Discord seulement pour une nouvelle ligne. UCID uniquement SQLite, jamais
-JSON/PNG/ACMI/Discord/log public. Le dashboard loopback embarqué a été retiré ; `--web-port` et
-`--web-expose-ucid` restent analysés une version et arrêtent LSO avec un message explicite.
+JSON/PNG/ACMI/Discord/log public. `--web-port` et `--web-expose-ucid` ne sont
+reconnus que pour arrêter LSO avec un message explicite.
 
-Contenu des migrations (`src/db.rs`) : 1 = table `passes` historique ; 2 = champs
+Contenu des migrations (`src/db.rs`) : 1 = table `passes` ; 2 = champs
 recovery/session/carrier/complétude/provenance du brin + index unique de recovery ; 3 =
 `points_awarded` (sépare un vrai zéro d'une absence de points) ; 4 = spot visé, spot actif le plus
 proche et distance au spot visé, séparés ; 5 = gap du segment noté, santé télémétrie, confiance de
 l'estimation de brin et disponibilité de la note ; 6 = causes secondaires encodées JSON (`cause`
 legacy reste la colonne primaire) ; 7 = `arrest_evidence` (`dcs_wire`, `hook_transient`,
-`kinematic`, `unconfirmed`, `none`) et `hook_state` commandé (`up`/`down`/`unknown`) — mêmes
-colonnes que la migration 6 d'`astra-review`, renumérotées pour cette lignée ; 8 =
+`kinematic`, `unconfirmed`, `none`) et `hook_state` commandé (`up`/`down`/`unknown`) ; 8 =
 `lso_notation`, `lso_notes` et `lso_notes_source` (`dcs`/`measured`), écrits par le même calcul
 `pilot_notes` (`src/tasks/record_recovery.rs`) que l'embed Discord : commentaire DCS et sa
 traduction, ou à défaut notation mesurée par LSO (`from_episodes`, puis résumé des gates). La page
@@ -1246,77 +1163,61 @@ journalise display et chaîne debug. Les échecs SQLite/PNG/ACMI/Discord arriven
 
 ## Contrats de données
 
-JSON porte `schema_version: 9` (premier numéro de la lignée fusionnée, après le schéma 8 d'`astra-review` et le schéma 3 de la refonte ; la disposition des champs est celle de la refonte), évolution additive : aucun ancien champ supprimé/renommé ; `cause`
-reste l'alias primaire ; `causes` contient primaire/secondaires ; `event_correlation`,
-`wind_heading_deg`/`wind_speed_mps`, `wind_reference_established` et `trajectory_deviations` sont
-des ajouts récents ; `trajectory_deviations[].lineup_deviation_m`/`alt_m`/`bank_deg`/
-`sink_rate_mps` et
-`datums[].roll_deg` sont des ajouts additifs plus récents encore (contexte sur leur
-amplitude/tendance générale, mais `bank_deg`/`sink_rate_mps` alimentent chacun le Cut dédié
-sink-rate/bank — voir "Gates, outcomes et câble") ; diagnostics possibles
-`event_stream_unavailable` ; `grading_availability` peut valoir
-`unavailable_event_outcome` ou `available_approach_only` ; `groove_time_secs` (ajout du 5 septembre 2026) sérialise désormais
-dans le JSON la donnée déjà utilisée pour `_OK_` automatique, auparavant calculée mais visible
-seulement dans l'embed Discord — un rapport live sans Discord configuré ne permettait alors aucune
-vérification a posteriori de l'éligibilité `_OK_`. `wind_reference_probes` (ajout du 6 septembre
-2026, absent si la référence de vent n'a jamais été établie) : les deux réponses brutes
-`GetWind` (altitude/heading/speed) derrière `wind_reference_established`, purement diagnostique.
-`wind_reference_probes.low_reading_overridden_by_high` et `wind_reading_is_groove_entry_fallback`
-(ajouts du 10 septembre 2026, ce dernier toujours présent, `false` par défaut) signalent
-respectivement quand la référence AoA et la requête de fin de tentative ont dû réutiliser la probe
-haute face à la sentinelle vent `180°/0,0 m/s` — voir "Gates, outcomes et câble" plus haut.
-`wire_estimation.arrest_deceleration_onset_time` (ajout du 6 septembre 2026, absent si aucune
-décélération soutenue n'a été détectée) : instant de l'estimateur de brin par décélération, lui
-aussi purement diagnostique. Les ajouts du 7 septembre sont `groove_entry`,
-`arrest_confirmation`, les champs `capture_gap_*`/`delivery_age_*`/continuité lecteur,
-`telemetry_quality.invalid_source_observations` (attribution, base de bornage, intervalle couvert et
-effet explicite sur le verdict), les bornes source des brackets de gate et la sémantique de troncature de
-`hook_observation`. `groove_entry` conserve ses champs schema-v3 et ajoute le début du roll-out,
-l'altitude relative, la progression inbound, le côté d'approche, l'indice de corridor bâbord et le
-motif d'armement ; `trajectory_deviations[].track_angle_deg` conserve additivement la route sol
-post-roll-out sans entrer dans le grading. `pattern_rendering` ajoute le nombre de branches de circuit, l’index primaire
-compté à partir de zéro, son motif de sélection et le nombre de branches atténuées ; ce diagnostic décrit le
-rendu uniquement et n’affecte jamais le grading. Les ajouts du 13 septembre 2026 (schéma 9,
-portés depuis `astra-review`) sont `hook_state` (état de crosse commandé, latché sur la ligne de
-base en groove finissant 1,5 s avant la première preuve de contact), `arrest_evidence`
-(`dcs_wire` > `hook_transient` > `kinematic` > `unconfirmed`, `none` hors arrestation),
-`arrest_confirmation.deck_kinematics` (confirmation par déplacement relatif au bateau brut :
-`confirmed`, `reason`, référence de contact, début et durée du maintien, vitesse relative minimale,
-`x` au ralentissement) et `wire_estimation.hook_deflection_time_dcs`/`hook_recovered_time_dcs`/
-`correlation_lag_ms` (transitoire de crosse ayant produit l'estimation ; `reason` vaut alors
-`hook_deflection_correlated_with_wire_crossing`, les franchissements sont désormais
-`finite_hook_plane_crossing`). `arrest_confirmation.source` ajoute `hook_transient` et
-`kinematic` ; `cause` ajoute `hook_transient_arrest_without_dcs_wire` et
-`kinematic_arrest_without_wire`. Voir "Gates, outcomes et câble" et "Contrat de
+JSON porte `schema_version: 9`, évolution additive : aucun champ n'est supprimé ni renommé.
+
+- `cause` est l'alias primaire ; `causes` contient primaire/secondaires ; diagnostic possible
+  `event_stream_unavailable`. `grading_availability` vaut `available`, `available_approach_only`,
+  `unavailable_event_outcome` ou `unavailable_technical`.
+- `event_correlation` : état du stream, `outcome_confirmed`, `unavailability_count`/
+  `reconnection_count`.
+- `trajectory_deviations[]` porte `lineup_deviation_m`/`alt_m`/`bank_deg`/`sink_rate_mps` et
+  `track_angle_deg` (route sol, non notée), `datums[]` porte `roll_deg` : contexte, sauf
+  `bank_deg`/`sink_rate_mps` qui alimentent le Cut dédié.
+- `groove_time_secs` : donnée utilisée pour `_OK_` automatique. `groove_entry` : preuve d'entrée en
+  groove. `gate_deviations.*_quality` : bornes source du bracket et `coverage_source`.
+- `wind_heading_deg`/`wind_speed_mps`, `wind_reference_established` et `wind_reference_probes`
+  (réponses brutes `GetWind`, absent sans référence de vent), purement diagnostiques.
+  `wind_reference_probes.low_reading_overridden_by_high` et `wind_reading_is_groove_entry_fallback`
+  (toujours présent) signalent le repli sur la probe haute face à la sentinelle `180°/0,0 m/s`.
+- `telemetry_quality` : `capture_gap_*`, `delivery_age_*`, continuité lecteur et
+  `invalid_source_observations` (attribution, base de bornage, intervalle couvert, effet sur le
+  verdict).
+- `hook_observation` : timeline et troncature ; `hook_state` : état de crosse commandé.
+- `arrest_evidence`, `arrest_confirmation` (dont `deck_kinematics` : `confirmed`, `reason`,
+  référence de contact, début et durée du maintien, vitesse relative minimale, `x` au
+  ralentissement) et `wire_estimation` (`reason`, franchissements `finite_hook_plane_crossing`,
+  `hook_deflection_time_dcs`/`hook_recovered_time_dcs`/`correlation_lag_ms`,
+  `arrest_deceleration_onset_time` absent sans décélération soutenue). Sans brin DCS, `cause` peut
+  valoir `hook_transient_arrest_without_dcs_wire` ou `kinematic_arrest_without_wire`.
+- `pattern_rendering` : nombre de branches de circuit, index primaire compté à partir de zéro, motif
+  de sélection et nombre de branches atténuées ; décrit le rendu, jamais le grading.
+
+Voir "Gates, outcomes et câble" et "Contrat de
 télémétrie" ci-dessus.
 
-Le bloc additif `recovery_case` (27 septembre 2026, absent en `--positions-only`) porte
+Le bloc `recovery_case` (absent en `--positions-only`) porte
 `ordered`, `natops_case`, `night`, `source` (`groove_entry`/`attempt_start`/`none`), les deux
 évaluations complètes `at_attempt_start`/`at_groove_entry` (règle, raisons, entrées inconnues,
 diagnostic NATOPS, hypothèses, conditions dérivées), `flown_approach` (CATOBAR), `mismatch` et
 `diagnostics`. Il n'est lu par aucune règle de notation.
 
-Le bloc additif `grading_config` (20 décembre 2026, toujours présent) porte `schema_version`,
+Le bloc `grading_config` (toujours présent) porte `schema_version`,
 `profile`, `source`, `sha256` et `settings` (l'arbre complet des réglages effectifs, défauts
 compris) : la configuration avec laquelle la passe a été notée. Son absence désigne un rapport
 antérieur, noté avec les valeurs compilées de son binaire.
 
-Les ajouts P0 courants sont `Grading::ApproachOnly`,
-`gate_deviations.*_quality.coverage_source = "continuous_trajectory_bracket"`,
-`grading_availability = "available_approach_only"` et les compteurs
-`event_correlation.unavailability_count`/`reconnection_count`. Ils restent additifs au schema-v3.
-`grading_episodes` ajoute au même schema-v3 l'axe, les temps/durée, la zone et son poids, les
+`grading_episodes` porte, pour chaque épisode, l'axe, les temps/durée, la zone et son poids, les
 gravités brute/corrigée/effective, le pic (instant, zone, valeur brute, erreur normalisée et
 direction/classe), les délais vers l'amélioration durable et AUCUN, le niveau et le nombre de
 samples stabilisés, l'aggravation postérieure, les inversions, la qualité et la justification
 déterministe de correction, `affects_grade` et le diagnostic éventuel d'AoA non fiable.
-Le tableau est vide pour V/STOL. Depuis le 21 septembre 2026, `dcs_grading_parsed` ajoute la
+Le tableau est vide pour V/STOL. `dcs_grading_parsed` porte la
 lecture typée du commentaire DCS contre le glossaire NATOPS (`src/lso_notation.rs` :
 `grade`, `wire`, `deviations[]{symbols, magnitude, suffix, waveoff}`, `ball_call`, `free_text`,
 `unknown[]`) et `lso_notation_measured` les épisodes ayant compté pour la note écrits dans la
 même notation ; les deux sont absents quand il n'y a rien à écrire.
 
-SQLite utilise le vocabulaire snake_case du JSON. L'absence d'un nouveau champ signifie
+SQLite utilise le vocabulaire snake_case du JSON. L'absence d'un champ signifie
 legacy/unknown, jamais favorable. `points_awarded` (`src/db.rs`, booléen) distingue explicitement
 "aucun point attribué" (outcome non éligible) d'un vrai zéro de points — ne pas confondre les deux
 côté API/dashboard.
@@ -1405,7 +1306,7 @@ seul ne valide pas l'objectif des cinq minutes.
 ## CI et sécurité
 
 `.github/workflows/ci.yml` exécute build/test avec `--locked`, Clippy `--locked --all-targets --
--D warnings`, rustfmt, installation épinglée de `cargo-audit 0.21.2 --locked`, puis `cargo audit`.
+-D warnings`, rustfmt, installation épinglée de `cargo-audit 0.22.2 --locked`, puis `cargo audit`.
 Ne jamais modifier silencieusement `.cargo/audit.toml`.
 
 ## Fichiers de contexte associés
@@ -1420,6 +1321,9 @@ Ne jamais modifier silencieusement `.cargo/audit.toml`.
 - [README.md](README.md) : usage utilisateur (installation, options CLI).
 - [VSTOL.md](VSTOL.md) : spécification V/STOL AV-8B/Tarawa.
 
-Le dossier `docs/` ne contient plus de documentation markdown maintenue : son contenu utile a été
-consolidé ici au fil du ménage documentaire (voir [CHANGES.md](CHANGES.md) pour la trace de ce qui a
-été fusionné et retiré).
+Dans `docs/` : [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md) (administration),
+[docs/RUN_OPTIONS_NORMAL_AND_TEST.md](docs/RUN_OPTIONS_NORMAL_AND_TEST.md) (options de lancement),
+[docs/GRADING_REFERENCE.md](docs/GRADING_REFERENCE.md) et
+[docs/HOW_GRADING_WORKS_PLAIN_LANGUAGE.md](docs/HOW_GRADING_WORKS_PLAIN_LANGUAGE.md) (notation),
+[docs/LSO_SHORTHAND_GLOSSARY.md](docs/LSO_SHORTHAND_GLOSSARY.md) (notation LSO). Les documents dont
+le nom porte une date sont des revues, plans ou prototypes valables à cette date.

@@ -18,7 +18,9 @@ since the `0.2.0` tag are listed under Unreleased.
   `docs/GRADING_REFERENCE.md` still said that no automatic rule emits `_OK_` and that lineup is
   rescaled to 100 m near the deck. AGENTS.md also now describes the `WO`, `OWO` and `WO(P)` grades,
   a deck contact after a DCS waveoff call, and that the `WO` point needs complete coverage; its
-  header no longer copies the last commit. No code or grading rule changed.
+  header no longer copies the last commit. Session history was removed from AGENTS.md, and its
+  wire-estimate, arrest-evidence and hook-state text now matches the code (three wire methods, hook
+  transient and deck kinematics confirm an arrest). No code or grading rule changed.
 - The pilot-facing reason of a deviation still open when the pass ends no longer reads
   "correction réelle après le pic, mais tardive ou incomplète": no correction was observed, so it
   now reads "encore présent en fin de passe, sans avoir eu le temps de le corriger"
