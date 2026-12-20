@@ -745,9 +745,9 @@ portes (preuves déjà validées bracket/skew), avec le même pardon anti-bruit 
 (`PERSISTENCE_MIN_CONSECUTIVE_SAMPLES`, 2) sur la trajectoire continue — et (2) le temps de groove
 (`groove_time_secs`) est connu et tombe dans `15,0..=18,0` s (`OK_PERFECT_GROOVE_TIME_MIN_S`/
 `_MAX_S`). Seuil de temps `OFFICIAL` (NAVAIR 00-80T-105 §6.2.4.3, "a 15 - 18 second groove"),
-appliqué identiquement à tous les CATOBAR (F-14/F-18/T-45) malgré la pente différente du T-45,
-faute de référence de vitesse d'approche par type — limite connue, non résolue. Bande d'amplitude
-`PROJECT-DERIVED`, empruntée telle quelle au mod open-source MOOSE `Ops.Airboss`
+appliqué identiquement à tous les CATOBAR (F-14/F-18/T-45, tous à 3,5° de pente dans
+`src/data.rs`), faute de référence de vitesse d'approche par type — limite connue, non résolue.
+Bande d'amplitude `PROJECT-DERIVED`, empruntée telle quelle au mod open-source MOOSE `Ops.Airboss`
 (`AIRBOSS.GLE`/`AIRBOSS.LUE` `_max`/`_min`), même filiation que `GS_SLIGHT_*`/
 `LU_SLIGHT`. Jamais lié au brin (aucun NATOPS ne relie brin et note) ; un touch-and-go plafonne systématiquement un tier sous
 `grade_from_gates`, jamais `_OK_`. `lso.exe cadence-ab` ne rejoue pas la détection de toucher, donc

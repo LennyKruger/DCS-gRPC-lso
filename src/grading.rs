@@ -635,9 +635,9 @@ const OK_PERFECT_LU_ABS_DEG: f64 = 0.5;
 /// `_OK_` groove-time window, seconds. Unlike the amplitude band above, this one **is**
 /// `OFFICIAL`: NAVAIR 00-80T-105 §6.2.4.3 states a standard Case I groove should run "15 - 18
 /// seconds" from wings-level/centered-ball to touchdown. Applied identically to every CATOBAR
-/// type (F-14, F/A-18, T-45) despite the T-45 flying a different glide slope (3.0 deg vs 3.5
-/// deg for the others) that likely implies a different real approach speed and therefore a
-/// different natural groove length — the module has no per-type approach-speed reference to
+/// type (F-14, F/A-18, T-45). They all fly the same 3.5 deg glide slope here
+/// (`AirplaneInfo::glide_slope`), but their approach speeds may differ, and with them the
+/// natural groove length — the module has no per-type approach-speed reference to
 /// adjust for this, so the raw NATOPS window is used unadjusted for every type. A known,
 /// documented limitation (see `tasking-roadmap.md`), not an oversight. Deliberately **not**
 /// coupled to which wire is caught: the historical MOOSE "wire 3 + 15-18.99 s" combination this
