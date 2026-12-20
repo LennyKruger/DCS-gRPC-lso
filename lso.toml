@@ -25,11 +25,70 @@ profile = "default"
 #   false = no benefit of the doubt: it counts as a "poor" correction. On the passes
 #           recorded so far, the only effect is moderate deviations going from (OK) to --.
 benefit_of_doubt_at_touchdown = true
+# Going back and forth around the target: two changes of direction in height or lineup, each
+# bigger than this many degrees, make the correction "poor" (0.1 to 5).
+oscillation_swing_deg = 0.3
+
+[grading.catobar.corrections.deadlines]
+# How many seconds the pilot has, from the worst point of a deviation, to start bringing it back
+# for good. Within the time the correction can be "good", past it it is "average" at best.
+# A longer time is more lenient. Each value is at most the one before it, from 60 down to 0.
+start_s = 3.0      # worst point more than 926 m from the landing point
+middle_s = 2.5     # 926 to 463 m
+in_close_s = 1.5   # 463 to 150 m
+ramp_s = 0.75      # last 150 m
+
+# How big a deviation is. Each table needs small < moderate < gross, from 0.1 to 20 degrees.
+# Below small_deg it does not count at all. A bigger number is more lenient.
+# The dangerous approach (C) and the perfect pass (_OK_) have their own limits at the end of
+# this file, which do not follow these values.
+
+[grading.catobar.glideslope]
+# Too high or too low, in degrees. In the last 100 m these angles become fixed heights:
+# 0.5 = 0.87 m, 1.0 = 1.75 m, 2.5 = 4.4 m.
+small_deg = 0.5
+moderate_deg = 1.0
+gross_deg = 2.5
+
+[grading.catobar.lineup]
+# Left or right of the centerline, in degrees. In the last 150 m these angles become fixed
+# distances: 1.0 = 2.6 m, 2.0 = 5.2 m, 3.0 = 7.9 m.
+small_deg = 1.0
+moderate_deg = 2.0
+gross_deg = 3.0
 
 [grading.catobar.aoa]
+# Too fast or too slow. Small and moderate come from each aircraft's own cockpit indexer and
+# cannot be set here. Gross starts this many degrees outside the on-speed band, held for one
+# second (0.5 to 20).
+gross_deg = 2.0
+
 # How much a wrong angle of attack (too fast or too slow) can cost on its own.
 #   false = like height and lineup: a gross or uncorrected deviation gives -- (compiled
 #           behaviour).
 #   true  = (OK) at worst. It still prevents an OK, and height, lineup and the dangerous
 #           approaches (C) are graded as before.
 cap_at_ok_parentheses = false
+# A too-fast or too-slow spell shorter than this many seconds is reported but not graded, and a
+# gross one shorter than this counts as moderate (0 to 10 each).
+min_duration_s = 1.0
+gross_min_duration_s = 1.0
+# Same as oscillation_swing_deg above, for angle of attack (0.1 to 5).
+oscillation_swing_deg = 1.0
+
+[grading.catobar.cut]
+# The dangerous approach: C, 0 points, whatever happened at the deck. Checked in the last 463 m
+# (1/4 NM). A bigger number is more lenient. Each limit can be moved, not switched off.
+glideslope_low_deg = 2.5   # degrees too low, as a positive number (1.5 to 4)
+sink_rate_mps = 8.0        # descent in m/s, held for 3 samples (6 to 12); normal is 3 to 4
+bank_deg = 30.0            # bank, held for 3 samples (15 to 45)
+
+[grading.catobar.perfect]
+# The perfect pass: _OK_. Only a pass that is already OK without any deviation can get it, so a
+# tolerance wider than small_deg above changes nothing by itself. Degrees go from 0.1 to 1.
+glideslope_high_deg = 0.4
+glideslope_low_deg = 0.3
+lineup_deg = 0.5
+# Seconds from the roll-out to the touchdown (5 to 40). Ignored for a Case III straight-in.
+groove_time_min_s = 15.0
+groove_time_max_s = 18.0

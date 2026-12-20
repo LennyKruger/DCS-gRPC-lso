@@ -145,6 +145,13 @@ settings it was graded with (`grading_config`: profile name and SHA-256 of the e
 settings), and so does `lso.db` (`grading_profile`, `grading_config_sha256`). Restart LSO to
 apply a change.
 
+[tools/reglages-lso.html](tools/reglages-lso.html) (in French) edits these settings in a browser,
+offline: it explains each one, previews its effect on an invented pass and writes the `lso.toml`.
+In Chrome or Edge, link it to the folder that holds `lso.toml`: it then saves the file in place
+and shows whether the running LSO uses these values or must be restarted. It learns this from
+`lso.status.json`, which `lso run` writes beside the settings file (the configuration it loaded,
+its start time and a time refreshed every 10 seconds). Other browsers open and download the file.
+
 Use `lso.exe --help` and `lso.exe run --help` for the complete generated CLI reference.
 With `--no-acmi`, the TacView writer and ACMI-only metadata/unit RPCs are not started; live grading,
 JSON, PNG, SQLite and health diagnostics use the same telemetry path as normal.

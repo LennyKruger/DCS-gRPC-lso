@@ -57,6 +57,45 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- Settings page `tools/reglages-lso.html` (French, one offline file): explains every `lso.toml` key
+  in plain words with drawings that follow the values, compares the built-in and edited rules on an
+  invented Case I pass, opens an existing `lso.toml` and writes a new one. The page uses the dark
+  pilot-guide style and embedded fonts. The page only ever holds values that LSO accepts: sliders
+  and step buttons stop at the range and at the ordered neighbours and say why, and a typed value
+  that does not fit stays in its field until it does, so the drawings, the bench and the download
+  never go away. A file is checked whole before it replaces the settings; opening one (button or
+  drag-and-drop) or resetting everything can be undone. In Chrome and Edge the page links to the
+  LSO folder, saves `lso.toml` in place (the first replacement of a file it did not write keeps a
+  `.bak` copy) and shows whether the running LSO uses the values on screen or has to be restarted.
+  Every line of the written file recalls its built-in value in a comment. The page has no profile
+  name field: one settings file is tuned in place, and an existing `profile` line is kept as it
+  is. The drawings use an F/A-18 traced from NASA's public-domain F-18 HARV three-view and a
+  Nimitz-class deck from the CC0 "Aircraft carrier comparison.svg" on Wikimedia Commons.
+  Tests in `src/config.rs` and `src/grading.rs` check the settings contract, convention table,
+  points and aircraft AoA boundaries.
+- Status file `lso.status.json` (`src/status_file.rs`): `lso run` writes, beside the settings file
+  it read (or beside `lso.exe`), the configuration it loaded, its start time, a time refreshed
+  every 10 s and a stop mark on a clean exit, so that the settings page can tell whether LSO has
+  to be restarted. A write failure is logged once and changes nothing else.
+- Settings for AoA durations and for oscillation (`lso.toml`, defaults unchanged, no grade changes):
+  `grading.catobar.aoa.min_duration_s`, `gross_min_duration_s` (1.0 s) and `oscillation_swing_deg`
+  (1.0 degree), and `grading.catobar.corrections.oscillation_swing_deg` (0.3 degree).
+- Settings for the limits of `C` and `_OK_` (`lso.toml`, defaults unchanged, no grade changes):
+  `grading.catobar.cut` (`glideslope_low_deg`, `sink_rate_mps`, `bank_deg`) and
+  `grading.catobar.perfect` (three amplitudes and the groove-time window). The Cut limits are
+  bounded (1.5-4 degrees, 6-12 m/s, 15-45 degrees) so that a file can move them but not switch
+  them off (`CutLimits`, `PerfectLimits`, `src/grading.rs`).
+- Settings for how fast a correction must come to be good (`lso.toml`,
+  `grading.catobar.corrections.deadlines`, defaults unchanged at 3.0/2.5/1.5/0.75 s, no grade
+  changes): `start_s`, `middle_s`, `in_close_s`, `ramp_s` (`CorrectionDeadlines`,
+  `src/grading.rs`). A deadline longer than that of the zone before it stops LSO at start-up.
+- Settings for how big a deviation is (`lso.toml`, defaults unchanged, no grade changes):
+  `small_deg`, `moderate_deg` and `gross_deg` under `grading.catobar.glideslope` (0.5/1.0/2.5) and
+  `grading.catobar.lineup` (1.0/2.0/3.0), and `grading.catobar.aoa.gross_deg` (2.0). Sizes out of
+  order, out of range or not finite stop LSO at start-up. The Cut and `_OK_` limits and V/STOL do
+  not follow them (`DeviationSizes`, `src/grading.rs`; `CatobarSettings::validate`,
+  `src/config.rs`). The gates-only reason for a lineup past the moderate size now reads "well
+  outside tolerance" instead of "more than double what OK allows".
 - Setting `grading.catobar.aoa.cap_at_ok_parentheses` (`lso.toml`, default `false`, no grade
   changes): when `true`, an angle-of-attack deviation costs at most `(OK)`, so only glideslope,
   lineup or a Cut can give less (`aoa_capped_at_ok_parentheses`, `src/grading.rs`). Switched on,

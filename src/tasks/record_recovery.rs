@@ -549,6 +549,12 @@ fn pilot_notes(track: &crate::track::TrackResult) -> PilotNotes {
             crate::grading::describe_measured_deviations(
                 &track.gate_deviations,
                 &track.trajectory_deviations,
+                // V/STOL reads no setting: it is graded, and described, with compiled values.
+                &if track.carrier_info.is_vstol() {
+                    crate::grading::CatobarGradingPolicy::default()
+                } else {
+                    track.grading_config.catobar_policy()
+                },
             ),
         )
     } else {

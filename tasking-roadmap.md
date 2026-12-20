@@ -144,19 +144,29 @@ corrigés en conséquence.
 
 Le socle est en place : [lso.toml](lso.toml) est lu au démarrage (`--config`, sinon à côté de
 `lso.exe`), chaque passe garde et publie la configuration qui l'a notée, et `grade-ab` compare un
-fichier d'essai aux valeurs compilées. Deux réglages existent : `corrections.benefit_of_doubt_at_touchdown`
-et `aoa.cap_at_ok_parentheses` (éteint par défaut). Ce socle n'a jamais tourné en mission live : vérifier au premier
+fichier d'essai aux valeurs compilées. Les réglages existants sont `corrections.benefit_of_doubt_at_touchdown`,
+`aoa.cap_at_ok_parentheses` (éteint par défaut), les tailles d'écart de pente et de lineup
+(`small_deg`/`moderate_deg`/`gross_deg`), `aoa.gross_deg`, les quatre délais de correction
+(`corrections.deadlines`), les limites du Cut et de `_OK_` (`cut`, `perfect`), les durées minimales
+d'AoA et les amplitudes d'oscillation. Ce socle n'a jamais tourné en mission live : vérifier au premier
 déploiement la ligne de démarrage « grading configuration », le bloc `grading_config` d'un rapport
 et les colonnes `grading_profile`/`grading_config_sha256` de la base.
 
 Reste à faire :
 
-- externaliser, un réglage à la fois, détection de groove, grading CATOBAR/V/STOL, Cut,
-  tendance/correction et, dans des sections avancées, outcomes/estimation de brin ; les leviers
+- externaliser, par petits lots et seulement si un besoin apparaît, détection de groove,
+  grading V/STOL, seuil de tendance et, dans des sections avancées, outcomes/estimation de brin ; les leviers
   qui déplacent le plus de notes sur le corpus local sont la colonne des 150 derniers mètres,
   l'AoA et les écarts encore ouverts au toucher ;
 - garder compilés les invariants de télémétrie, distances de gates, géométries, capacités mémoire,
   isolation et règles de sécurité ;
+- recueillir les retours des pilotes sur la page de réglages
+  ([tools/reglages-lso.html](tools/reglages-lso.html)) ;
+- essayer la page sur le dossier de production dans Chrome ou Edge : relier le dossier, enregistrer,
+  relancer LSO et vérifier que l'état passe de « Relance LSO » à « LSO utilise ces réglages ». Le
+  sélecteur de dossier du navigateur et l'écriture dans un vrai dossier n'ont pas pu être
+  automatisés, et le témoin `lso.status.json` n'a pas tourné avec le script de lancement de
+  production ;
 - refuser, pour chaque nouveau réglage numérique, valeurs non finies et ordres incohérents ;
 - faire accepter à `groove-ab` une configuration dès qu'un réglage de détection de groove existe ;
 - exprimer en secondes les gardes aujourd'hui comptées en échantillons (un écart compte ou se
@@ -175,6 +185,16 @@ Décision ouverte : allumer ou non `cap_at_ok_parentheses` en production. Le com
 DCS ne peut pas trancher : il n'existe qu'au début de l'approche (`X`) et, sur 19 passes humaines
 comparables, il va dans le même sens que LSO 6 fois et dans le sens opposé 7 fois. Un interrupteur
 « petit écart RAMP reste `OK` » a été essayé et écarté pour l'instant : 3 passes changées.
+
+Effet mesuré des tailles d'écart sur les 84 passes humaines (aujourd'hui 1 `OK`, 51 `(OK)`,
+32 `--`) : pente élargie de 20 % → 2/51/31 ; lineup élargi de 20 % → 2/56/26 ; les deux → 3/56/25 ;
+`aoa.gross_deg = 3.0` → 1/60/23 ; les trois → 3/66/15. Délais de correction allongés de moitié ou doublés → 3/52/29 ; sans limite de
+délai → 4/51/29 ; divisés par deux → 1/46/37. Aucune valeur n'est retenue.
+
+Limites du Cut, sur les mêmes sessions humaines (2 `C` aujourd'hui) : pente basse à 2,0° → 4 `C`, à
+1,5° → 8 ; sink rate à 6 m/s → 15 ; gîte à 15° → 2 ; toutes au plus souple → 0. Élargir `_OK_` au
+maximum n'en crée aucun : un écart noté l'exclut avant. Seules 10 des 84 passes humaines ont un
+groove de 15 à 18 s (médiane 20 s, 55 au-dessus de 18 s) : à regarder avant de juger `_OK_`.
 
 ### Calibration du grading et de la géométrie
 

@@ -116,7 +116,7 @@ consecutive samples back inside it. Each episode carries a size, a zone and a co
 | medium | 1.0 to 2.5 deg | 2.0 to 3.0 deg | chevron alone ("fast", "slow") | `X`, moderate |
 | large | 2.5 deg and above | 3.0 deg and above | more than 2.0 deg outside the on-speed band (`aoa_large_error_deg`) | `_X_`, gross |
 
-The glideslope thresholds are the code's (`gs_severity` in `src/grading.rs`, unchanged since the
+The glideslope thresholds are the code's (`DeviationSizes` in `src/grading.rs`, adjustable in `lso.toml`, unchanged since the
 episode grader was introduced); an earlier version of this table said 1.5 deg for gross. Lowering
 it to 1.5 was tried on the 45 recorded passes on 15 September 2026 and moved one grade
 (`docs/RECOVERY_REVIEW_2026-09-15.md`, section 8).

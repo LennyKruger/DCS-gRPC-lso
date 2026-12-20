@@ -13,6 +13,7 @@ mod lso_notation;
 mod metrics;
 mod mission_weather;
 mod recovery_case;
+mod status_file;
 mod tasks;
 mod telemetry;
 #[cfg(test)]
@@ -161,6 +162,20 @@ async fn main() {
         }
     });
 
+    // Only the live recorder tells the settings page what it loaded: a replay or a diagnostic
+    // ends within seconds and grades nothing a pilot will fly next.
+    let status = match &opts.command {
+        Command::Run(_) => status_file::StatusFile::new(
+            config_path.as_deref(),
+            config::exe_dir().as_deref(),
+            config::active(),
+        ),
+        _ => None,
+    };
+    let status_task = status
+        .clone()
+        .map(|status| tokio::spawn(status.keep_alive(shutdown_handle.clone())));
+
     let result = match opts.command {
         Command::Run(opts) => commands::run::execute(*opts, shutdown_handle).await,
         Command::File(opts) => commands::file::execute(opts),
@@ -170,6 +185,15 @@ async fn main() {
         Command::Weather(opts) => commands::weather::execute(opts).await,
         Command::CloudPresets(opts) => commands::cloud_presets::execute(opts),
     };
+    if let Some(task) = status_task {
+        task.abort();
+        let _ = task.await;
+    }
+    if let Some(status) = &status {
+        if let Err(error) = status.write(true).await {
+            tracing::debug!(%error, "cannot mark the status file as stopped");
+        }
+    }
     let failed = if let Err(err) = result {
         tracing::error!(error = %err, error_chain = ?err, "LSO terminated with an error");
         true

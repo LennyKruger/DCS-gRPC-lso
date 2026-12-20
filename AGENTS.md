@@ -76,7 +76,7 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 Branche `dev`, 20 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **449 réussis, 0 échec, 1 ignoré** (446 tests du
+- `cargo test --locked --no-fail-fast` : **464 réussis, 0 échec, 1 ignoré** (461 tests du
   binaire + 3 tests de provenance) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe --config <essai> grade-ab .ignore` avec `benefit_of_doubt_at_touchdown = false` : sur
@@ -323,6 +323,8 @@ Frontières implémentées (fichiers vérifiés présents) :
   "Persistance et atomicité" plus bas.
 - [src/metrics.rs](src/metrics.rs) : instrumentation RPC/stream/queue/IO/rendu — voir
   "Observabilité runtime" plus bas.
+- [src/status_file.rs](src/status_file.rs) : fichier témoin `lso.status.json` de `lso run`, lu
+  par la page de réglages — voir "Fichier de réglages" plus bas.
 - [src/config.rs](src/config.rs) : fichier de réglages optionnel [lso.toml](lso.toml) — voir
   "Fichier de réglages" plus bas.
 - [src/draw.rs](src/draw.rs) : rendu PNG (approche + pattern), déporté en `spawn_blocking`. Le
@@ -861,10 +863,89 @@ Réglages lus (`schema_version = 1`) :
 | `profile` | `default` sans fichier, `unnamed` si le fichier n'en donne pas | nom libre reporté dans les rapports |
 | `grading.catobar.corrections.benefit_of_doubt_at_touchdown` | `true` | `true` : un écart encore ouvert quand la série s'arrête (toucher) garde sa taille mesurée (`CorrectionQuality::Average`, `touchdown_ends_correction_assessment`) ; `false` : il compte comme mal corrigé (`CorrectionQuality::Poor`) |
 | `grading.catobar.aoa.cap_at_ok_parentheses` | `false` | `true` : un épisode AoA que la table de convention met en bande `--` est ramené en bande `(OK)` (gravité effective −1,0, `aoa_capped_at_ok_parentheses`) ; il n'est jamais ramené à `OK`, et pente, lineup et Cut ne changent pas |
+| `grading.catobar.glideslope.small_deg` / `moderate_deg` / `gross_deg` | `0.5` / `1.0` / `2.5` | bandes de taille d'un écart de pente, haut comme bas (`glideslope_sizes`) |
+| `grading.catobar.lineup.small_deg` / `moderate_deg` / `gross_deg` | `1.0` / `2.0` / `3.0` | bandes de taille d'un écart latéral, gauche comme droite (`lineup_sizes`) |
+| `grading.catobar.aoa.gross_deg` | `2.0` | distance à la bande OnSpeed à partir de laquelle l'AoA est « gros » (`aoa_large_error_deg`) ; petit et moyen restent ceux de `aoa_rating` |
+| `grading.catobar.aoa.min_duration_s` | `1.0` | durée minimale d'un épisode AoA pour compter dans la note (`aoa_min_episode_duration_s`) |
+| `grading.catobar.aoa.gross_min_duration_s` | `1.0` | durée minimale d'une suite d'échantillons AoA « gros » ; plus courte, elle compte comme moyenne (`aoa_large_min_duration_s`) |
+| `grading.catobar.aoa.oscillation_swing_deg` | `1.0` | amplitude minimale d'une inversion AoA (`aoa_oscillation_min_swing_deg`) |
+| `grading.catobar.corrections.oscillation_swing_deg` | `0.3` | amplitude minimale d'une inversion de pente ou de lineup, pour la qualité de correction comme pour `_OK_` (`oscillation_min_swing_deg`) |
+| `grading.catobar.corrections.deadlines.start_s` / `middle_s` / `in_close_s` / `ramp_s` | `3.0` / `2.5` / `1.5` / `0.75` | délai maximal, depuis le pic et selon sa zone, de la première amélioration durable d'une correction bonne (`correction_deadlines`) |
+| `grading.catobar.cut.glideslope_low_deg` / `sink_rate_mps` / `bank_deg` | `2.5` / `8.0` / `30.0` | limites du Cut sous 463 m (`CutLimits`) ; la pente s'écrit en positif |
+| `grading.catobar.perfect.glideslope_high_deg` / `glideslope_low_deg` / `lineup_deg` | `0.4` / `0.3` / `0.5` | amplitudes de `_OK_` (`PerfectLimits`) |
+| `grading.catobar.perfect.groove_time_min_s` / `groove_time_max_s` | `15.0` / `18.0` | temps de groove de `_OK_`, sans effet sur un straight-in Case III |
+
+Valeurs refusées au démarrage (`CatobarSettings::validate`), après application des défauts : bandes
+qui ne respectent pas `0,1 <= small < moderate < gross <= 20`, `aoa.gross_deg` hors de `0,5..=20`, durées AoA hors de
+`0..=10 s`, amplitudes d'inversion hors de `0,1..=5°`,
+délais qui ne respectent pas `60 >= start >= middle >= in_close >= ramp >= 0`, valeur non finie. Les bandes valent pour la trajectoire continue, pour le repli sur les seules gates
+(`legacy_gate_only_grade`) et pour le texte `describe_measured_deviations`. Les limites du Cut et de
+`_OK_` sont séparées des bandes. Celles du Cut sont bornées pour pouvoir être déplacées, jamais
+désactivées : pente basse `1,5..=4°`, sink rate `6..=12 m/s`, gîte `15..=45°` ; le nombre
+d'échantillons (3) et la distance (463 m) restent compilés. Bornes de `_OK_` : amplitudes
+`0,1..=1°`, temps `5..=40 s` avec minimum inférieur au maximum. V/STOL garde la limite compilée de
+pente basse.
 
 Tout autre seuil reste compilé. `CatobarGradingPolicy::from_settings` (`src/grading.rs`) part de
 `CONVENTION` et n'applique que ces réglages ; V/STOL ne lit aucun réglage. Le fichier livré
 [lso.toml](lso.toml) vaut exactement les valeurs compilées (test dédié).
+
+### Fichier témoin `lso.status.json`
+
+`lso run` (y compris `--positions-only`) écrit `lso.status.json` dans le dossier du fichier de
+réglages lu, ou à côté de `lso.exe` sans fichier ([src/status_file.rs](src/status_file.rs)). Aucune
+autre commande ne l'écrit. Champs, `schema_version` 1 : `lso_version`, `started_unix_ms`,
+`alive_unix_ms`, `heartbeat_interval_s` (10), `stopped_unix_ms` (présent seulement après un arrêt
+propre), `config_file_name` (nom sans chemin du fichier que LSO lit au démarrage dans ce dossier,
+`lso.toml` par défaut) et `grading_config` (le bloc `EffectiveConfig` des rapports). Une tâche
+tokio séparée le réécrit toutes les 10 s, via un temporaire puis un renommage ; `main` y inscrit
+l'arrêt après la fin de `run`. Un processus tué ne laisse pas de marque d'arrêt : le lecteur le
+tient pour arrêté quand `alive_unix_ms` date de plus de trois intervalles. C'est un état destiné à
+être remplacé, pas un artefact de passe : la règle « un artefact existant n'est jamais remplacé »
+ne le concerne pas. Un échec d'écriture est journalisé une fois (`warn`) et n'arrête ni ne retarde
+rien. LSO ne relit jamais ce fichier. Il ne contient ni chemin, ni UCID, ni nom de pilote.
+
+### Page de réglages
+
+[tools/reglages-lso.html](tools/reglages-lso.html) édite `lso.toml` hors ligne. Le lecteur
+TOML 1.1 est intégré (smol-toml, licence BSD à côté du code). Un fichier est validé en entier avant
+de remplacer les réglages de la page, les clés absentes prenant les valeurs compilées ; un fichier
+refusé laisse la page intacte. La page ne conserve que des valeurs que `CatobarSettings::validate`
+accepte : curseurs et boutons s'arrêtent aux bornes du réglage et à ses voisins ordonnés, avec la
+raison affichée sous le champ, et une saisie hors plage reste dans son champ sans être prise, puis
+est ramenée à la valeur permise la plus proche quand le champ perd le focus. Dessins, banc d'essai
+et aperçu restent ainsi toujours disponibles. Les valeurs compilées (« d'origine ») sont affichées
+à côté de chaque réglage et ne se modifient pas depuis la page.
+
+Dans Chrome et Edge (`showDirectoryPicker`), la page se relie au dossier de LSO : elle y lit le
+fichier nommé par `config_file_name` du témoin, sinon `lso.toml`, et « Enregistrer » l'écrit en
+place. Le premier remplacement d'un fichier que la page n'a pas écrit en garde une copie
+`<nom>.bak`. Le dossier relié est mémorisé par le navigateur (IndexedDB). La page relit le dossier
+toutes les 4 s et affiche l'un de ces états : modifications non enregistrées, fichier refusé,
+enregistré sans témoin, LSO arrêté, LSO utilise ces réglages, ou relancer LSO quand le témoin d'un
+LSO en marche porte d'autres valeurs. La comparaison se fait valeur par valeur avec
+`grading_config.settings`, jamais par l'empreinte. Un fichier modifié hors de la page est relu si
+la page n'a rien de non enregistré. Sans cette fonction du navigateur (Firefox), la page ouvre un
+fichier et le télécharge, sans état de LSO. Ouvrir un fichier, relire le dossier, enregistrer ou
+tout remettre d'origine s'annule depuis le message qui l'annonce ; le navigateur avertit avant de
+fermer une page modifiée.
+
+Le fichier écrit porte les 25 valeurs effectives en tables nommées, chaque ligne suivie de sa
+valeur d'origine en commentaire (`# origine : 0.5`, avec `· modifié` si elle diffère). La page n'a
+pas de champ de nom : `profile` est réécrit tel quel s'il existait dans le fichier lu, sinon omis
+(profil `unnamed`). Les autres commentaires du fichier lu ne sont pas réécrits. Les silhouettes
+sont des tracés intégrés : F/A-18 d'après le plan trois-vues NASA du F-18 HARV (domaine public),
+pont de classe Nimitz d'après « Aircraft carrier comparison.svg » (Wikimedia Commons, CC0), profil
+du navire dessiné aux dimensions de la classe.
+
+Les blocs JSON `schema` et `bench-rules` fournissent les données de l'éditeur et du banc d'essai.
+Les tests de `src/config.rs` comparent les clés, valeurs compilées, plages indépendantes et ordres
+au validateur. Le test de `src/grading.rs` vérifie les cases du barème de convention, les points et
+les frontières d'AoA de chaque avion. Celui de `src/status_file.rs` vérifie que la page lit les
+champs du témoin. Le banc suppose un appontage Case I complet, un vent connu
+et un écart par axe. Le choix « deux zigzags » applique les seuils d'amplitude à un mouvement
+simplifié après le pic. La descente et la gîte supposent au moins trois mesures près du pont. Pour
+mesurer l'effet sur des trajectoires complètes, utiliser `lso.exe --config <fichier> grade-ab <rapports>`.
 
 `EffectiveConfig` porte `schema_version`, `profile`, `source` (`compiled_defaults`/`file`),
 `sha256` et `settings`. `sha256` est le SHA-256 du JSON canonique des réglages effectifs : il ne
@@ -879,6 +960,10 @@ un décompte final des notes changées quand la configuration active note autrem
 compilées ; sinon sa sortie est inchangée. `groove-ab` et `cadence-ab` ne lisent aucun réglage.
 
 Les réglages ont été exercés sur les tests et sur les rapports locaux, jamais en mission live.
+Le témoin a été écrit et rafraîchi par un `lso run` réel sans serveur DCS ; la liaison au dossier,
+l'enregistrement et les états de la page ont été exercés dans Chrome sans interface, avec le
+dossier privé du navigateur à la place du sélecteur de dossier, jamais sur le dossier de
+production.
 
 ## Événements et complétude
 

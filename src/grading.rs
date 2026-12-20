@@ -165,13 +165,32 @@ impl ApproachZone {
             Self::Ramp => "RAMP",
         }
     }
+}
 
-    const fn good_correction_deadline_s(self) -> f64 {
-        match self {
-            Self::Start => 3.0,
-            Self::Middle => 2.5,
-            Self::InClose => 1.5,
-            Self::Ramp => 0.75,
+/// Longest time (seconds) between the peak of a deviation and its first durable improvement for
+/// the correction to be rated good, by the zone of the peak.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CorrectionDeadlines {
+    pub start: f64,
+    pub middle: f64,
+    pub in_close: f64,
+    pub ramp: f64,
+}
+
+impl CorrectionDeadlines {
+    pub const COMPILED: Self = Self {
+        start: 3.0,
+        middle: 2.5,
+        in_close: 1.5,
+        ramp: 0.75,
+    };
+
+    const fn for_zone(&self, zone: ApproachZone) -> f64 {
+        match zone {
+            ApproachZone::Start => self.start,
+            ApproachZone::Middle => self.middle,
+            ApproachZone::InClose => self.in_close,
+            ApproachZone::Ramp => self.ramp,
         }
     }
 }
@@ -243,6 +262,75 @@ pub struct CatobarEvidence<'a> {
     pub aoa_reliable: bool,
     pub groove_time_secs: Option<f64>,
     pub groove_entry_time: Option<f64>,
+}
+
+/// Limits of a dangerous CATOBAR approach (`C`), all checked inside 1/4 NM (`danger_cut_reason`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CutLimits {
+    /// Degrees below the glideslope, positive.
+    pub glideslope_low_deg: f64,
+    pub sink_rate_mps: f64,
+    pub bank_deg: f64,
+}
+
+impl CutLimits {
+    pub const COMPILED: Self = Self {
+        glideslope_low_deg: -GS_CUT_LOW_DEG,
+        sink_rate_mps: SINK_RATE_CUT_MPS,
+        bank_deg: BANK_ANGLE_CUT_DEG,
+    };
+}
+
+/// Tolerances of a perfect pass (`_OK_`), see `OK_PERFECT_*`. They only ever tighten `OK`: a pass
+/// with any graded deviation, trend or oscillation never gets that far.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PerfectLimits {
+    pub glideslope_high_deg: f64,
+    pub glideslope_low_deg: f64,
+    pub lineup_deg: f64,
+    pub groove_time_min_s: f64,
+    pub groove_time_max_s: f64,
+}
+
+impl PerfectLimits {
+    pub const COMPILED: Self = Self {
+        glideslope_high_deg: OK_PERFECT_GS_HIGH_DEG,
+        glideslope_low_deg: OK_PERFECT_GS_LOW_DEG,
+        lineup_deg: OK_PERFECT_LU_ABS_DEG,
+        groove_time_min_s: OK_PERFECT_GROOVE_TIME_MIN_S,
+        groove_time_max_s: OK_PERFECT_GROOVE_TIME_MAX_S,
+    };
+}
+
+/// Where a CATOBAR glideslope or lineup deviation starts to count and how big it is, in degrees,
+/// the same on both sides of the target. Below `small` it is not a deviation at all.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeviationSizes {
+    pub small: f64,
+    pub moderate: f64,
+    pub gross: f64,
+}
+
+impl DeviationSizes {
+    pub const GLIDESLOPE: Self = Self {
+        small: GS_SLIGHT_HIGH,
+        moderate: GS_SIGNIFICANT,
+        gross: 2.5,
+    };
+    pub const LINEUP: Self = Self {
+        small: LU_SLIGHT,
+        moderate: LU_MEDIUM,
+        gross: 3.0,
+    };
+
+    fn severity(&self, value: f64) -> EpisodeSeverity {
+        match value.abs() {
+            v if v < self.small => EpisodeSeverity::None,
+            v if v < self.moderate => EpisodeSeverity::Small,
+            v if v < self.gross => EpisodeSeverity::Medium,
+            _ => EpisodeSeverity::Large,
+        }
+    }
 }
 
 /// Grading-policy switches of the CATOBAR episode grader. `CONVENTION` (also `Default`) is the
@@ -320,6 +408,22 @@ pub struct CatobarGradingPolicy {
     /// pass below `(OK)`. A severity choice, not a measurement one, off in every compiled policy;
     /// set by `grading.catobar.aoa.cap_at_ok_parentheses` in `lso.toml`.
     pub aoa_capped_at_ok_parentheses: bool,
+    /// Sizes of a glideslope and of a lineup deviation. The same in every compiled policy; set by
+    /// `grading.catobar.glideslope` and `grading.catobar.lineup` in `lso.toml`. The Cut and `_OK_`
+    /// limits are separate and do not follow them.
+    pub glideslope_sizes: DeviationSizes,
+    pub lineup_sizes: DeviationSizes,
+    /// How fast a deviation must shrink for its correction to be good. The same in every compiled
+    /// policy; set by `grading.catobar.corrections.deadlines` in `lso.toml`.
+    pub correction_deadlines: CorrectionDeadlines,
+    /// Limits of `C` and of `_OK_`. The same in every compiled policy; set by
+    /// `grading.catobar.cut` and `grading.catobar.perfect` in `lso.toml`, which bounds the Cut
+    /// limits so that a file can move them but not switch them off.
+    pub cut: CutLimits,
+    pub perfect: PerfectLimits,
+    /// Minimum swing (degrees) for a leg of a glideslope or lineup oscillation to count, see
+    /// `OSCILLATION_MIN_SWING_DEG`; `aoa_oscillation_min_swing_deg` is its AoA counterpart.
+    pub oscillation_min_swing_deg: f64,
 }
 
 impl CatobarGradingPolicy {
@@ -331,6 +435,39 @@ impl CatobarGradingPolicy {
                 .corrections
                 .benefit_of_doubt_at_touchdown,
             aoa_capped_at_ok_parentheses: settings.aoa.cap_at_ok_parentheses,
+            aoa_large_error_deg: settings.aoa.gross_deg,
+            aoa_min_episode_duration_s: settings.aoa.min_duration_s,
+            aoa_large_min_duration_s: settings.aoa.gross_min_duration_s,
+            aoa_oscillation_min_swing_deg: settings.aoa.oscillation_swing_deg,
+            oscillation_min_swing_deg: settings.corrections.oscillation_swing_deg,
+            glideslope_sizes: DeviationSizes {
+                small: settings.glideslope.small_deg,
+                moderate: settings.glideslope.moderate_deg,
+                gross: settings.glideslope.gross_deg,
+            },
+            lineup_sizes: DeviationSizes {
+                small: settings.lineup.small_deg,
+                moderate: settings.lineup.moderate_deg,
+                gross: settings.lineup.gross_deg,
+            },
+            correction_deadlines: CorrectionDeadlines {
+                start: settings.corrections.deadlines.start_s,
+                middle: settings.corrections.deadlines.middle_s,
+                in_close: settings.corrections.deadlines.in_close_s,
+                ramp: settings.corrections.deadlines.ramp_s,
+            },
+            cut: CutLimits {
+                glideslope_low_deg: settings.cut.glideslope_low_deg,
+                sink_rate_mps: settings.cut.sink_rate_mps,
+                bank_deg: settings.cut.bank_deg,
+            },
+            perfect: PerfectLimits {
+                glideslope_high_deg: settings.perfect.glideslope_high_deg,
+                glideslope_low_deg: settings.perfect.glideslope_low_deg,
+                lineup_deg: settings.perfect.lineup_deg,
+                groove_time_min_s: settings.perfect.groove_time_min_s,
+                groove_time_max_s: settings.perfect.groove_time_max_s,
+            },
             ..Self::CONVENTION
         }
     }
@@ -346,6 +483,12 @@ impl CatobarGradingPolicy {
         series_ends_at_physical_touchdown: false,
         near_deck_reference_distance_m: 0.0,
         aoa_capped_at_ok_parentheses: false,
+        glideslope_sizes: DeviationSizes::GLIDESLOPE,
+        lineup_sizes: DeviationSizes::LINEUP,
+        correction_deadlines: CorrectionDeadlines::COMPILED,
+        cut: CutLimits::COMPILED,
+        perfect: PerfectLimits::COMPILED,
+        oscillation_min_swing_deg: OSCILLATION_MIN_SWING_DEG,
     };
     pub const PROTOTYPE: Self = Self {
         touchdown_ends_correction_assessment: true,
@@ -358,6 +501,12 @@ impl CatobarGradingPolicy {
         series_ends_at_physical_touchdown: false,
         near_deck_reference_distance_m: 0.0,
         aoa_capped_at_ok_parentheses: false,
+        glideslope_sizes: DeviationSizes::GLIDESLOPE,
+        lineup_sizes: DeviationSizes::LINEUP,
+        correction_deadlines: CorrectionDeadlines::COMPILED,
+        cut: CutLimits::COMPILED,
+        perfect: PerfectLimits::COMPILED,
+        oscillation_min_swing_deg: OSCILLATION_MIN_SWING_DEG,
     };
     /// `PROTOTYPE` plus the LSO convention table, the gross-AoA tier at 2 degrees outside the
     /// band (PROJECT-DERIVED: about two indexer units on the F-14, two and a half on the T-45,
@@ -376,6 +525,12 @@ impl CatobarGradingPolicy {
         series_ends_at_physical_touchdown: true,
         near_deck_reference_distance_m: 100.0,
         aoa_capped_at_ok_parentheses: false,
+        glideslope_sizes: DeviationSizes::GLIDESLOPE,
+        lineup_sizes: DeviationSizes::LINEUP,
+        correction_deadlines: CorrectionDeadlines::COMPILED,
+        cut: CutLimits::COMPILED,
+        perfect: PerfectLimits::COMPILED,
+        oscillation_min_swing_deg: OSCILLATION_MIN_SWING_DEG,
     };
 }
 
@@ -717,7 +872,9 @@ pub fn compute_vstol_final_grade_from_points(
 pub fn describe_measured_deviations(
     gates: &GateDeviations,
     trajectory: &[TrajectoryDeviation],
+    policy: &CatobarGradingPolicy,
 ) -> String {
+    let (gs, lu) = (policy.glideslope_sizes.small, policy.lineup_sizes.small);
     let mut phrases = Vec::new();
     for (label, gate) in [
         ("3/4 NM", &gates.at_three_quarter_nm),
@@ -725,18 +882,18 @@ pub fn describe_measured_deviations(
         ("1/4 NM", &gates.at_quarter_nm),
     ] {
         let Some(g) = gate else { continue };
-        if g.gs_deviation_deg >= GS_SLIGHT_HIGH {
+        if g.gs_deviation_deg >= gs {
             phrases.push(format!(
                 "high on glideslope at {label} ({:+.1}°)",
                 g.gs_deviation_deg
             ));
-        } else if g.gs_deviation_deg <= -GS_SLIGHT_LOW {
+        } else if g.gs_deviation_deg <= -gs {
             phrases.push(format!(
                 "low on glideslope at {label} ({:+.1}°)",
                 g.gs_deviation_deg
             ));
         }
-        if g.lineup_deg.abs() >= LU_SLIGHT {
+        if g.lineup_deg.abs() >= lu {
             let side = if g.lineup_deg > 0.0 { "right" } else { "left" };
             phrases.push(format!(
                 "{side} of centerline at {label} ({:+.1}°)",
@@ -749,8 +906,8 @@ pub fn describe_measured_deviations(
     // operationally relevant one, since it is what a real LSO would have called out loudest.
     if let Some(d) = trajectory.iter().rev().find(|d| {
         d.distance_m <= LATE_WINDOW_DISTANCE_M
-            && (d.gs_deviation_deg.abs() >= LATE_WINDOW_GS_DEG
-                || d.lineup_deg.abs() >= LATE_WINDOW_LU_DEG)
+            && (d.gs_deviation_deg.abs() >= LATE_WINDOW_GS_DEG.max(gs)
+                || d.lineup_deg.abs() >= LATE_WINDOW_LU_DEG.max(lu))
     }) {
         phrases.push(format!(
             "still off in close ({:.0} m out: GS {:+.1}°, lineup {:+.1}°)",
@@ -856,7 +1013,7 @@ pub fn compute_pass_grade_with_reason_and_policy(
         // not turn it into 2.5 points, more than a trap graded `--`. Same three checks, same
         // order, as a trap or a touch-and-go (`danger_cut_reason`).
         Grading::Bolter if gates.all_valid(groove_entry_time) => {
-            match danger_cut_reason(gates, trajectory) {
+            match danger_cut_reason(gates, trajectory, &policy.cut) {
                 Some(reason) => (
                     PassGrade::Cut,
                     format!("{reason} The bolter that followed does not change the Cut."),
@@ -1121,24 +1278,6 @@ fn approach_zone(distance_m: f64) -> ApproachZone {
     }
 }
 
-fn gs_severity(value: f64) -> EpisodeSeverity {
-    match value.abs() {
-        v if v < 0.5 => EpisodeSeverity::None,
-        v if v < 1.0 => EpisodeSeverity::Small,
-        v if v < 2.5 => EpisodeSeverity::Medium,
-        _ => EpisodeSeverity::Large,
-    }
-}
-
-fn lineup_severity(value: f64) -> EpisodeSeverity {
-    match value.abs() {
-        v if v < 1.0 => EpisodeSeverity::None,
-        v if v < 2.0 => EpisodeSeverity::Small,
-        v if v < 3.0 => EpisodeSeverity::Medium,
-        _ => EpisodeSeverity::Large,
-    }
-}
-
 fn aoa_severity(rating: Aoa) -> EpisodeSeverity {
     match rating {
         Aoa::OnSpeed => EpisodeSeverity::None,
@@ -1345,7 +1484,7 @@ fn build_axis_episodes(
                 if axis == GradingAxis::Aoa && policy.aoa_oscillation_min_swing_deg > 0.0 {
                     policy.aoa_oscillation_min_swing_deg
                 } else {
-                    OSCILLATION_MIN_SWING_DEG
+                    policy.oscillation_min_swing_deg
                 };
             let reversals = count_reversals_with_swing(
                 post_peak.iter().map(|sample| sample.normalized_error),
@@ -1468,7 +1607,7 @@ fn build_axis_episodes(
                     "ramp_correction_not_stabilized_before_trajectory_end",
                 )
             } else if first_improvement_s
-                .is_some_and(|elapsed| elapsed <= peak_zone.good_correction_deadline_s())
+                .is_some_and(|elapsed| elapsed <= policy.correction_deadlines.for_zone(peak_zone))
                 && stabilization_samples >= EPISODE_STABLE_SAMPLES
                 && (return_to_none_s.is_some() || stabilized_severity.level() < max_level)
             {
@@ -1583,7 +1722,7 @@ fn classify_catobar_episodes(
                 distance_m: sample.distance_m,
                 value: sample.gs_deviation_deg,
                 normalized_error: error,
-                severity: gs_severity(error),
+                severity: policy.glideslope_sizes.severity(error),
                 classification: if sample.gs_deviation_deg >= 0.0 {
                     "high"
                 } else {
@@ -1605,7 +1744,7 @@ fn classify_catobar_episodes(
                 distance_m: sample.distance_m,
                 value: sample.lineup_deg,
                 normalized_error: error,
-                severity: lineup_severity(error),
+                severity: policy.lineup_sizes.severity(error),
                 classification: if sample.lineup_deg >= 0.0 {
                     "right"
                 } else {
@@ -1745,7 +1884,7 @@ pub(crate) fn grade_from_gates_with_reason_and_policy(
     groove_entry_time: Option<f64>,
     policy: &CatobarGradingPolicy,
 ) -> (PassGrade, String) {
-    if let Some(reason) = danger_cut_reason(gates, trajectory) {
+    if let Some(reason) = danger_cut_reason(gates, trajectory, &policy.cut) {
         return (PassGrade::Cut, reason);
     }
 
@@ -1753,7 +1892,12 @@ pub(crate) fn grade_from_gates_with_reason_and_policy(
     let (tier, reason) = if trajectory.is_empty() {
         // Legacy/offline fallback for schema-v3 reports that contain gates but no continuous
         // samples. Live CASE I CATOBAR tracks always use the episode classifier below.
-        legacy_gate_only_grade(gates, groove_entry_time)
+        legacy_gate_only_grade(
+            gates,
+            groove_entry_time,
+            &policy.glideslope_sizes,
+            &policy.lineup_sizes,
+        )
     } else {
         grade_from_episode_set(&episodes)
     };
@@ -1768,13 +1912,13 @@ pub(crate) fn grade_from_gates_with_reason_and_policy(
     // PROJECT-DERIVED.
     let groove_time_ok = gates.case_iii_straight_in
         || groove_time_secs.is_some_and(|t| {
-            (OK_PERFECT_GROOVE_TIME_MIN_S..=OK_PERFECT_GROOVE_TIME_MAX_S).contains(&t)
+            (policy.perfect.groove_time_min_s..=policy.perfect.groove_time_max_s).contains(&t)
         });
     if tier == PassGrade::Ok
         && episodes.is_empty()
-        && is_amplitude_perfect(gates, trajectory)
+        && is_amplitude_perfect(gates, trajectory, &policy.perfect)
         && trend_worsening_detail(trajectory).is_none()
-        && oscillation_detail(trajectory).is_none()
+        && oscillation_detail(trajectory, policy.oscillation_min_swing_deg).is_none()
         && groove_time_ok
     {
         (
@@ -1802,11 +1946,15 @@ pub(crate) fn grade_from_gates_with_reason_and_policy(
 /// measured exactly at the gate. A sustained excessive sink rate or bank angle in that same zone
 /// (`dangerous_sink_rate_or_bank_reason`) is graded the same way; see its doc comment for why
 /// those thresholds carry no NATOPS-numeric backing, unlike `GS_CUT_LOW_DEG`.
-fn danger_cut_reason(gates: &GateDeviations, trajectory: &[TrajectoryDeviation]) -> Option<String> {
+fn danger_cut_reason(
+    gates: &GateDeviations,
+    trajectory: &[TrajectoryDeviation],
+    cut: &CutLimits,
+) -> Option<String> {
     if let Some(g) = gates
         .at_quarter_nm
         .as_ref()
-        .filter(|g| g.gs_deviation_deg < GS_CUT_LOW_DEG)
+        .filter(|g| g.gs_deviation_deg < -cut.glideslope_low_deg)
     {
         return Some(format!(
             "C: glideslope {:.1}° low at the 1/4 NM gate — dangerously low this close to the ship.",
@@ -1814,19 +1962,22 @@ fn danger_cut_reason(gates: &GateDeviations, trajectory: &[TrajectoryDeviation])
         ));
     }
     if let Some(d) = trajectory.iter().find(|d| {
-        d.distance_m <= crate::track::GATE_QUARTER_NM && d.gs_deviation_deg < GS_CUT_LOW_DEG
+        d.distance_m <= crate::track::GATE_QUARTER_NM
+            && d.gs_deviation_deg < -cut.glideslope_low_deg
     }) {
         return Some(format!(
             "C: glideslope {:.1}° low inside 1/4 NM — dangerously low this close to the ship.",
             d.gs_deviation_deg.abs()
         ));
     }
-    dangerous_sink_rate_or_bank_reason(trajectory)
+    dangerous_sink_rate_or_bank_reason(trajectory, cut)
 }
 
 fn legacy_gate_only_grade(
     gates: &GateDeviations,
     groove_entry_time: Option<f64>,
+    gs: &DeviationSizes,
+    lu: &DeviationSizes,
 ) -> (PassGrade, String) {
     let three_quarter = if gates.three_quarter_counts(groove_entry_time) {
         gates.at_three_quarter_nm.as_ref()
@@ -1851,39 +2002,43 @@ fn legacy_gate_only_grade(
     .into_iter()
     .flatten()
     .fold(0.0_f64, f64::max);
-    if worst_gs_high >= GS_SIGNIFICANT {
+    if worst_gs_high >= gs.moderate {
         (
             PassGrade::NoGrade,
             format!("--: glideslope {worst_gs_high:.1}° high — well outside tolerance."),
         )
-    } else if worst_gs_low >= GS_SIGNIFICANT {
+    } else if worst_gs_low >= gs.moderate {
         (
             PassGrade::NoGrade,
             format!("--: glideslope {worst_gs_low:.1}° low — well outside tolerance."),
         )
-    } else if worst_lu >= LU_MEDIUM {
+    } else if worst_lu >= lu.moderate {
         (
             PassGrade::NoGrade,
-            format!("--: lineup off by {worst_lu:.1}° — more than double what OK allows."),
+            format!("--: lineup off by {worst_lu:.1}° — well outside tolerance."),
         )
-    } else if worst_gs_high >= GS_SLIGHT_HIGH {
+    } else if worst_gs_high >= gs.small {
         (
             PassGrade::OkParentheses,
             format!(
-                "(OK): drifted {worst_gs_high:.1}° high on glideslope — OK needs better than {GS_SLIGHT_HIGH:.1}°."
+                "(OK): drifted {worst_gs_high:.1}° high on glideslope — OK needs better than {:.1}°.", gs.small
             ),
         )
-    } else if worst_gs_low >= GS_SLIGHT_LOW {
+    } else if worst_gs_low >= gs.small {
         (
             PassGrade::OkParentheses,
             format!(
-                "(OK): drifted {worst_gs_low:.1}° low on glideslope — OK needs better than {GS_SLIGHT_LOW:.1}°."
+                "(OK): drifted {worst_gs_low:.1}° low on glideslope — OK needs better than {:.1}°.",
+                gs.small
             ),
         )
-    } else if worst_lu >= LU_SLIGHT {
+    } else if worst_lu >= lu.small {
         (
             PassGrade::OkParentheses,
-            format!("(OK): lineup off by {worst_lu:.1}° — OK needs better than {LU_SLIGHT:.1}°."),
+            format!(
+                "(OK): lineup off by {worst_lu:.1}° — OK needs better than {:.1}°.",
+                lu.small
+            ),
         )
     } else {
         (
@@ -1966,12 +2121,16 @@ fn episode_reason(grade: PassGrade, episode: &GradingEpisode) -> String {
 /// noise-pardon as everywhere else in this module (`PERSISTENCE_MIN_CONSECUTIVE_SAMPLES`): one
 /// isolated, non-repeating frame outside the band does not by itself deny `_OK_`, since a real
 /// perfect pass should not be punished for a single unrelated telemetry hiccup.
-fn is_amplitude_perfect(gates: &GateDeviations, trajectory: &[TrajectoryDeviation]) -> bool {
+fn is_amplitude_perfect(
+    gates: &GateDeviations,
+    trajectory: &[TrajectoryDeviation],
+    limits: &PerfectLimits,
+) -> bool {
     let gate_within_band = |gate: &Option<crate::track::GateDatum>| match gate {
         Some(g) => {
-            g.gs_deviation_deg <= OK_PERFECT_GS_HIGH_DEG
-                && g.gs_deviation_deg >= -OK_PERFECT_GS_LOW_DEG
-                && g.lineup_deg.abs() <= OK_PERFECT_LU_ABS_DEG
+            g.gs_deviation_deg <= limits.glideslope_high_deg
+                && g.gs_deviation_deg >= -limits.glideslope_low_deg
+                && g.lineup_deg.abs() <= limits.lineup_deg
         }
         None => true,
     };
@@ -1985,9 +2144,9 @@ fn is_amplitude_perfect(gates: &GateDeviations, trajectory: &[TrajectoryDeviatio
     let elevated: Vec<bool> = trajectory
         .iter()
         .map(|d| {
-            d.gs_deviation_deg > OK_PERFECT_GS_HIGH_DEG
-                || d.gs_deviation_deg < -OK_PERFECT_GS_LOW_DEG
-                || d.lineup_deg.abs() > OK_PERFECT_LU_ABS_DEG
+            d.gs_deviation_deg > limits.glideslope_high_deg
+                || d.gs_deviation_deg < -limits.glideslope_low_deg
+                || d.lineup_deg.abs() > limits.lineup_deg
         })
         .collect();
     !persistent_mask(&elevated, PERSISTENCE_MIN_CONSECUTIVE_SAMPLES)
@@ -2059,14 +2218,17 @@ fn persistent_mask(elevated: &[bool], min_run: usize) -> Vec<bool> {
 /// reason quoting the peak value within the persisting run when tripped -- used by
 /// `grade_from_gates_with_reason`. Checks sink rate before bank, matching the order the original
 /// boolean OR evaluated them in.
-fn dangerous_sink_rate_or_bank_reason(trajectory: &[TrajectoryDeviation]) -> Option<String> {
+fn dangerous_sink_rate_or_bank_reason(
+    trajectory: &[TrajectoryDeviation],
+    cut: &CutLimits,
+) -> Option<String> {
     let near_ramp: Vec<&TrajectoryDeviation> = trajectory
         .iter()
         .filter(|d| d.distance_m <= crate::track::GATE_QUARTER_NM)
         .collect();
     let sink_elevated: Vec<bool> = near_ramp
         .iter()
-        .map(|d| d.sink_rate_mps >= SINK_RATE_CUT_MPS)
+        .map(|d| d.sink_rate_mps >= cut.sink_rate_mps)
         .collect();
     let sink_keep = persistent_mask(&sink_elevated, DANGER_CUT_MIN_CONSECUTIVE_SAMPLES);
     if let Some(peak) = near_ramp
@@ -2085,7 +2247,7 @@ fn dangerous_sink_rate_or_bank_reason(trajectory: &[TrajectoryDeviation]) -> Opt
 
     let bank_elevated: Vec<bool> = near_ramp
         .iter()
-        .map(|d| d.bank_deg.abs() >= BANK_ANGLE_CUT_DEG)
+        .map(|d| d.bank_deg.abs() >= cut.bank_deg)
         .collect();
     let bank_keep = persistent_mask(&bank_elevated, DANGER_CUT_MIN_CONSECUTIVE_SAMPLES);
     if let Some(peak) = near_ramp
@@ -2114,17 +2276,22 @@ fn dangerous_sink_rate_or_bank_reason(trajectory: &[TrajectoryDeviation]) -> Opt
 /// Returns which axis oscillated and how many reversals it made, if any -- used to build a
 /// plain-language reason (see `grade_from_gates_with_reason`). Checks GS before lineup, matching
 /// the order the original boolean OR evaluated them in.
-fn oscillation_detail(trajectory: &[TrajectoryDeviation]) -> Option<(&'static str, usize)> {
+fn oscillation_detail(
+    trajectory: &[TrajectoryDeviation],
+    min_swing_deg: f64,
+) -> Option<(&'static str, usize)> {
     let reference_time = trajectory.last()?.timestamp_dcs;
     let window: Vec<&TrajectoryDeviation> = trajectory
         .iter()
         .filter(|d| d.timestamp_dcs >= reference_time - OSCILLATION_WINDOW_S)
         .collect();
-    let gs_reversals = count_reversals(window.iter().map(|d| d.gs_deviation_deg));
+    let gs_reversals =
+        count_reversals_with_swing(window.iter().map(|d| d.gs_deviation_deg), min_swing_deg);
     if gs_reversals >= OSCILLATION_MIN_REVERSALS {
         return Some(("glideslope", gs_reversals));
     }
-    let lu_reversals = count_reversals(window.iter().map(|d| d.lineup_deg));
+    let lu_reversals =
+        count_reversals_with_swing(window.iter().map(|d| d.lineup_deg), min_swing_deg);
     if lu_reversals >= OSCILLATION_MIN_REVERSALS {
         return Some(("lineup", lu_reversals));
     }
@@ -2135,6 +2302,7 @@ fn oscillation_detail(trajectory: &[TrajectoryDeviation]) -> Option<(&'static st
 /// `OSCILLATION_MIN_SWING_DEG` (telemetry/aim-point noise never counts as a leg). The reference
 /// point only advances on a significant move, so a run of sub-threshold jitter around the same
 /// spot cannot mask a real swing by repeatedly resetting the baseline.
+#[cfg(test)]
 fn count_reversals(values: impl Iterator<Item = f64>) -> usize {
     count_reversals_with_swing(values, OSCILLATION_MIN_SWING_DEG)
 }
@@ -2174,6 +2342,84 @@ fn count_reversals_with_swing(values: impl Iterator<Item = f64>, min_swing_deg: 
 mod tests {
     use super::*;
     use crate::track::{GateCaptureMethod, GateDatum, GateDeviations, GateQuality, GateStatus};
+
+    #[test]
+    fn settings_bench_uses_the_convention_table_points_and_aircraft_bands() {
+        let page = include_str!("../tools/reglages-lso.html");
+        let (_, block) = page
+            .split_once(r#"<script type="application/json" id="bench-rules">"#)
+            .unwrap();
+        let rules: serde_json::Value =
+            serde_json::from_str(block.split_once("</script>").unwrap().0).unwrap();
+        for (zone, table) in [
+            (ApproachZone::Start, "early"),
+            (ApproachZone::Middle, "early"),
+            (ApproachZone::InClose, "late"),
+            (ApproachZone::Ramp, "late"),
+        ] {
+            for (i, size) in [
+                EpisodeSeverity::Small,
+                EpisodeSeverity::Medium,
+                EpisodeSeverity::Large,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                for (j, correction) in [
+                    CorrectionQuality::Good,
+                    CorrectionQuality::Average,
+                    CorrectionQuality::Poor,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let score = convention_effective_severity(size, correction, zone, true);
+                    let band = if score < 1.5 {
+                        0
+                    } else if score < 3.0 {
+                        1
+                    } else {
+                        2
+                    };
+                    assert_eq!(rules[table][i][j], band, "{zone:?} {size:?} {correction:?}");
+                }
+            }
+        }
+        for grade in [
+            PassGrade::Perfect,
+            PassGrade::Ok,
+            PassGrade::OkParentheses,
+            PassGrade::NoGrade,
+            PassGrade::Cut,
+        ] {
+            assert_eq!(rules["points"][grade.label()].as_f64(), grade.points());
+        }
+        for (label, ty) in [
+            ("F-14", "F-14A-135-GR"),
+            ("F-14", "F-14B"),
+            ("F-14", "F-14B(U)"),
+            ("T-45", "T-45"),
+            ("F/A-18C", "FA-18C_hornet"),
+        ] {
+            let rate = AirplaneInfo::by_type(ty).unwrap().aoa_rating;
+            for (i, (below, at, above)) in [
+                (Aoa::Fast, Aoa::Fast, Aoa::SlightlyFast),
+                (Aoa::SlightlyFast, Aoa::SlightlyFast, Aoa::OnSpeed),
+                (Aoa::OnSpeed, Aoa::SlightlySlow, Aoa::SlightlySlow),
+                (Aoa::SlightlySlow, Aoa::Slow, Aoa::Slow),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let edge = rules["planes"][label][i].as_f64().unwrap();
+                assert_eq!(
+                    (rate(edge - 0.000001), rate(edge), rate(edge + 0.000001)),
+                    (below, at, above),
+                    "{ty} at {edge}"
+                );
+            }
+        }
+    }
 
     /// Build a `GateDeviations` from degree values (the unit used for grading).
     /// Foot values are set to 0.0 as they are not used in grading logic.
@@ -3387,14 +3633,18 @@ mod tests {
     fn describe_measured_deviations_is_empty_when_every_gate_and_trajectory_sample_is_clean() {
         let gates = gates_deg(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         let trajectory = [trajectory_point(200.0, 0.1, 0.1)];
-        assert_eq!(describe_measured_deviations(&gates, &trajectory), "");
+        assert_eq!(
+            describe_measured_deviations(&gates, &trajectory, &CatobarGradingPolicy::default()),
+            ""
+        );
     }
 
     #[test]
     fn describe_measured_deviations_reports_high_and_left_by_side() {
         // GS_SLIGHT_HIGH/LOW = 0.5, LU_SLIGHT = 1.0.
         let gates = gates_deg(0.7, -1.5, 0.0, 0.0, -0.6, 0.0);
-        let description = describe_measured_deviations(&gates, &[]);
+        let description =
+            describe_measured_deviations(&gates, &[], &CatobarGradingPolicy::default());
         assert!(
             description.starts_with("High on glideslope at 3/4 NM (+0.7°)"),
             "{description}"
@@ -3412,7 +3662,8 @@ mod tests {
     #[test]
     fn describe_measured_deviations_reports_right_of_centerline() {
         let gates = gates_deg(0.0, 1.4, 0.0, 0.0, 0.0, 0.0);
-        let description = describe_measured_deviations(&gates, &[]);
+        let description =
+            describe_measured_deviations(&gates, &[], &CatobarGradingPolicy::default());
         assert_eq!(description, "Right of centerline at 3/4 NM (+1.4°)");
     }
 
@@ -3424,7 +3675,8 @@ mod tests {
             trajectory_point(200.0, 0.0, 0.0),
             trajectory_point(100.0, 0.0, 1.8),
         ];
-        let description = describe_measured_deviations(&gates, &trajectory);
+        let description =
+            describe_measured_deviations(&gates, &trajectory, &CatobarGradingPolicy::default());
         assert_eq!(
             description,
             "Still off in close (100 m out: GS +0.0°, lineup +1.8°)"
@@ -3501,10 +3753,7 @@ mod tests {
         let g = gates_deg(0.0, 0.0, 0.0, 2.3, 0.0, 0.0);
         let (grade, reason) = grade_from_gates_with_reason(&g, &[], None, None);
         assert_eq!(grade, PassGrade::NoGrade);
-        assert_eq!(
-            reason,
-            "--: lineup off by 2.3° — more than double what OK allows."
-        );
+        assert_eq!(reason, "--: lineup off by 2.3° — well outside tolerance.");
     }
 
     #[test]
@@ -3695,7 +3944,7 @@ mod tests {
         for (distance, zone, effective) in cases {
             let samples = observations(
                 &[(0.0, distance, 0.6), (1.0, distance - 1.0, 0.6)],
-                gs_severity,
+                |value| DeviationSizes::GLIDESLOPE.severity(value),
             );
             let episodes = build_axis_episodes(
                 GradingAxis::Glideslope,
@@ -3719,7 +3968,7 @@ mod tests {
                 (1.0, 1_100.0, 0.2),
                 (1.5, 1_050.0, 0.1),
             ],
-            gs_severity,
+            |value| DeviationSizes::GLIDESLOPE.severity(value),
         );
         let average = observations(
             &[
@@ -3728,7 +3977,7 @@ mod tests {
                 (4.0, 1_050.0, 0.2),
                 (5.0, 1_000.0, 0.1),
             ],
-            gs_severity,
+            |value| DeviationSizes::GLIDESLOPE.severity(value),
         );
         let poor = observations(
             &[
@@ -3736,7 +3985,7 @@ mod tests {
                 (1.0, 1_100.0, 1.2),
                 (2.0, 1_000.0, 1.2),
             ],
-            gs_severity,
+            |value| DeviationSizes::GLIDESLOPE.severity(value),
         );
         let episode = |samples: &[AxisObservation]| {
             build_axis_episodes(
@@ -3768,8 +4017,12 @@ mod tests {
     #[test]
     fn stagnation_aggravation_and_oscillation_are_poor_corrections() {
         let cases = [
-            observations(&[(0.0, 1_200.0, 0.6), (1.0, 1_100.0, 0.6)], gs_severity),
-            observations(&[(0.0, 1_200.0, 0.6), (1.0, 1_100.0, 1.2)], gs_severity),
+            observations(&[(0.0, 1_200.0, 0.6), (1.0, 1_100.0, 0.6)], |value| {
+                DeviationSizes::GLIDESLOPE.severity(value)
+            }),
+            observations(&[(0.0, 1_200.0, 0.6), (1.0, 1_100.0, 1.2)], |value| {
+                DeviationSizes::GLIDESLOPE.severity(value)
+            }),
             observations(
                 &[
                     (0.0, 1_200.0, 0.6),
@@ -3777,7 +4030,7 @@ mod tests {
                     (2.0, 1_000.0, 0.6),
                     (3.0, 950.0, -0.6),
                 ],
-                gs_severity,
+                |value| DeviationSizes::GLIDESLOPE.severity(value),
             ),
         ];
         for samples in cases {
@@ -3795,7 +4048,9 @@ mod tests {
 
     #[test]
     fn isolated_noise_is_ignored_and_multiple_axes_are_not_summed() {
-        let isolated = observations(&[(0.0, 1_200.0, 1.2)], gs_severity);
+        let isolated = observations(&[(0.0, 1_200.0, 1.2)], |value| {
+            DeviationSizes::GLIDESLOPE.severity(value)
+        });
         assert!(build_axis_episodes(
             GradingAxis::Glideslope,
             &isolated,
@@ -3805,8 +4060,12 @@ mod tests {
         )
         .is_empty());
 
-        let gs = observations(&[(0.0, 1_200.0, 0.6), (1.0, 1_100.0, 0.6)], gs_severity);
-        let lu = observations(&[(0.0, 1_200.0, 1.2), (1.0, 1_100.0, 1.2)], lineup_severity);
+        let gs = observations(&[(0.0, 1_200.0, 0.6), (1.0, 1_100.0, 0.6)], |value| {
+            DeviationSizes::GLIDESLOPE.severity(value)
+        });
+        let lu = observations(&[(0.0, 1_200.0, 1.2), (1.0, 1_100.0, 1.2)], |value| {
+            DeviationSizes::LINEUP.severity(value)
+        });
         let mut episodes = build_axis_episodes(
             GradingAxis::Glideslope,
             &gs,
@@ -3971,6 +4230,154 @@ mod tests {
         // A real hunt of 1.5 deg each way still counts.
         let hunt = [1.0, 2.5, 1.0, 2.5, 1.0];
         assert!(count_reversals_with_swing(hunt.iter().copied(), 1.0) >= OSCILLATION_MIN_REVERSALS);
+    }
+
+    #[test]
+    fn configured_sizes_grade_the_trajectory_and_the_gates_only_fallback_alike() {
+        let wide = CatobarGradingPolicy {
+            glideslope_sizes: DeviationSizes {
+                small: 0.7,
+                moderate: 1.4,
+                gross: 3.0,
+            },
+            lineup_sizes: DeviationSizes {
+                small: 1.5,
+                moderate: 2.5,
+                gross: 4.0,
+            },
+            ..CatobarGradingPolicy::default()
+        };
+        let grade = |gs: f64, lu: f64, continuous: bool, policy: &CatobarGradingPolicy| {
+            let gates = gates_deg(gs, lu, gs, lu, gs, lu);
+            let trajectory = [
+                trajectory_point(110.0, gs, lu),
+                trajectory_point(105.0, gs, lu),
+            ];
+            let trajectory = if continuous { &trajectory[..] } else { &[] };
+            grade_from_gates_with_reason_and_policy(&gates, trajectory, None, None, policy).0
+        };
+        for continuous in [true, false] {
+            for (gs, lu) in [(0.6, 0.0), (-0.6, 0.0), (0.0, 1.2), (0.0, -1.2)] {
+                assert_eq!(
+                    grade(gs, lu, continuous, &CatobarGradingPolicy::default()),
+                    PassGrade::OkParentheses,
+                    "{gs} {lu} {continuous}"
+                );
+                assert_eq!(
+                    grade(gs, lu, continuous, &wide),
+                    PassGrade::Ok,
+                    "{gs} {lu} {continuous}"
+                );
+            }
+        }
+        // The Cut limit does not follow the sizes.
+        assert_eq!(grade(-2.6, 0.0, true, &wide), PassGrade::Cut);
+        assert_eq!(grade(-2.6, 0.0, false, &wide), PassGrade::Cut);
+    }
+
+    #[test]
+    fn a_longer_deadline_turns_a_late_correction_into_a_good_one() {
+        // Moderately high for one second at the ramp, then back on glideslope and steady: too
+        // late for the compiled 0.75 s, in time for 1.5 s.
+        let trajectory = [
+            (0.0, 140.0, 1.3),
+            (0.5, 125.0, 1.2),
+            (1.0, 110.0, 0.1),
+            (1.1, 108.0, 0.1),
+            (1.2, 106.0, 0.1),
+        ]
+        .map(|(time, distance, gs)| trajectory_point_at(time, distance, gs, 0.0));
+        let correction_under = |ramp: f64| {
+            let policy = CatobarGradingPolicy {
+                correction_deadlines: CorrectionDeadlines {
+                    ramp,
+                    ..CorrectionDeadlines::COMPILED
+                },
+                ..CatobarGradingPolicy::default()
+            };
+            classify_catobar_episodes(&trajectory, &[], None, false, &policy)[0].correction
+        };
+        assert_eq!(correction_under(0.75), CorrectionQuality::Average);
+        assert_eq!(correction_under(1.5), CorrectionQuality::Good);
+    }
+
+    #[test]
+    fn configured_cut_and_perfect_limits_decide_the_grade() {
+        let default = CatobarGradingPolicy::default();
+        let grade = |gs: f64, sink: f64, bank: f64, policy: &CatobarGradingPolicy| {
+            let gates = gates_deg(0.0, 0.0, 0.0, 0.0, gs, 0.0);
+            let trajectory = [300.0, 290.0, 280.0, 270.0].map(|x| TrajectoryDeviation {
+                sink_rate_mps: sink,
+                bank_deg: bank,
+                ..trajectory_point(x, gs, 0.0)
+            });
+            grade_from_gates_with_reason_and_policy(
+                &gates,
+                &trajectory,
+                Some(19.0),
+                Some(0.0),
+                policy,
+            )
+            .0
+        };
+        let cut = |limits: CutLimits| CatobarGradingPolicy {
+            cut: limits,
+            ..default
+        };
+        let compiled = CutLimits::COMPILED;
+        for (gs, sink, bank, strict) in [
+            (
+                -2.2,
+                4.0,
+                0.0,
+                CutLimits {
+                    glideslope_low_deg: 2.0,
+                    ..compiled
+                },
+            ),
+            (
+                0.0,
+                7.0,
+                0.0,
+                CutLimits {
+                    sink_rate_mps: 6.0,
+                    ..compiled
+                },
+            ),
+            (
+                0.0,
+                4.0,
+                25.0,
+                CutLimits {
+                    bank_deg: 20.0,
+                    ..compiled
+                },
+            ),
+        ] {
+            assert_ne!(grade(gs, sink, bank, &default), PassGrade::Cut);
+            assert_eq!(grade(gs, sink, bank, &cut(strict)), PassGrade::Cut);
+        }
+        // A clean pass with a 19 s groove misses `_OK_` on time alone.
+        assert_eq!(grade(0.0, 4.0, 0.0, &default), PassGrade::Ok);
+        let longer = CatobarGradingPolicy {
+            perfect: PerfectLimits {
+                groove_time_max_s: 20.0,
+                ..PerfectLimits::COMPILED
+            },
+            ..default
+        };
+        assert_eq!(grade(0.0, 4.0, 0.0, &longer), PassGrade::Perfect);
+        // Wider amplitudes let a slightly high pass through, on the high side only.
+        let wider = CatobarGradingPolicy {
+            perfect: PerfectLimits {
+                glideslope_high_deg: 0.48,
+                ..longer.perfect
+            },
+            ..default
+        };
+        assert_eq!(grade(0.45, 4.0, 0.0, &longer), PassGrade::Ok);
+        assert_eq!(grade(0.45, 4.0, 0.0, &wider), PassGrade::Perfect);
+        assert_eq!(grade(-0.45, 4.0, 0.0, &wider), PassGrade::Ok);
     }
 
     #[test]
@@ -4413,7 +4820,9 @@ mod tests {
 
     #[test]
     fn episode_json_is_additive_and_auditable() {
-        let samples = observations(&[(0.0, 700.0, 1.2), (0.1, 690.0, 1.2)], gs_severity);
+        let samples = observations(&[(0.0, 700.0, 1.2), (0.1, 690.0, 1.2)], |value| {
+            DeviationSizes::GLIDESLOPE.severity(value)
+        });
         let episode = build_axis_episodes(
             GradingAxis::Glideslope,
             &samples,
@@ -4446,7 +4855,7 @@ mod tests {
                 (1.5, 1_050.0, 0.2),
                 (2.0, 1_000.0, 0.1),
             ],
-            gs_severity,
+            |value| DeviationSizes::GLIDESLOPE.severity(value),
         );
         let episode = build_axis_episodes(
             GradingAxis::Glideslope,
@@ -4471,7 +4880,7 @@ mod tests {
                     (deadline, distance - 1.0, 0.8),
                     (deadline + 0.1, distance - 2.0, 0.8),
                 ],
-                gs_severity,
+                |value| DeviationSizes::GLIDESLOPE.severity(value),
             );
             assert_eq!(
                 build_axis_episodes(
@@ -4490,7 +4899,7 @@ mod tests {
                     (deadline + 0.01, distance - 1.0, 0.8),
                     (deadline + 0.11, distance - 2.0, 0.8),
                 ],
-                gs_severity,
+                |value| DeviationSizes::GLIDESLOPE.severity(value),
             );
             assert_eq!(
                 build_axis_episodes(
@@ -4510,7 +4919,7 @@ mod tests {
     fn peak_zone_not_later_completion_zone_sets_weight_but_later_higher_peak_replaces_it() {
         let corrected_across_zone = observations(
             &[(0.0, 500.0, 1.2), (0.5, 450.0, 0.8), (1.0, 400.0, 0.8)],
-            gs_severity,
+            |value| DeviationSizes::GLIDESLOPE.severity(value),
         );
         let episode = build_axis_episodes(
             GradingAxis::Glideslope,
@@ -4525,7 +4934,7 @@ mod tests {
 
         let later_peak = observations(
             &[(0.0, 500.0, 1.2), (0.5, 400.0, 1.8), (1.0, 350.0, 0.8)],
-            gs_severity,
+            |value| DeviationSizes::GLIDESLOPE.severity(value),
         );
         assert_eq!(
             build_axis_episodes(
@@ -4544,7 +4953,7 @@ mod tests {
     fn isolated_reversal_is_average_but_two_significant_reversals_are_poor() {
         let one = observations(
             &[(0.0, 700.0, 1.4), (0.5, 650.0, 0.8), (1.0, 600.0, 1.2)],
-            gs_severity,
+            |value| DeviationSizes::GLIDESLOPE.severity(value),
         );
         assert_eq!(
             build_axis_episodes(
@@ -4564,7 +4973,7 @@ mod tests {
                 (1.0, 600.0, 1.2),
                 (1.5, 550.0, 0.8),
             ],
-            gs_severity,
+            |value| DeviationSizes::GLIDESLOPE.severity(value),
         );
         let episode = &build_axis_episodes(
             GradingAxis::Glideslope,
@@ -4579,7 +4988,9 @@ mod tests {
 
     #[test]
     fn ramp_requires_post_peak_stabilization_before_the_trajectory_ends() {
-        let insufficient = observations(&[(0.0, 100.0, 1.2), (0.5, 80.0, 0.8)], gs_severity);
+        let insufficient = observations(&[(0.0, 100.0, 1.2), (0.5, 80.0, 0.8)], |value| {
+            DeviationSizes::GLIDESLOPE.severity(value)
+        });
         assert_eq!(
             build_axis_episodes(
                 GradingAxis::Glideslope,
@@ -4593,7 +5004,7 @@ mod tests {
         );
         let complete = observations(
             &[(0.0, 100.0, 1.2), (0.5, 80.0, 0.8), (0.6, 70.0, 0.8)],
-            gs_severity,
+            |value| DeviationSizes::GLIDESLOPE.severity(value),
         );
         assert_eq!(
             build_axis_episodes(

@@ -584,6 +584,28 @@ ou un écart moyen mal corrigé, peut donner `--` à lui seul. Sur `true`, l'AoA
 descendre sous `(OK)` : elle empêche toujours d'avoir `OK`, mais seuls la hauteur, l'alignement ou
 une approche dangereuse peuvent coûter plus.
 
+Le fichier permet aussi de choisir à partir de quand un écart est **petit, moyen ou gros**
+(`small_deg`, `moderate_deg`, `gross_deg`), séparément pour la hauteur et pour l'alignement, et à
+partir de quand une vitesse est très mauvaise (`gross_deg` de l'AoA). Il fixe enfin le temps laissé
+au pilote pour bien corriger dans chaque zone (`start_s`, `middle_s`, `in_close_s`, `ramp_s`). Plus le nombre est grand, plus
+la notation est indulgente.
+
+Les limites de l'approche dangereuse (`C`) et de la passe parfaite (`_OK_`) ont leurs propres
+réglages, qui ne suivent pas les précédents. Celles du `C` ne peuvent bouger que dans une plage
+raisonnable : on peut les rendre plus ou moins sévères, jamais les supprimer.
+
+Les derniers réglages servent à ignorer les petits défauts sans importance : une mauvaise vitesse
+trop brève, ou des zigzags trop petits.
+
+Pour changer tout cela sans écrire dans le fichier à la main, ouvre la page
+[tools/reglages-lso.html](tools/reglages-lso.html) dans un navigateur. Elle explique chaque réglage
+avec un dessin et rappelle toujours sa valeur d'origine. Le banc d'essai compare les deux notes
+sur un simple appontage inventé en Case I. Dans Chrome ou Edge, relie la page au dossier de LSO :
+elle lit ton `lso.toml`, l'enregistre à sa place, et t'indique si LSO utilise déjà ces réglages ou
+s'il faut le relancer, car LSO ne lit le fichier qu'à son démarrage. Dans un autre navigateur,
+télécharge le fichier et pose-le à côté de `lso.exe`. Pour vérifier ce qu'il change sur de vraies
+passes, utilise `lso.exe --config lso.toml grade-ab <dossier des rapports>`.
+
 > Important à savoir : cette grille de seuils reste une règle **du projet**
 > (`PROJECT-DERIVED`, version `project-derived-v7`), pas une reconstruction certifiée de la
 > doctrine officielle de l'US Navy — le rapport et la documentation technique le rappellent
