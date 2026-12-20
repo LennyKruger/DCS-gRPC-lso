@@ -86,8 +86,8 @@ const SINK_RATE_CUT_MPS: f64 = 8.0;
 /// Danger-cut bank-angle threshold (degrees, absolute value). PROJECT-DERIVED, same rationale as
 /// `SINK_RATE_CUT_MPS`: NATOPS has no numeric criterion for "excessive" bank either (the "Level
 /// your wings" imperative call and the `W`/`TMA`/`DLW`/`DRW` comment codes are qualitative only).
-/// Set at double `GROOVE_ROLLOUT_MAX_BANK_DEG` (`src/track.rs`, 15 deg) — well beyond any ordinary
-/// groove correction, in the range where a real risk of a wingtip/deck-edge strike or a genuine
+/// Set at three times `GROOVE_ROLLOUT_MAX_BANK_DEG` (`src/track.rs`, 10 deg) — well beyond any
+/// ordinary groove correction, in the range where a real risk of a wingtip/deck-edge strike or a genuine
 /// loss of control margin this close to the ship becomes plausible.
 const BANK_ANGLE_CUT_DEG: f64 = 30.0;
 /// Reinforced persistence guard for the two danger-cut checks above, deliberately stricter than
@@ -245,13 +245,12 @@ pub struct CatobarEvidence<'a> {
     pub groove_entry_time: Option<f64>,
 }
 
-/// PROTOTYPE (branch `feature/ramp-aoa-grading-prototype`). Three grading-policy switches under
-/// evaluation against the 13 September 2026 reports and the live fixtures; see
-/// docs/LIVE_SESSION_REVIEW_2026-09-13.md, findings F1-F3, for the evidence behind each one.
-/// `BASELINE` (also `Default`) reproduces the production grader at commit `664fe5b` exactly, and
-/// every production entry point below keeps using it until a decision is taken (step 8 of the
-/// plan). `PROTOTYPE` is the candidate. `lso grade-ab` re-grades recorded reports under both, plus
-/// the two intermediate steps, so the effect of each switch can be read pass by pass.
+/// Grading-policy switches of the CATOBAR episode grader. `CONVENTION` (also `Default`) is the
+/// production policy; `Track::finish` takes it through `from_settings`, which applies the values of
+/// `lso.toml`. `BASELINE` reproduces the production grader at commit `664fe5b` and `PROTOTYPE` the
+/// one of 14 September 2026; both are kept for the tests and for `lso grade-ab`, which re-grades
+/// recorded reports under each step so the effect of each switch can be read pass by pass. See
+/// docs/LIVE_SESSION_REVIEW_2026-09-13.md, findings F1-F3, for the evidence behind the first three.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CatobarGradingPolicy {
     /// When an episode is still open at the last trajectory sample, i.e. the aircraft touched
@@ -495,7 +494,7 @@ const OK_PERFECT_GROOVE_TIME_MAX_S: f64 = 18.0;
 ///
 /// | Label   | Points | Meaning |
 /// |---------|--------|---------|
-/// | `_OK_`  | 5.0    | Reserved for an explicit official/manual perfect grade |
+/// | `_OK_`  | 5.0    | Perfect pass — automatic, within `OK_PERFECT_*` (see `Perfect`) |
 /// | `OK`    | 4.0    | Okay pass — no significant deviations |
 /// | `(OK)`  | 3.0    | Fair pass — slight deviations only |
 /// | `--`    | 2.0    | No grade — significant deviations |
@@ -926,8 +925,8 @@ pub fn compute_catobar_assessment(evidence: CatobarEvidence<'_>) -> CatobarAsses
     compute_catobar_assessment_with_policy(evidence, &CatobarGradingPolicy::default())
 }
 
-/// `compute_catobar_assessment` under an explicit `CatobarGradingPolicy` (PROTOTYPE, see the
-/// policy's doc comment). Production keeps calling the baseline wrapper above.
+/// `compute_catobar_assessment` under an explicit `CatobarGradingPolicy`. This is the production
+/// entry point: `Track::finish` calls it with the policy of the track's own configuration.
 pub fn compute_catobar_assessment_with_policy(
     evidence: CatobarEvidence<'_>,
     policy: &CatobarGradingPolicy,
