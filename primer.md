@@ -578,6 +578,12 @@ faute de frappe dans le fichier empêche le démarrage et indique la ligne fauti
 garde le nom et l'empreinte des réglages qui ont servi à noter la passe, pour ne jamais comparer
 sans le savoir deux passes notées avec des règles différentes.
 
+Un second réglage du même fichier concerne l'angle d'attaque (AoA), c'est-à-dire un avion trop
+rapide ou trop lent : `cap_at_ok_parentheses`. Sur `false` (valeur d'origine), un gros écart d'AoA,
+ou un écart moyen mal corrigé, peut donner `--` à lui seul. Sur `true`, l'AoA ne fait jamais
+descendre sous `(OK)` : elle empêche toujours d'avoir `OK`, mais seuls la hauteur, l'alignement ou
+une approche dangereuse peuvent coûter plus.
+
 > Important à savoir : cette grille de seuils reste une règle **du projet**
 > (`PROJECT-DERIVED`, version `project-derived-v7`), pas une reconstruction certifiée de la
 > doctrine officielle de l'US Navy — le rapport et la documentation technique le rappellent

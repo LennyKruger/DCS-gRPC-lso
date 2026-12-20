@@ -25,3 +25,11 @@ profile = "default"
 #   false = no benefit of the doubt: it counts as a "poor" correction. On the passes
 #           recorded so far, the only effect is moderate deviations going from (OK) to --.
 benefit_of_doubt_at_touchdown = true
+
+[grading.catobar.aoa]
+# How much a wrong angle of attack (too fast or too slow) can cost on its own.
+#   false = like height and lineup: a gross or uncorrected deviation gives -- (compiled
+#           behaviour).
+#   true  = (OK) at worst. It still prevents an OK, and height, lineup and the dangerous
+#           approaches (C) are graded as before.
+cap_at_ok_parentheses = false

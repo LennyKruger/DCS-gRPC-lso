@@ -257,7 +257,7 @@ For each episode the program records:
 - the **maximum size**: the worst level reached;
 - the **correction quality**, judged on what happened after the peak, by the first of these that applies:
   - **Poor**: two or more reversals of direction after the peak (swings of at least 0.3 degrees on glideslope and lineup, 1.0 degree on AOA), or it got worse again after improving.
-  - **Average, no time left**: it never improved, or the peak was in the ramp zone and the improvement had not stabilised, and the episode was still open at the last graded sample (touchdown). The pilot gets the benefit of the doubt. This is the one rule that can be changed without rebuilding the program: `benefit_of_doubt_at_touchdown = false` in `lso.toml` makes these cases "poor".
+  - **Average, no time left**: it never improved, or the peak was in the ramp zone and the improvement had not stabilised, and the episode was still open at the last graded sample (touchdown). The pilot gets the benefit of the doubt. This can be changed without rebuilding the program: `benefit_of_doubt_at_touchdown = false` in `lso.toml` makes these cases "poor". The same file can also limit what angle of attack costs: with `cap_at_ok_parentheses = true` (off by default), it never takes a pass below `(OK)` on its own.
   - **Poor**: it never improved, or the peak was in the ramp zone and the improvement did not stabilise, with samples still to come after the episode.
   - **Good**: the size dropped one level within the zone's time allowance and stayed there for at least two samples.
   - **Average**: it improved, but late or without stabilising.

@@ -47,6 +47,15 @@ pub struct GradingSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct CatobarSettings {
     pub corrections: CorrectionSettings,
+    pub aoa: AoaSettings,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AoaSettings {
+    /// `true`: angle of attack alone never takes a pass below `(OK)`. `false` (compiled): a gross
+    /// or uncorrected AoA deviation can give `--`, like glideslope and lineup.
+    pub cap_at_ok_parentheses: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -289,6 +298,22 @@ mod tests {
             config.catobar_policy(),
             CatobarGradingPolicy {
                 touchdown_ends_correction_assessment: false,
+                ..CatobarGradingPolicy::default()
+            }
+        );
+        assert_ne!(config.sha256, EffectiveConfig::compiled().sha256);
+    }
+
+    #[test]
+    fn the_aoa_cap_is_off_by_default_and_reaches_the_grading_policy() {
+        assert!(!CatobarGradingPolicy::default().aoa_capped_at_ok_parentheses);
+        let config =
+            EffectiveConfig::from_toml_str("[grading.catobar.aoa]\ncap_at_ok_parentheses = true\n")
+                .unwrap();
+        assert_eq!(
+            config.catobar_policy(),
+            CatobarGradingPolicy {
+                aoa_capped_at_ok_parentheses: true,
                 ..CatobarGradingPolicy::default()
             }
         );

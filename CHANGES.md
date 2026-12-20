@@ -57,10 +57,15 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- Setting `grading.catobar.aoa.cap_at_ok_parentheses` (`lso.toml`, default `false`, no grade
+  changes): when `true`, an angle-of-attack deviation costs at most `(OK)`, so only glideslope,
+  lineup or a Cut can give less (`aoa_capped_at_ok_parentheses`, `src/grading.rs`). Switched on,
+  12 of the 84 graded human local passes move from `--` to `(OK)` and none reaches `OK`. The
+  settings fingerprint changes with the added key.
 - Optional settings file (`src/config.rs`, `lso.toml`): read once at start-up from the global
   `--config <file>` flag, else `lso.toml` beside `lso.exe`, else compiled defaults; no hot
   reload. An absent key keeps its compiled value; an unknown key, a wrong type or an unsupported
-  `schema_version` stops LSO with exit code 2. First and only setting:
+  `schema_version` stops LSO with exit code 2. First setting:
   `grading.catobar.corrections.benefit_of_doubt_at_touchdown` (default `true`, the current
   behaviour; `false` grades a deviation still open at touchdown as poorly corrected). Each track
   keeps the configuration it started with; reports carry it as `grading_config` (profile, source,

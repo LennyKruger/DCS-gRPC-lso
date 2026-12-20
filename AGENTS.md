@@ -76,12 +76,14 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 Branche `dev`, 20 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **447 réussis, 0 échec, 1 ignoré** (444 tests du
+- `cargo test --locked --no-fail-fast` : **449 réussis, 0 échec, 1 ignoré** (446 tests du
   binaire + 3 tests de provenance) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe --config <essai> grade-ab .ignore` avec `benefit_of_doubt_at_touchdown = false` : sur
   les 110 passes locales notées `OK`/`(OK)`/`--`, 23 passent de `(OK)` à `--` et aucune autre note
   ne change ; avec une configuration égale aux valeurs compilées, aucune colonne n'est ajoutée ;
+- même commande avec `cap_at_ok_parentheses = true` : sur les 84 passes humaines de ces 110, 12
+  passent de `--` à `(OK)`, et 10 sur les 26 passes IA ; aucune autre note ne change ;
 - les tests du grading v7 couvrent les quatre zones et leurs délais post-pic, corrections
   bonne/moyenne/mauvaise, aggravation initiale puis correction rapide récompensée,
   stagnation/aggravation/oscillation, bruit isolé, axes multiples
@@ -858,6 +860,7 @@ Réglages lus (`schema_version = 1`) :
 |---|---|---|
 | `profile` | `default` sans fichier, `unnamed` si le fichier n'en donne pas | nom libre reporté dans les rapports |
 | `grading.catobar.corrections.benefit_of_doubt_at_touchdown` | `true` | `true` : un écart encore ouvert quand la série s'arrête (toucher) garde sa taille mesurée (`CorrectionQuality::Average`, `touchdown_ends_correction_assessment`) ; `false` : il compte comme mal corrigé (`CorrectionQuality::Poor`) |
+| `grading.catobar.aoa.cap_at_ok_parentheses` | `false` | `true` : un épisode AoA que la table de convention met en bande `--` est ramené en bande `(OK)` (gravité effective −1,0, `aoa_capped_at_ok_parentheses`) ; il n'est jamais ramené à `OK`, et pente, lineup et Cut ne changent pas |
 
 Tout autre seuil reste compilé. `CatobarGradingPolicy::from_settings` (`src/grading.rs`) part de
 `CONVENTION` et n'applique que ces réglages ; V/STOL ne lit aucun réglage. Le fichier livré
@@ -866,7 +869,8 @@ Tout autre seuil reste compilé. `CatobarGradingPolicy::from_settings` (`src/gra
 `EffectiveConfig` porte `schema_version`, `profile`, `source` (`compiled_defaults`/`file`),
 `sha256` et `settings`. `sha256` est le SHA-256 du JSON canonique des réglages effectifs : il ne
 dépend ni des commentaires, ni de l'ordre des clés, ni du nom de profil, et change avec toute
-valeur effective. La configuration est installée une fois pour le processus (`config::install`) ;
+valeur effective comme avec l'ajout d'un réglage dans une version ultérieure. La configuration est
+installée une fois pour le processus (`config::install`) ;
 chaque `Track` en prend une copie partagée dans `Track::new` et la garde jusqu'au rapport.
 `lso run` et `lso file` journalisent profil, empreinte, source et fichier au démarrage.
 
@@ -874,7 +878,7 @@ chaque `Track` en prend une copie partagée dans `Track::new` et la garde jusqu'
 un décompte final des notes changées quand la configuration active note autrement que les valeurs
 compilées ; sinon sa sortie est inchangée. `groove-ab` et `cadence-ab` ne lisent aucun réglage.
 
-Le réglage a été exercé sur les tests et sur les rapports locaux, jamais en mission live.
+Les réglages ont été exercés sur les tests et sur les rapports locaux, jamais en mission live.
 
 ## Événements et complétude
 

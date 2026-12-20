@@ -179,7 +179,8 @@ Two scoring models exist behind `CatobarGradingPolicy` (`src/grading.rs`):
   episode but take no part in the convention table. A deviation still open when the series ends
   (touchdown) reads as an average correction while
   `grading.catobar.corrections.benefit_of_doubt_at_touchdown` is `true` (the default, `lso.toml`),
-  as a poor one when it is `false`. The three cells where the
+  as a poor one when it is `false`. With `grading.catobar.aoa.cap_at_ok_parentheses = true`
+  (default `false`), an AoA episode in the `--` band is moved to the `(OK)` band. The three cells where the
   weighted ladder disagreed with the convention were: moderate with average correction in close or
   at the ramp (ladder `--`, convention `(OK)`), a little with poor correction in close or at the
   ramp (ladder `--`, convention `(OK)`), and gross with good correction at the start or middle

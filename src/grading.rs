@@ -315,6 +315,11 @@ pub struct CatobarGradingPolicy {
     /// shrank the lateral error by `x / 150` in the last 100 m, which is how 4.1 m right of
     /// centerline at the wires read 0.16 degrees on the 25 October 2026 night Case III pass.
     pub near_deck_reference_distance_m: f64,
+    /// Under the LSO convention table, an AoA episode costs at most `(OK)`: one the table puts in
+    /// the `--` band is moved to the `(OK)` band, so only glideslope, lineup or a Cut can take a
+    /// pass below `(OK)`. A severity choice, not a measurement one, off in every compiled policy;
+    /// set by `grading.catobar.aoa.cap_at_ok_parentheses` in `lso.toml`.
+    pub aoa_capped_at_ok_parentheses: bool,
 }
 
 impl CatobarGradingPolicy {
@@ -325,6 +330,7 @@ impl CatobarGradingPolicy {
             touchdown_ends_correction_assessment: settings
                 .corrections
                 .benefit_of_doubt_at_touchdown,
+            aoa_capped_at_ok_parentheses: settings.aoa.cap_at_ok_parentheses,
             ..Self::CONVENTION
         }
     }
@@ -339,6 +345,7 @@ impl CatobarGradingPolicy {
         aoa_large_min_duration_s: 0.0,
         series_ends_at_physical_touchdown: false,
         near_deck_reference_distance_m: 0.0,
+        aoa_capped_at_ok_parentheses: false,
     };
     pub const PROTOTYPE: Self = Self {
         touchdown_ends_correction_assessment: true,
@@ -350,6 +357,7 @@ impl CatobarGradingPolicy {
         aoa_large_min_duration_s: 0.0,
         series_ends_at_physical_touchdown: false,
         near_deck_reference_distance_m: 0.0,
+        aoa_capped_at_ok_parentheses: false,
     };
     /// `PROTOTYPE` plus the LSO convention table, the gross-AoA tier at 2 degrees outside the
     /// band (PROJECT-DERIVED: about two indexer units on the F-14, two and a half on the T-45,
@@ -367,6 +375,7 @@ impl CatobarGradingPolicy {
         aoa_large_min_duration_s: 1.0,
         series_ends_at_physical_touchdown: true,
         near_deck_reference_distance_m: 100.0,
+        aoa_capped_at_ok_parentheses: false,
     };
 }
 
@@ -1481,12 +1490,21 @@ fn build_axis_episodes(
             let effective_severity = if !affects_grade {
                 0.0
             } else if policy.lso_convention_table {
-                convention_effective_severity(
+                let severity = convention_effective_severity(
                     maximum_severity,
                     correction,
                     peak_zone,
                     return_to_none_s.is_some(),
-                )
+                );
+                // One band down, keeping the zone step that orders episodes of a same band.
+                if policy.aoa_capped_at_ok_parentheses
+                    && axis == GradingAxis::Aoa
+                    && severity >= 3.0
+                {
+                    severity - 1.0
+                } else {
+                    severity
+                }
             } else {
                 f64::from(corrected_level) * peak_zone.weight()
             };
@@ -3953,6 +3971,44 @@ mod tests {
         // A real hunt of 1.5 deg each way still counts.
         let hunt = [1.0, 2.5, 1.0, 2.5, 1.0];
         assert!(count_reversals_with_swing(hunt.iter().copied(), 1.0) >= OSCILLATION_MIN_REVERSALS);
+    }
+
+    #[test]
+    fn capped_aoa_costs_at_most_ok_parentheses_and_leaves_the_other_axes_alone() {
+        let plane = AirplaneInfo::by_type("F-14B").unwrap();
+        let grade_for = |aoa: f64, lineup_deg: f64, capped: bool| {
+            let trajectory = [
+                trajectory_point_at(0.0, 1_200.0, 0.0, lineup_deg),
+                trajectory_point_at(2.0, 1_000.0, 0.0, lineup_deg),
+            ];
+            let datums = [(0.0, 1_200.0), (1.0, 1_100.0)].map(|(time, x)| Datum {
+                time,
+                x,
+                aoa,
+                ..Datum::default()
+            });
+            let policy = CatobarGradingPolicy {
+                aoa_capped_at_ok_parentheses: capped,
+                ..CatobarGradingPolicy::CONVENTION
+            };
+            grade_from_episode_set(&classify_catobar_episodes(
+                &trajectory,
+                &datums,
+                Some(plane),
+                true,
+                &policy,
+            ))
+            .0
+        };
+        // Gross fast on its own: `--`, or `(OK)` under the cap.
+        assert_eq!(grade_for(6.0, 0.0, false), PassGrade::NoGrade);
+        assert_eq!(grade_for(6.0, 0.0, true), PassGrade::OkParentheses);
+        // A moderate AoA deviation is `(OK)` either way: the cap never gives an `OK`.
+        assert_eq!(grade_for(9.3, 0.0, false), PassGrade::OkParentheses);
+        assert_eq!(grade_for(9.3, 0.0, true), PassGrade::OkParentheses);
+        // A gross lineup deviation stays `--`, with or without an AoA deviation beside it.
+        assert_eq!(grade_for(10.4, 4.0, true), PassGrade::NoGrade);
+        assert_eq!(grade_for(6.0, 4.0, true), PassGrade::NoGrade);
     }
 
     #[test]

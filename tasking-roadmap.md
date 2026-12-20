@@ -144,8 +144,8 @@ corrigés en conséquence.
 
 Le socle est en place : [lso.toml](lso.toml) est lu au démarrage (`--config`, sinon à côté de
 `lso.exe`), chaque passe garde et publie la configuration qui l'a notée, et `grade-ab` compare un
-fichier d'essai aux valeurs compilées. Un seul réglage existe :
-`benefit_of_doubt_at_touchdown`. Ce socle n'a jamais tourné en mission live : vérifier au premier
+fichier d'essai aux valeurs compilées. Deux réglages existent : `corrections.benefit_of_doubt_at_touchdown`
+et `aoa.cap_at_ok_parentheses` (éteint par défaut). Ce socle n'a jamais tourné en mission live : vérifier au premier
 déploiement la ligne de démarrage « grading configuration », le bloc `grading_config` d'un rapport
 et les colonnes `grading_profile`/`grading_config_sha256` de la base.
 
@@ -166,7 +166,15 @@ Reste à faire :
 
 Toute modification réelle de seuil devra être revalidée sur corpus (`grade-ab --config`) puis en
 mission selon sa portée. Couper `benefit_of_doubt_at_touchdown` fait passer 23 des 110 passes
-locales de `(OK)` à `--` et n'en améliore aucune.
+locales de `(OK)` à `--` et n'en améliore aucune. Ces 110 passes comptent 26 passes IA ; sur les
+84 passes humaines, couper ce réglage en fait baisser 23, et allumer `cap_at_ok_parentheses` en fait
+monter 12 de `--` à `(OK)` (1 `OK`, 63 `(OK)`, 20 `--`). Filtrer les passes par `pilot_kind` avant
+toute calibration. Les deux tiers des passes humaines viennent d'un seul pilote.
+
+Décision ouverte : allumer ou non `cap_at_ok_parentheses` en production. Le commentaire AoA du LSO
+DCS ne peut pas trancher : il n'existe qu'au début de l'approche (`X`) et, sur 19 passes humaines
+comparables, il va dans le même sens que LSO 6 fois et dans le sens opposé 7 fois. Un interrupteur
+« petit écart RAMP reste `OK` » a été essayé et écarté pour l'instant : 3 passes changées.
 
 ### Calibration du grading et de la géométrie
 
