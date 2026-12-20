@@ -83,7 +83,9 @@ trap upgrades. A `WO` outcome does not require three valid gates; every other gr
 `OFFICIAL`: `_OK_` is a documented grade symbol in NAVAIR 00-80T-104 section 11.4.1.
 `PROJECT-DERIVED`: the code reserves a five-point value for an explicit/manual `_OK_`, but no
 automatic rule emits it. The former local "wire 3 plus 15-18.99 seconds" Unicorn rule is disabled.
-Groove time and estimated wire cannot produce `_OK_`. A touch-and-go cannot receive `_OK_` or points.
+Groove time and estimated wire cannot produce `_OK_`. A touch-and-go cannot receive `_OK_`; it
+keeps the points of its measured approach grade, capped at `OK`. An approach whose outcome is
+unknown (`approach only`) keeps its measured grade but receives no points.
 
 The three-gate table above is the historical model and still decides a pass that has no
 continuous trajectory. Since the episode grader (next section) a CATOBAR pass with a recorded

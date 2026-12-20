@@ -274,7 +274,7 @@ With the weights above, this means: a small deviation corrected well is free any
 
 **AOA and the grade.** The AOA axis takes part in the episodes exactly like glideslope and lineup, with severity "medium" for fast or slow. The "distance from the on-speed band" is used to judge improvement and reversals. If no wind reference was established, AOA episodes are still written to the report but marked as not affecting the grade.
 
-**Approach only.** A pass with no outcome at all is graded on its groove like any other and does earn points; the reason text is prefixed with "Approach only (outcome unknown)".
+**Approach only.** A pass with no outcome at all is graded on its groove like any other, but earns no points: only a pass whose ending is known counts towards an average. The reason text is prefixed with "Approach only (outcome unknown)".
 
 **Bolter** is `B`, 2.5 points, regardless of how the approach looked, as long as the gates are valid.
 

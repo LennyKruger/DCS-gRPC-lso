@@ -112,9 +112,10 @@ Sur le HEAD `e62506d`, qui inclut la correction de segmentation des waveoffs :
 
 Sur le working tree courant :
 
-- `cargo test --locked --no-fail-fast` : **433 réussis, 0 échec, 1 ignoré** (430 tests du
-  binaire + 3 tests de provenance), branche `feature/log-rotation` du 26 octobre 2026 (inclut la
-  correction de la mise à l'échelle près du pont et la rotation des journaux) ;
+- `cargo test --locked --no-fail-fast` : **434 réussis, 0 échec, 1 ignoré** (431 tests du
+  binaire + 3 tests de provenance), branche `dev` du 20 décembre 2026 (inclut la correction de la
+  mise à l'échelle près du pont, la rotation des journaux et l'absence de points pour une
+  approche à l'issue inconnue) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe grade-ab` avant/après la correction de la mise à l'échelle près du pont, sur 192
   rapports locaux (`Weather/`, `trap_records/`) : 34 lignes changent, dont 9 symboles de note
@@ -127,8 +128,8 @@ Sur le working tree courant :
   stagnation/aggravation/oscillation, bruit isolé, axes multiples
   sans cumul, AoA F/A-18C/F-14/T-45, AoA non fiable sans pénalité et priorité du Cut ;
 - les tests P0 couvrent gate ponctuelle absente mais bracketée par la trajectoire continue à
-  `<=300 ms`, refus au-delà, finale `ApproachOnly` avec points conservés, rejeu filtré du journal
-  événementiel, LQM tardif et reconnexion explicitement comptée ;
+  `<=300 ms`, refus au-delà, finale `ApproachOnly` notée sans points (CATOBAR et V/STOL), rejeu
+  filtré du journal événementiel, LQM tardif et reconnexion explicitement comptée ;
 - les tests déterministes du détecteur Case I couvrent sortie nominale, undershoot, overshoot,
   lineup/route/corrections imparfaits, durée de roll-out insuffisante ou suffisante, outbound, gap
   `>300 ms`, retour du temps source, faux initial/break/vent arrière/straight-in, waveoff puis
@@ -871,10 +872,14 @@ n'est pas encore fermée, jamais à travers plusieurs circuits.
 
 Une finale avec entrée en groove ou gate significative 1/2-1/4 NM mais sans issue prouvée se termine
 en `Grading::ApproachOnly`, jamais en waveoff implicite. Si sa couverture est complète, la note
-d'approche et ses points restent acquis (`grading_availability = "available_approach_only"`) tandis
-que l'issue et la confiance événementielle restent inconnues. Une tentative sans groove, gate
-significative ni événement d'issue conserve `Grading::Unknown` et n'est publiée sur aucune surface
-pilote.
+d'approche reste affichée (`grading_availability = "available_approach_only"`) mais n'accorde aucun
+point, en CATOBAR comme en V/STOL (`Track::finish()`, `src/track.rs`) : `grade_points` absent et
+`points_eligible = false` dans le JSON, `points_awarded = 0` et `points_eligible = 0` en SQLite
+(`grade_points` y vaut le `0` de compatibilité), « (no points) » sur Discord et le PNG. Seule une
+passe dont l'issue est connue compte dans une moyenne ; l'issue et la confiance événementielle
+restent inconnues. Un touch-and-go garde au contraire les points de sa note d'approche, plafonnée
+à `OK`. Une tentative sans groove, gate significative ni événement d'issue conserve
+`Grading::Unknown` et n'est publiée sur aucune surface pilote.
 
 ## Observabilité runtime
 

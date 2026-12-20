@@ -3377,6 +3377,13 @@ impl Track {
             self.telemetry_quality
                 .add_unavailability_cause(Completeness::UnconfirmedArrest);
         }
+        // An approach whose outcome is unknown (the aircraft left the recording before any
+        // contact, waveoff mark or geometric departure: crash, disconnect, slot change, LSO
+        // shutdown) keeps its measured grade for the debrief but never earns points: only a
+        // pass whose ending is known counts towards a pilot's average. CATOBAR and V/STOL alike.
+        if matches!(grading, Grading::ApproachOnly) {
+            grade_points = None;
+        }
         if self.telemetry_quality.completeness != Completeness::Complete {
             // Preserve a measured approach assessment even when its coverage is only partial.
             // It is never point-eligible in this state; `Incomplete` remains the compatibility
@@ -6441,7 +6448,7 @@ mod tests {
     }
 
     #[test]
-    fn unfinished_recognisable_final_is_approach_only_and_keeps_measured_points() {
+    fn unfinished_recognisable_final_is_approach_only_graded_without_points() {
         let carrier = CarrierInfo::by_type("CVN_71").unwrap();
         let plane = AirplaneInfo::by_type("FA-18C_hornet").unwrap();
         let mut track = Track::new("pilot", carrier, plane);
@@ -6460,7 +6467,30 @@ mod tests {
         let result = track.finish();
         assert_eq!(result.grading, Grading::ApproachOnly);
         assert_eq!(result.pass_grade, PassGrade::Ok);
-        assert_eq!(result.grade_points, Some(4.0));
+        // The grade is kept for the debrief; an unknown outcome never earns points.
+        assert_eq!(result.grade_points, None);
+    }
+
+    #[test]
+    fn vstol_approach_only_is_graded_without_points_too() {
+        let carrier = CarrierInfo::by_type("LHA_Tarawa").unwrap();
+        let plane = AirplaneInfo::by_type("AV8BNA").unwrap();
+        let mut track = Track::new("pilot", carrier, plane);
+        track.entered_groove = true;
+        track.gate_deviations = GateDeviations {
+            at_three_quarter_nm: Some(gate(1.2)),
+            at_half_nm: Some(gate(2.0)),
+            at_quarter_nm: Some(gate(3.0)),
+            three_quarter_quality: valid_quality(),
+            half_quality: valid_quality(),
+            quarter_quality: valid_quality(),
+            case_iii_straight_in: false,
+        };
+
+        let result = track.finish();
+        assert_eq!(result.grading, Grading::ApproachOnly);
+        assert_eq!(result.pass_grade, PassGrade::Ok);
+        assert_eq!(result.grade_points, None);
     }
 
     #[test]
@@ -7516,7 +7546,8 @@ mod tests {
             .contains(&DiagnosticCause::EventStreamUnavailable));
         assert_eq!(result.grading, Grading::ApproachOnly);
         assert_eq!(result.pass_grade, PassGrade::Ok);
-        assert_eq!(result.grade_points, Some(4.0));
+        // The grade is kept for the debrief; an unknown outcome never earns points.
+        assert_eq!(result.grade_points, None);
     }
 
     #[test]

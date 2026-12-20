@@ -497,8 +497,8 @@ mod tests {
             aircraft_type: Some("F/A-18C".to_string()),
             map_name: Some("Caucasus".to_string()),
             grade_date: "2026-08-26 00:00:00".to_string(),
-            grade_points: Some(3.0),
-            points_awarded: true,
+            grade_points: None,
+            points_awarded: false,
             mission_datetime: "2026-08-26T00:00:00Z".to_string(),
             outcome: "Approach only — outcome unknown".to_string(),
             pilot_kind: "human".to_string(),
@@ -525,7 +525,7 @@ mod tests {
             assessment_scope: "full".to_string(),
             observed_from_distance_m: Some(1_389.0),
             missing_coverage_json: "[]".to_string(),
-            points_eligible: true,
+            points_eligible: false,
             fallback_source: "project".to_string(),
             arrest_evidence: "dcs_wire".to_string(),
             hook_state: "down".to_string(),
@@ -554,7 +554,8 @@ mod tests {
             passes[0].cause.as_deref(),
             Some("approach_only_outcome_unknown")
         );
-        assert_eq!(passes[0].points_awarded, Some(true));
+        assert_eq!(passes[0].points_awarded, Some(false));
+        assert_eq!(passes[0].pass_grade, "(OK)");
         assert_eq!(passes[0].intended_spot.as_deref(), Some("7.5"));
         assert_eq!(passes[0].actual_nearest_spot.as_deref(), Some("7.5"));
         assert_eq!(passes[0].distance_to_intended_spot_m, Some(1.25));

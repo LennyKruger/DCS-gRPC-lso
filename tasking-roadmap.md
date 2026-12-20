@@ -25,8 +25,8 @@ cause de la livraison. Une gate ponctuelle absente peut désormais être remplac
 couverture par deux échantillons continus valides, inbound, chronologiques et espacés d'au plus
 300 ms ; sa provenance reste visible. `StreamEvents` est partagé au niveau de la session, se
 reconnecte, journalise 512 événements et laisse deux secondes de grâce aux LQM/contacts tardifs.
-Une finale reconnaissable sans issue prouvée devient `approach_only` et conserve sa note et ses
-points si sa couverture est complète ; un faux départ sans groove, gate 1/2 ou 1/4 NM ni événement
+Une finale reconnaissable sans issue prouvée devient `approach_only` et conserve sa note, sans
+points, si sa couverture est complète ; un faux départ sans groove, gate 1/2 ou 1/4 NM ni événement
 d'issue reste absent des surfaces pilote. Ces changements et les observations source invalides
 doivent encore être revalidés en mission DCS avant clôture globale du chantier.
 

@@ -845,7 +845,8 @@ pub fn compute_pass_grade_with_reason_and_policy(
         // approach grade, but can never receive a trap/wire-specific upgrade.
         // `_OK_` ("Perfect pass") is reserved for a real trap: a touch-and-go is a deliberate
         // hook-up practice pass, never a full stop, so it is capped one tier down instead (see
-        // docs/GRADING_REFERENCE.md: "A touch-and-go cannot receive `_OK_` or points").
+        // docs/GRADING_REFERENCE.md: "A touch-and-go cannot receive `_OK_`"); it keeps the
+        // points of its capped grade.
         Grading::TouchAndGo { .. } if gates.all_valid(groove_entry_time) => {
             match grade_from_gates_with_reason(gates, trajectory, groove_time_secs, groove_entry_time)
             {
@@ -2976,7 +2977,7 @@ mod tests {
 
     #[test]
     fn touch_and_go_never_reaches_perfect_even_with_perfect_amplitude_and_groove_time() {
-        // docs/GRADING_REFERENCE.md: "A touch-and-go cannot receive `_OK_` or points" -- a
+        // docs/GRADING_REFERENCE.md: "A touch-and-go cannot receive `_OK_`" -- a
         // touch-and-go is a deliberate hook-up qualification pass, never a full stop, so even a
         // textbook-perfect approach caps at `Ok`, one tier below what a real trap would earn
         // with identical numbers (see `clean_pass_with_groove_time_in_window_reaches_perfect_regardless_of_wire`).

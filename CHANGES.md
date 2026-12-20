@@ -8,6 +8,14 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- An approach whose outcome is unknown (`ApproachOnly`: the aircraft left the recording before any
+  contact, waveoff mark or geometric departure) keeps its measured grade but no longer earns
+  points, for CATOBAR and V/STOL alike: `grade_points` is absent and `points_eligible` false in
+  the JSON, `points_awarded`/`points_eligible` are 0 in SQLite, Discord and the PNG read
+  "(no points)". A crash or a disconnect on final could otherwise add points to a pilot's average.
+  `grading_availability`, `cause` and `outcome` are unchanged (`src/track.rs`). A touch-and-go
+  still earns the points of its capped grade; `docs/GRADING_REFERENCE.md` said otherwise and is
+  corrected.
 - Straight-in finals are now graded (phase 6 of
   `docs/CASE_RECOVERY_DETECTION_PLAN_2026-09-26.md`, decisions D3/D4). `CaseIIIGrooveDetector`
   (`src/track.rs`) runs beside the Case I roll-out detector, live and in replay: a continuous

@@ -362,10 +362,11 @@ l'étape 3, le programme détermine l'issue :
 
 - **Approche seule (`ApproachOnly`)** : la finale est clairement reconnue (groove ou porte ½/¼ NM),
   mais aucun contact, waveoff ou arrêt certain n'a pu être établi. Ce n'est pas renommé en remise
-  de gaz par défaut. Si toute la trajectoire nécessaire est couverte, sa note d'approche et ses
-  points restent visibles ; seule l'issue demeure inconnue. Un simple passage dans la grande zone
-  de détection, sans groove, porte significative ni événement d'issue, ne produit aucun rapport
-  pilote.
+  de gaz par défaut. Si toute la trajectoire nécessaire est couverte, sa note d'approche reste
+  visible pour le débrief, mais sans points : comme on ne sait pas comment la passe a fini (crash,
+  déconnexion, changement d'avion), elle ne compte pas dans la moyenne du pilote. Un simple
+  passage dans la grande zone de détection, sans groove, porte significative ni événement
+  d'issue, ne produit aucun rapport pilote.
 
 - **Posé/arrêté ("Recovered")** : un contact `Land`/`RunwayTouch` prouve le toucher, pas
   l'arrestation. Trois preuves peuvent confirmer le trap, dans cet ordre de priorité :
