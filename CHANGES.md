@@ -19,6 +19,10 @@ since the `0.2.0` tag are listed under Unreleased.
   (`src/tasks/record_recovery.rs`). User decision: a gate adds a way to lose a well-flown pass
   without adding information the trajectory does not already carry. No grade changes on
   `grade-ab .ignore` or on the `tests/recordings` replays.
+- CATOBAR: a single invalid source reading bounded by two valid ones at most 300 ms apart stays
+  diagnostic even when it falls inside a gate bracket; only V/STOL, graded on its gates, still
+  blocks it there (`assess_invalid_source_observation_coverage`, `src/track.rs`). No local report
+  is affected: no CATOBAR report holds a blocking invalid reading.
 - Documentation aligned with the production CATOBAR grader. `CatobarGradingPolicy::CONVENTION`
   (`src/grading.rs`) has been the default since 15 September 2026: an episode's grade is read
   from the convention table (`convention_effective_severity`: size of the peak, correction

@@ -4871,7 +4871,9 @@ impl Track {
             &self.source_capture_anchors,
             self.groove_entry_time,
             self.landing_time,
-            &self.gate_deviations,
+            self.carrier_info
+                .is_vstol()
+                .then_some(&self.gate_deviations),
         );
         self.telemetry_quality.pattern_invalid_samples = self
             .telemetry_quality
@@ -5044,14 +5046,16 @@ struct InvalidSourceCoverageSummary {
 /// Decide whether retained source-side errors materially remove coverage from the final scored
 /// segment. This function classifies evidence only: it never interpolates a transform or adds a
 /// trajectory sample. A non-blocking hole must be exactly one missing source sequence, bounded by
-/// the immediately adjacent valid source sequences/ticks, span at most 300 ms, and not intersect
-/// the real bracket of a valid gate.
+/// the immediately adjacent valid source sequences/ticks, and span at most 300 ms. `gates` is
+/// given only when the grade is read from the point gates (V/STOL): the hole must then also stay
+/// out of the real bracket of a gate. A CATOBAR grade is read from the continuous trajectory
+/// (`catobar_final_coverage`), on which a gate bracket is no different from any other interval.
 fn assess_invalid_source_observation_coverage(
     observations: &mut [InvalidSourceObservation],
     anchors: &[SourceCaptureAnchor],
     groove_entry_time: Option<f64>,
     touchdown_time: Option<f64>,
-    gates: &GateDeviations,
+    gates: Option<&GateDeviations>,
 ) -> InvalidSourceCoverageSummary {
     let mut summary = InvalidSourceCoverageSummary::default();
     let mut invalid_sequences = observations
@@ -5068,11 +5072,13 @@ fn assess_invalid_source_observation_coverage(
         .collect::<Vec<_>>();
     sorted_anchors.sort_by_key(|anchor| anchor.sequence);
 
-    let gate_brackets = [
-        &gates.three_quarter_quality,
-        &gates.half_quality,
-        &gates.quarter_quality,
-    ];
+    let gate_brackets = gates.map_or_else(Vec::new, |gates| {
+        vec![
+            &gates.three_quarter_quality,
+            &gates.half_quality,
+            &gates.quarter_quality,
+        ]
+    });
 
     for observation in observations {
         let anchor_index =
@@ -5943,6 +5949,7 @@ mod tests {
         }
     }
 
+    /// The rule for a grade read from the point gates (V/STOL).
     fn assess_source_errors(
         observations: &mut [InvalidSourceObservation],
         anchors: &[SourceCaptureAnchor],
@@ -5953,7 +5960,7 @@ mod tests {
             anchors,
             Some(10.0),
             Some(20.0),
-            gates,
+            Some(gates),
         )
     }
 
@@ -6088,7 +6095,7 @@ mod tests {
     }
 
     #[test]
-    fn source_error_inside_a_valid_gate_bracket_remains_blocking() {
+    fn source_error_inside_a_valid_gate_bracket_remains_blocking_when_the_gates_grade() {
         let mut observations = vec![invalid_source_observation(
             10,
             Some(15.1),
@@ -6117,6 +6124,101 @@ mod tests {
             observations[0].verdict_effect,
             InvalidSourceVerdictEffect::BlockingCoverageGap
         );
+    }
+
+    /// A track with a 10 Hz final from 1 400 m to 100 m (times 1.1 to 3.7 s), a valid 1/2 NM
+    /// gate bracketed 2.0-2.2 s, and one invalid aircraft reading at 2.1 s between two valid
+    /// source sequences captured at 2.0 and 2.2 s.
+    fn track_with_a_source_error_inside_the_half_nm_gate(
+        carrier: &'static CarrierInfo,
+        plane: &'static AirplaneInfo,
+    ) -> Track {
+        let mut track = Track::new("pilot", carrier, plane);
+        track.groove_entry_time = Some(1.0);
+        track.gate_deviations = GateDeviations {
+            at_three_quarter_nm: Some(gate(1.2)),
+            at_half_nm: Some(gate(2.1)),
+            at_quarter_nm: Some(gate(3.0)),
+            three_quarter_quality: valid_quality(),
+            half_quality: GateQuality {
+                bracket_gap_ms: Some(200.0),
+                bracket_start_time_dcs: Some(2.0),
+                bracket_end_time_dcs: Some(2.2),
+                ..valid_quality()
+            },
+            quarter_quality: valid_quality(),
+            case_iii_straight_in: false,
+        };
+        track.trajectory_deviations = clean_final(1_400.0, 100.0);
+        track.telemetry_quality.invalid_source_observations = vec![invalid_source_observation(
+            10,
+            Some(2.1),
+            SourceObservationEntity::Aircraft,
+            "read_error",
+            0,
+        )];
+        track.source_capture_anchors = vec![source_anchor(9, 9, 2.0), source_anchor(11, 11, 2.2)];
+        track
+    }
+
+    #[test]
+    fn a_catobar_source_error_on_a_gate_is_judged_like_any_other_short_hole() {
+        // The CATOBAR grade is read from the continuous trajectory: one invalid reading between
+        // two valid ones 200 ms apart is a short hole there, whether or not a gate falls in it.
+        let carrier = CarrierInfo::by_type("CVN_71").unwrap();
+        let plane = AirplaneInfo::by_type("FA-18C_hornet").unwrap();
+        let mut track = track_with_a_source_error_inside_the_half_nm_gate(carrier, plane);
+        track.grading = Some(Grading::Recovered {
+            cable: Some(3),
+            cable_estimated: Some(3),
+        });
+        let result = track.finish();
+        assert_eq!(
+            result.telemetry_quality.completeness,
+            Completeness::Complete
+        );
+        assert_eq!(
+            result.telemetry_quality.invalid_source_observations[0].verdict_effect,
+            InvalidSourceVerdictEffect::DiagnosticCoveredShortGap
+        );
+        assert_eq!(result.pass_grade, PassGrade::Ok, "{}", result.grade_reason);
+
+        // Without the gate rule the same hole, measured directly, is covered.
+        let mut observations = vec![invalid_source_observation(
+            10,
+            Some(15.1),
+            SourceObservationEntity::Aircraft,
+            "read_error",
+            0,
+        )];
+        let summary = assess_invalid_source_observation_coverage(
+            &mut observations,
+            &[source_anchor(9, 9, 15.0), source_anchor(11, 11, 15.2)],
+            Some(10.0),
+            Some(20.0),
+            None,
+        );
+        assert_eq!(summary.covered_short_gap, 1);
+        assert_eq!(summary.blocking, 0);
+    }
+
+    #[test]
+    fn a_vstol_source_error_on_a_gate_still_blocks_its_grade() {
+        // The V/STOL grade is the average of its gate readings: a hole inside a gate bracket
+        // still blocks it.
+        let carrier = CarrierInfo::by_type("LHA_Tarawa").unwrap();
+        let plane = AirplaneInfo::by_type("AV8BNA").unwrap();
+        let mut track = track_with_a_source_error_inside_the_half_nm_gate(carrier, plane);
+        track.grading = Some(Grading::ApproachOnly);
+        let result = track.finish();
+        assert_eq!(
+            result.telemetry_quality.invalid_source_observations[0].verdict_effect,
+            InvalidSourceVerdictEffect::BlockingCoverageGap
+        );
+        assert!(result
+            .telemetry_quality
+            .unavailability_causes
+            .contains(&Completeness::InvalidTelemetry));
     }
 
     #[test]

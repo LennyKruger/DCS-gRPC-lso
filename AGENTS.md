@@ -76,7 +76,7 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 Branche `dev`, 21 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **517 réussis, 0 échec, 1 ignoré** (514 tests du
+- `cargo test --locked --no-fail-fast` : **519 réussis, 0 échec, 1 ignoré** (516 tests du
   binaire + 3 tests de provenance) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe --config <essai> grade-ab .ignore` avec `benefit_of_doubt_at_touchdown = false` : sur
@@ -93,8 +93,9 @@ Branche `dev`, 21 décembre 2026 :
   filtré du journal événementiel, LQM tardif et reconnexion explicitement comptée ;
 - les tests de couverture de la finale CATOBAR couvrent trajectoire complète, arrêt avant 463 m,
   intervalle de 400 ms (refusé) et de 290 ms (accepté), temps répété, repli sur les portes sans
-  trajectoire, porte 1/2 NM refusée avant une entrée en groove à 900 m (passe notée `OK`) et
-  V/STOL inchangé ; `grade-ab .ignore` (218 passes notées) et les 19 rejeux ACMI de
+  trajectoire, porte 1/2 NM refusée avant une entrée en groove à 900 m (passe notée `OK`), mesure
+  invalide isolée dans le bracket d'une porte (tolérée en CATOBAR, bloquante en V/STOL) et V/STOL
+  inchangé ; `grade-ab .ignore` (218 passes notées) et les 19 rejeux ACMI de
   `tests/recordings` donnent les mêmes notes qu'avant ce changement ;
 - les tests déterministes du détecteur Case I couvrent sortie nominale, undershoot, overshoot,
   lineup/route/corrections imparfaits, durée de roll-out insuffisante ou suffisante, outbound, gap
@@ -442,9 +443,11 @@ utiliser pour les distinguer. Les observations unité invalides du buffer conser
 dans `Track::finish()`, jamais à la réception. Avant groove et après touchdown restent diagnostiques.
 Dans le segment noté, une seule séquence invalide peut rester diagnostique uniquement si les deux
 séquences valides immédiatement adjacentes, leurs `capture_tick` strictement ordonnés et leurs temps
-source prouvent un intervalle total `<=300 ms`, sans intersection avec le bracket réel d'une gate.
-Les séries, intervalles plus longs, bornes incohérentes/manquantes et pertes touchant une gate
-produisent `InvalidTelemetry`. Si `capture_time_dcs` manque, les voisins séquence/tick/temps peuvent
+source prouvent un intervalle total `<=300 ms` ; en V/STOL, dont la note se lit sur les portes,
+le trou doit en plus éviter le bracket réel d'une gate (`assess_invalid_source_observation_coverage`
+ne reçoit les gates qu'en V/STOL). En CATOBAR, noté sur la trajectoire continue, un trou court
+sur une porte est traité comme ailleurs. Les séries, intervalles plus longs, bornes
+incohérentes/manquantes et, en V/STOL, pertes touchant une gate produisent `InvalidTelemetry`. Si `capture_time_dcs` manque, les voisins séquence/tick/temps peuvent
 borner prudemment le segment sans fabriquer d'instant exact ; sinon l'attribution reste
 `indeterminate_missing_source_time` et bloquante. Le temps Unix de réception n'est jamais substitué.
 Chaque observation sérialise `attribution_basis`, les bornes/les séquences voisines disponibles,
@@ -488,8 +491,8 @@ l'état du code (voir "Règles de vérité" plus haut).
 - États : `Missing`, `Late`, `Invalid`, `Valid`.
 - Validité : deux samples inbound encadrants, temps croissant, bracket <=300 ms, skew <=300 ms,
   phase/altitude admissibles. `GateQuality` conserve aussi les temps source des deux extrémités :
-  une observation source invalide située dans ce bracket reste bloquante même si le bracket vaut
-  au plus 300 ms. Si l'objet gate ponctuel manque ou n'est pas valide, mais que deux échantillons
+  en V/STOL, une observation source invalide située dans ce bracket reste bloquante même si le
+  bracket vaut au plus 300 ms. Si l'objet gate ponctuel manque ou n'est pas valide, mais que deux échantillons
   adjacents de la trajectoire continue encadrent réellement sa distance, sont
   valides/inbound/chronologiques et séparés de `<=300 ms`, leur bracket établit la couverture de
   la porte sans inventer de position (`recover_gate_coverage_from_trajectory`, `src/track.rs`) ;

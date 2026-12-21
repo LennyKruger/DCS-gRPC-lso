@@ -151,9 +151,11 @@ Si DCS signale qu'une lecture d'avion ou de porte-avions était invalide, le JSO
 capture, le côté concerné, le motif exact et l'instant séparé où l'erreur a été reçue. Une erreur
 prouvée avant le groove ou après le toucher reste un diagnostic. Dans le groove, une erreur isolée
 ne retire plus automatiquement la note lorsque les deux vraies captures qui l'encadrent prouvent
-qu'au plus 300 ms se sont écoulées et qu'aucune porte de mesure ne tombe dans ce trou. Le programme
-ne recrée aucune position manquante : il constate seulement que la couverture réelle reste assez
-serrée. Plusieurs erreurs de suite, un intervalle plus long ou une porte touchée restent bloquants.
+qu'au plus 300 ms se sont écoulées, même si ce trou tombe sur une porte de mesure. Seul l'AV-8B,
+dont la note est la moyenne de ses trois portes, garde une exigence de plus : aucune porte ne doit
+tomber dans ce trou. Le programme ne recrée aucune position manquante : il constate seulement que
+la couverture réelle reste assez serrée. Plusieurs erreurs de suite ou un intervalle plus long
+restent bloquants.
 Si l'heure de capture manque, la séquence, le tick DCS et les captures voisines peuvent seulement
 servir de bornes prudentes ; l'heure de réception n'est jamais utilisée à sa place. Sans bornes
 fiables, la note reste indisponible et le rapport l'indique explicitement.
