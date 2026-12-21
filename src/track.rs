@@ -16,7 +16,7 @@ use crate::telemetry::{
 use crate::transform::Transform;
 use crate::utils::{m_to_ft, m_to_nm};
 use crate::vstol_phases::{
-    VstolPhaseReport, VstolRecorder, VstolSample, TOUCHDOWN_SOURCE_DCS_EVENT,
+    SettledContact, VstolPhaseReport, VstolRecorder, TOUCHDOWN_SOURCE_DCS_EVENT,
     TOUCHDOWN_SOURCE_SETTLED,
 };
 
@@ -336,8 +336,9 @@ const POST_ARREST_EVIDENCE_WINDOW_S: f64 = 10.0;
 /// reference is farther than this from the hook touchdown point or from the nearest active
 /// V/STOL spot: its geometry does not belong to this pair.
 const TOUCHDOWN_MAX_HORIZONTAL_DISTANCE_M: f64 = 200.0;
-/// A V/STOL touchdown read from the series keeps recording this long after the contact, in DCS
-/// time, then stops: the 10 s that follow an accepted DCS touchdown event in the live recorder.
+/// A V/STOL touchdown read from the series keeps recording this long after the start of the rest
+/// on the deck, in DCS time, then stops: the 10 s that follow an accepted DCS touchdown event in
+/// the live recorder.
 const VSTOL_SETTLED_POST_CONTACT_WINDOW_S: f64 = 10.0;
 /// `WireEstimateEvidence::reason` when the estimate came from the hook transient; the only reason
 /// that also counts as arrest evidence (`arrest_evidence == "hook_transient"`).
@@ -950,6 +951,11 @@ pub struct Track {
     touchdown_horizontal_speed_mps: Option<f64>,
     /// What established the touchdown (`crate::vstol_phases::TOUCHDOWN_SOURCE_*`).
     touchdown_basis: Option<&'static str>,
+    /// V/STOL touchdown read from the series: start of the rest on the deck.
+    vstol_rest_start_time: Option<f64>,
+    /// V/STOL: the departure rule was held back at least once while the aircraft held near the
+    /// deck (logged once).
+    vstol_departure_deferred: bool,
     /// Ship-relative series from groove entry to touchdown, V/STOL only. The grade does not read
     /// it; when DCS sends no touchdown event, it alone shows the aircraft resting on the deck.
     vstol_recorder: Option<VstolRecorder>,
@@ -2082,6 +2088,8 @@ impl Track {
             spot_zone: SpotZoneObservation::default(),
             touchdown_horizontal_speed_mps: None,
             touchdown_basis: None,
+            vstol_rest_start_time: None,
+            vstol_departure_deferred: false,
             vstol_recorder: VstolRecorder::new(carrier_info, plane_info),
             health_red_announced: false,
             previous_wire_plane: [None; 4],
@@ -2418,20 +2426,20 @@ impl Track {
         // Tarawa, 21 December 2026: two events for eight landings). The aircraft resting on the
         // deck then establishes it.
         if self.grading.is_none() && self.entered_groove {
-            if let Some(contact) = self
+            if let Some(settled) = self
                 .vstol_recorder
                 .as_ref()
                 .and_then(VstolRecorder::settled_contact)
             {
-                self.settled_on_deck(contact);
+                self.settled_on_deck(settled);
             }
         }
         if sample_valid
             && self.touchdown_basis == Some(TOUCHDOWN_SOURCE_SETTLED)
             && matches!(self.grading, Some(Grading::Recovered { .. }))
             && self
-                .landing_time
-                .is_some_and(|contact| plane.time - contact >= VSTOL_SETTLED_POST_CONTACT_WINDOW_S)
+                .vstol_rest_start_time
+                .is_some_and(|rest| plane.time - rest >= VSTOL_SETTLED_POST_CONTACT_WINDOW_S)
         {
             tracing::debug!("V/STOL post-contact window elapsed; stop tracking");
             return false;
@@ -2480,7 +2488,10 @@ impl Track {
             if is_arrested_recovery {
                 self.min_distance_state = Some((carrier.clone(), plane.clone()));
             }
-        } else if sample_valid && distance - self.previous_distance > 150.0 {
+        } else if sample_valid
+            && distance - self.previous_distance > 150.0
+            && !self.vstol_holding_near_the_deck(plane.time, distance)
+        {
             match &self.grading {
                 Some(Grading::Recovered { .. }) => {
                     if self.carrier_info.is_vstol() {
@@ -3146,11 +3157,30 @@ impl Track {
         true
     }
 
+    /// V/STOL: the aircraft still holds near the deck (`VstolRecorder::holding_near_the_deck`),
+    /// so a distance to the spot that has grown is not a departure. AI AV-8Bs drifting forward
+    /// in a crosswind hover were closed as waveoffs before they landed (21 December 2026).
+    fn vstol_holding_near_the_deck(&mut self, time_dcs: f64, distance_m: f64) -> bool {
+        let holding = self
+            .vstol_recorder
+            .as_ref()
+            .is_some_and(|recorder| recorder.holding_near_the_deck(time_dcs));
+        if holding && !self.vstol_departure_deferred {
+            self.vstol_departure_deferred = true;
+            tracing::debug!(
+                distance_in_m = distance_m,
+                "V/STOL aircraft holding near the deck: not a departure"
+            );
+        }
+        holding
+    }
+
     /// A V/STOL landing DCS did not report: `contact` is the first sample of the stretch the
     /// aircraft has rested on the deck (`VstolRecorder::settled_contact`). It is admitted like a
     /// touchdown event, near an active spot, and read at the same reference: the spot distance is
     /// the one `landed` computes.
-    fn settled_on_deck(&mut self, contact: VstolSample) {
+    fn settled_on_deck(&mut self, settled: SettledContact) {
+        let contact = settled.contact;
         let CarrierRecovery::Vstol { landing_point, .. } = &self.carrier_info.recovery else {
             return;
         };
@@ -3170,7 +3200,7 @@ impl Track {
         let Some(recorder) = &mut self.vstol_recorder else {
             return;
         };
-        recorder.settle_without_event(contact);
+        recorder.settle_without_event(settled);
         self.touchdown_horizontal_speed_mps = recorder
             .aircraft_velocity_seen()
             .then_some(contact.world_horizontal_speed_mps);
@@ -3182,8 +3212,11 @@ impl Track {
         });
         self.landing_time = Some(contact.time_dcs);
         self.touchdown_basis = Some(TOUCHDOWN_SOURCE_SETTLED);
+        self.vstol_rest_start_time = Some(settled.rest_start_time_dcs);
         tracing::info!(
             contact_time_dcs = contact.time_dcs,
+            rest_start_time_dcs = settled.rest_start_time_dcs,
+            fell_through_the_deck = settled.fall_through.is_some(),
             spot_distance_m = self.spot_distance_m,
             "V/STOL touchdown read from the aircraft resting on the deck, without a DCS event"
         );

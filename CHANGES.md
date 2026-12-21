@@ -173,6 +173,23 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Fixed
 
+- A V/STOL pass whose aircraft drifted far from the spot while hovering was closed as a waveoff
+  (`WO?`) before it landed: the departure rule shared with CATOBAR (distance to the touchdown
+  point regrowing by more than 150 m) took a slow hover for a go-around. All four AI passes on the
+  crosswind Tarawa of 21 December 2026 were lost that way (hover 15 m above the deck, 141 m
+  forward and 73 m to port of the spot, 2 to 3.5 m/s). The rule is now held back while the
+  aircraft stays within 10 m/s of the ship, 60 m above the deck and 300 m of the spot, speed
+  measured from the latest positions so it also works in replay (`holding_near_the_deck`,
+  `src/vstol_phases.rs`; `src/track.rs`). This also keeps a V/STOL aircraft landed far from the
+  spot from reading as a touch-and-go. New `criteria` `holding_*`.
+- An AI AV-8B that reached the deck fell 44 to 53 m through it and was put back on it 6 to 10 s
+  later; the landing read without a DCS event was dated at the put-back. The contact is now the
+  sample where the aircraft reached the deck, and its position gives the spot distance; the same
+  dating applies in `vstol_phases` to a DCS event received during the fall. The sample that
+  reached the deck, already falling, is left out of the readings before the contact. New
+  additive `vstol_phases.deck_fall_through` and contact basis
+  `deck_reached_before_falling_through_it` (`src/vstol_phases.rs`); the recording now stops 10 s
+  after the start of the rest on the deck, not after the contact (`src/track.rs`).
 - A V/STOL landing that DCS did not report was never recorded as a landing. In the AI capture of
   21 December 2026 only two of eight AV-8B landings on the Tarawa emitted `Land`/`RunwayTouch`;
   the others ended as `ApproachOnly`/`telemetry_gap` or `WO?`. When no event comes, the landing is

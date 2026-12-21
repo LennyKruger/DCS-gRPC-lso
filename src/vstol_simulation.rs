@@ -46,6 +46,9 @@ struct CaseOnePass {
     /// cross. The distance gates are all further out and do not see it.
     ballooned_ft: f64,
     hover_s: f64,
+    /// After stopping abeam the spot, the aircraft slides this far forward at walking pace
+    /// (about 3 m/s at most) and hovers there, as AI AV-8Bs did in a crosswind.
+    hover_ahead_m: f64,
     /// Fore-and-aft wander of the hover: amplitude of one sine cycle.
     hover_wander_m: f64,
     /// Forward drift at the middle of the cross, corrected by its end.
@@ -65,6 +68,9 @@ struct CaseOnePass {
     touchdown_event: bool,
     /// Time the aircraft is still recorded on the deck after the contact.
     on_deck_s: f64,
+    /// As DCS did with AI AV-8Bs: once on the deck, the aircraft falls 48 m through it for this
+    /// long, then is put back on it for `on_deck_s`.
+    fall_through_s: Option<f64>,
 }
 
 impl CaseOnePass {
@@ -78,6 +84,7 @@ impl CaseOnePass {
             touchdown_past_spot_m: 0.0,
             ballooned_ft: 0.0,
             hover_s: 3.0,
+            hover_ahead_m: 0.0,
             hover_wander_m: 0.0,
             cross_bulge_m: 0.0,
             descent_s: 10.0,
@@ -87,6 +94,7 @@ impl CaseOnePass {
             waveoff_call_before_contact_s: None,
             touchdown_event: true,
             on_deck_s: 3.0,
+            fall_through_s: None,
         }
     }
 }
@@ -219,6 +227,17 @@ fn ship_relative_path(
     let touchdown_altitude_m = landing_point.y - plane_info.landing_reference.y;
     let hover_altitude_m = hover_altitude_m + pass.ballooned_ft * FT;
     let steps = |seconds: f64| (seconds / SAMPLE_PERIOD_S).round() as usize;
+    let slide_s = pass.hover_ahead_m / 2.0;
+    for step in 1..=steps(slide_s) {
+        let ratio = smoothstep(step as f64 / steps(slide_s) as f64);
+        path.push(hovering(
+            station_m + pass.hover_ahead_m * ratio,
+            axis_m,
+            hover_altitude_m,
+            false,
+        ));
+    }
+    let station_m = station_m + pass.hover_ahead_m;
     for step in 0..steps(pass.hover_s) {
         let cycle = 2.0 * PI * step as f64 / steps(pass.hover_s) as f64;
         path.push(hovering(
@@ -246,6 +265,17 @@ fn ship_relative_path(
             lerp(hover_altitude_m, touchdown_altitude_m, ratio),
             step == steps(pass.descent_s),
         ));
+    }
+    if let Some(fall_s) = pass.fall_through_s {
+        for step in 1..=steps(fall_s) {
+            let ratio = step as f64 / steps(fall_s) as f64;
+            path.push(hovering(
+                touchdown_forward_m,
+                touchdown_starboard_m,
+                touchdown_altitude_m - 48.0 * ratio * ratio,
+                false,
+            ));
+        }
     }
     for _ in 0..steps(pass.on_deck_s) {
         path.push(hovering(
@@ -1155,4 +1185,110 @@ fn a_late_dcs_event_still_establishes_the_touchdown() {
     });
     assert_eq!(flown.result.touchdown_basis, Some("dcs_event"));
     assert!(flown.ended_at_s.is_none());
+}
+
+#[test]
+fn a_hover_that_drifts_far_forward_of_the_spot_is_not_a_waveoff() {
+    // AI AV-8Bs in a crosswind drifted 140 m forward of the spot at 15 m above the deck before
+    // landing; the tracker closed those passes as waveoffs (21 December 2026).
+    let forward = CaseOnePass {
+        hover_ahead_m: 180.0,
+        touchdown_past_spot_m: 180.0,
+        ..CaseOnePass::textbook()
+    };
+    let reference = fly(CaseOnePass::textbook());
+    for touchdown_event in [true, false] {
+        let flown = fly(CaseOnePass {
+            touchdown_event,
+            on_deck_s: 12.0,
+            ..forward
+        });
+        let result = &flown.result;
+        assert!(
+            matches!(result.grading, Grading::Recovered { .. }),
+            "event {touchdown_event}: {:?}",
+            result.grading
+        );
+        assert_eq!(result.spot_grade, Some(SpotGrade::D));
+        assert_near(result.spot_distance_m.unwrap(), 180.0, 0.5, "spot distance");
+        // The gates are those of the textbook pass; only the spot bonus is lost.
+        assert_close(
+            points(&flown),
+            points(&reference) - 1.0,
+            "points without the spot bonus",
+        );
+    }
+}
+
+#[test]
+fn a_landing_that_falls_through_the_deck_is_dated_where_it_reached_it() {
+    let reference = fly(CaseOnePass::textbook());
+    // Without a DCS event, the landing is read once DCS has put the aircraft back on the deck.
+    let flown = fly(CaseOnePass {
+        touchdown_event: false,
+        fall_through_s: Some(8.0),
+        on_deck_s: 12.0,
+        ..CaseOnePass::textbook()
+    });
+    let result = &flown.result;
+    assert!(matches!(result.grading, Grading::Recovered { .. }));
+    assert_near(
+        result.touchdown_time_dcs.unwrap(),
+        flown.contact_time_s,
+        1e-6,
+        "contact at the deck, before the fall",
+    );
+    assert_eq!(result.pass_grade, reference.result.pass_grade);
+    assert_close(points(&flown), points(&reference), "points");
+    assert_near(
+        result.spot_distance_m.unwrap(),
+        reference.result.spot_distance_m.unwrap(),
+        1e-6,
+        "spot distance",
+    );
+    // The recording ends 10 s after the aircraft is put back on the deck.
+    assert_near(
+        flown.ended_at_s.unwrap(),
+        flown.contact_time_s + 8.0 + SAMPLE_PERIOD_S + 10.0,
+        1e-6,
+        "end of the recording",
+    );
+    let report = phases(&flown);
+    let fall = report.deck_fall_through.expect("the fall is reported");
+    assert_near(
+        fall.lowest_height_above_deck_m,
+        -48.0,
+        1e-6,
+        "lowest height",
+    );
+    let touchdown = report.phases.touchdown.unwrap();
+    assert_eq!(
+        touchdown.contact_basis,
+        "deck_reached_before_falling_through_it"
+    );
+    // The readings before the contact are those of the descent, not of the fall.
+    assert_eq!(
+        touchdown.before_contact,
+        phases(&reference).phases.touchdown.unwrap().before_contact
+    );
+
+    // A DCS event sent during the fall: the phases date the contact at the deck as well.
+    let flown = fly(CaseOnePass {
+        event_delay_s: 1.3,
+        fall_through_s: Some(8.0),
+        on_deck_s: 3.0,
+        ..CaseOnePass::textbook()
+    });
+    let touchdown = phases(&flown).phases.touchdown.unwrap();
+    assert_eq!(
+        touchdown.contact_basis,
+        "deck_reached_before_falling_through_it"
+    );
+    assert_near(
+        touchdown.contact_time_dcs,
+        flown.contact_time_s,
+        1e-6,
+        "contact at the deck",
+    );
+    assert!(phases(&flown).deck_fall_through.is_some());
 }

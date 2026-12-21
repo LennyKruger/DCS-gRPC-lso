@@ -76,7 +76,7 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 Branche `dev`, 21 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **498 réussis, 0 échec, 1 ignoré** (495 tests du
+- `cargo test --locked --no-fail-fast` : **504 réussis, 0 échec, 1 ignoré** (501 tests du
   binaire + 3 tests de provenance) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe --config <essai> grade-ab .ignore` avec `benefit_of_doubt_at_touchdown = false` : sur
@@ -113,13 +113,23 @@ Branche `dev`, 21 décembre 2026 :
   événement de toucher livré avant les derniers échantillons ou 0,6 s après le contact. Sans
   aucun événement de toucher, la même passe est lue posée depuis le pont (toucher de repli) avec
   la même note, les mêmes points et le même spot, et l'enregistrement s'arrête 10 s après ce
-  contact ; un événement 1,5 s après le contact reste la source du toucher. C'est une
-  simulation géométrique : elle ne prouve rien du comportement de DCS ;
-- rejeu `lso.exe file` des huit ACMI de la capture IA du 21 décembre 2026
-  (`.ignore/vstol-ia/`) : le toucher de repli lit trois des six posés sans événement DCS (`--`,
-  2,0 points, 109 à 144 m en avant du spot 7.5), aux mêmes instants que la série JSON live ; les
-  trois autres passes restent fermées en `WO?` avant le posé, les deux posés avec événement sont
-  inchangés. `grade-ab .ignore` reste identique (il relit les JSON) ;
+  contact ; un événement 1,5 s après le contact reste la source du toucher. Un stationnaire qui
+  glisse à 180 m en avant du spot puis se pose est noté `Recovered`, avec ou sans événement, et
+  n'est plus fermé en `WO?` (le test échoue sans la règle de maintien près du pont). Un posé qui
+  traverse le pont de 48 m pendant 8 s avant d'y être remis est daté à l'arrivée sur le pont, avec
+  la note, les points et le spot de la passe de référence, sans événement comme avec un événement
+  reçu pendant la chute. C'est une simulation géométrique : elle ne prouve rien du comportement de
+  DCS ;
+- captures IA du 21 décembre 2026 (`.ignore/vstol-ia/captures/`, même mission, serveur, DLL et
+  Lua DCS-gRPC) : `20261221-125514`, binaire d'avant le toucher de repli, deux événements de
+  toucher sur huit posés ; `20261221-150734`, binaire du commit `c30179c`, aucun événement sur
+  huit posés, les cinq posés du navire A lus en direct par le toucher de repli (`Recovered`, `--`,
+  2,0 points, 144 à 148 m en avant du spot 7.5, enregistrement arrêté 10 s après), les quatre
+  passes du navire B fermées en `WO?`. Le binaire courant n'a pas été exercé en direct : le rejeu
+  `lso.exe file` de ses ACMI date les huit posés du navire A à l'arrivée sur le pont, 6 à 10 s
+  avant la remise sur le pont, et ne ferme plus les passes B, dont les ACMI s'arrêtent avant le
+  posé. `grade-ab .ignore` reste identique (il relit les JSON). Comportement de l'IA DCS : aucun
+  pilote humain n'a exercé ces règles ;
 - position brute du porte-avions (`datums[].raw_carrier_position`, 218 rapports locaux) : elle
   avance sans palier entre deux échantillons. La position lissée (`filtered_carrier_position`)
   retarde de 1,5 à 3,6 m en source bufferisée et de 5 à 20 m en unary (médianes par rapport).
@@ -856,12 +866,32 @@ première (`touchdown_basis = "dcs_event"`). Sans lui, un toucher de repli le li
 qu'aucune issue n'est établie : le plan de contact reste à 1 m au plus du pont (dessus ou
 dessous), dans une bande de hauteur de 0,2 m, à 18 m au plus de l'axe du pont, pendant 2 s, sans
 trou de capture > 300 ms. Le contact est le premier échantillon de cette suite ; une descente
-finale à `v` m/s le date jusqu'à `0,2 / v` s trop tôt. Il reçoit la même admission à 200 m, la
+finale à `v` m/s le date jusqu'à `0,2 / v` s trop tôt. DCS laisse un AV-8B de l'IA qui atteint le
+pont le traverser (44 à 53 m dessous) puis le remet dessus 6 à 10 s plus tard : quand l'échantillon
+qui précède ce repos, sans trou, est à plus de 1 m sous le pont, le contact est le premier
+échantillon au niveau du pont ou dessous de la suite continue qui y mène, à 1 m au plus du pont
+(`deck_reached_before_fall_through`, `src/vstol_phases.rs`) ; sinon le repos. Un trou de capture
+qui cache ce moment laisse le contact au repos. Le même datage vaut pour un événement DCS reçu
+pendant la chute, mais dans `vstol_phases` seulement : `touchdown_time_dcs` reste alors l'heure de
+l'événement. Le toucher de repli reçoit la même admission à 200 m, la
 même issue `Recovered`, la même lecture du spot et les mêmes points qu'un toucher par événement ;
 `touchdown_basis` et `cause` valent `settled_on_deck_without_dcs_event`, aucun événement n'est
 inventé dans `event_correlation`, et `touchdown_horizontal_speed_mps` reste absent sans vitesse
-avion. Rien d'autre ne fermant alors la track, elle s'arrête 10 s après ce contact
-(`VSTOL_SETTLED_POST_CONTACT_WINDOW_S`). Un événement DCS arrivé ensuite est un doublon refusé.
+avion ; position et distance au spot sont celles du contact. Rien d'autre ne fermant alors la
+track, elle s'arrête 10 s après le début du repos (`VSTOL_SETTLED_POST_CONTACT_WINDOW_S`). Un
+événement DCS arrivé ensuite est un doublon refusé.
+
+Maintien près du pont V/STOL (`VstolRecorder::holding_near_the_deck`,
+`Track::vstol_holding_near_the_deck`) : la règle de départ commune (distance au point de toucher
+qui regrossit de plus de 150 m, voir « Déclencheur commun touch-and-go/Bolter ») ne s'applique pas
+tant que l'avion, après l'entrée en groove, reste à 10 m/s au plus par rapport au navire (vitesse
+tirée des positions sur 1 s, donc aussi en rejeu), à 60 m au plus au-dessus du pont et à 300 m au
+plus du spot. Elle vaut avant toute issue (pas de `WO?` pour un stationnaire qui dérive), après
+un appel waveoff DCS et après un toucher (pas de touch-and-go pour un avion posé loin du spot).
+Les dernières positions (3 s) sont gardées après le toucher pour ce seul usage. Sans échantillon
+récent ni vitesse mesurable, la règle de départ s'applique comme avant. Seuils `PROJECT-DERIVED`,
+réglés sur l'IA (stationnaire à 15 m au-dessus du pont, 141 m en avant et 73 m à bâbord du spot,
+2 à 3,5 m/s) ; un avion qui reste indéfiniment près du pont prolonge la passe.
 Positions seules, aucun RPC ajouté ; CATOBAR n'a pas de toucher de repli. La bande, plutôt qu'une
 vitesse entre deux échantillons, absorbe les marches de 2 à 14 cm de la hauteur d'un avion posé
 dans les positions DCS. Seuils `PROJECT-DERIVED`, réglés sur la capture IA du 21 décembre 2026,
@@ -907,9 +937,13 @@ CATOBAR) : **diagnostic, lu par aucune règle de notation**, absent du PNG, de D
   > 0,5 m/s qui franchit 10 m à bâbord du spot, borné par des pauses ≥ 1 s ou par le début de la
   descente ; `vertical_descent`, à moins de 10 m du point de toucher et ≤ 5 m/s, depuis le début de
   l'enfoncement jusqu'au contact ; `touchdown`. Le contact est le premier échantillon posé (≤ 1 m,
-  ≤ 0,3 m/s verticalement) tenu jusqu'à l'événement, sinon l'événement ; après un toucher de
-  repli, c'est le contact lu sur le pont (`contact_basis` et `touchdown_source` valent
-  `settled_on_deck_without_dcs_event`, sinon `touchdown_source = "dcs_event"`) ;
+  ≤ 0,3 m/s verticalement) tenu jusqu'à l'événement, l'arrivée sur le pont d'un avion qui le
+  traverse avant l'événement (`deck_reached_before_falling_through_it`), sinon l'événement ; après
+  un toucher de repli, c'est le contact lu sur le pont (`contact_basis` vaut
+  `settled_on_deck_without_dcs_event`, ou `deck_reached_before_falling_through_it` après une
+  traversée ; `touchdown_source` vaut `settled_on_deck_without_dcs_event`, sinon `dcs_event`).
+  Après une traversée suivie d'un repli, l'échantillon d'arrivée sur le pont, qui porte déjà la
+  chute, est retiré de la série ;
   `before_contact` donne le taux de descente, la dérive le long et en travers de la tramline et
   le cap relatif de l'échantillon le plus rapide en descente des 0,5 s précédentes.
 - Une phase indéterminable, ou contenant un trou de capture > 1 s, est absente et nommée dans
@@ -1395,8 +1429,11 @@ JSON porte `schema_version: 9`, évolution additive : aucun champ n'est supprim�
 - `touchdown_basis` (V/STOL seulement, absent sans toucher) : `dcs_event` ou
   `settled_on_deck_without_dcs_event` ; `cause` vaut alors `correlated_touchdown` ou
   `settled_on_deck_without_dcs_event`.
-- `vstol_phases` (V/STOL seulement) : `verdict_effect`, `criteria`, `manual_references`,
-  `relative_velocity_status`, `touchdown_source`, les cinq phases présentes, `absent_phases`,
+- `vstol_phases` (V/STOL seulement) : `verdict_effect`, `criteria` (dont `settled_*`,
+  `deck_max_lateral_from_centerline_m` et `holding_*`), `manual_references`,
+  `relative_velocity_status`, `touchdown_source`, `deck_fall_through` (instant d'arrivée sur le
+  pont, hauteur la plus basse, instant de remise sur le pont absent si un événement est venu
+  avant ; absent sans traversée), les cinq phases présentes, `absent_phases`,
   puis `series` et ses compteurs (`series_truncated_samples`, `series_skipped_*`,
   `series_max_skew_ms`) ; environ 0,5 Mo pour une minute de série à 20 Hz.
 

@@ -411,7 +411,14 @@ l'étape 3, le programme détermine l'issue :
   sur huit n'ont envoyé aucun signal). Quand le signal manque, le programme constate le posé
   lui-même : l'avion reste deux secondes au niveau du pont, immobile verticalement, au-dessus du
   pont. La passe est alors notée et reçoit ses points exactement comme si DCS avait signalé le
-  posé.
+  posé. Les Harrier de l'IA ont aussi un défaut : en touchant le pont, ils passent au travers,
+  tombent une cinquantaine de mètres et sont remis sur le pont quelques secondes plus tard. Le
+  programme date alors le posé à l'instant où l'avion a atteint le pont, pas à celui où il y est
+  remis.
+
+  Un Harrier peut aussi rester en stationnaire en glissant lentement avec le vent, parfois loin
+  du point de posé prévu. Tant qu'il reste lent, bas et près du navire, le programme ne le compte
+  pas comme une remise de gaz : il attend le posé.
 - **Bolter** : le train a touché le pont mais l'avion a continué et a redécollé sans s'arrêter
   (aucun brin accroché).
 - **Touch-and-go** : comme un bolter en apparence, mais la crosse était en position "up" par

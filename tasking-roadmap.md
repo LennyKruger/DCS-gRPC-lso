@@ -419,26 +419,34 @@ de l'IA apparus en vol, huit rapports. Fichiers dans `.ignore/vstol-ia/` : missi
 rapports et Tacview complet du serveur. Comportement de l'IA DCS, pas d'un pilote : aucun seuil de
 notation ne s'en tire. Le corpus étant sous `.ignore/`, il entre désormais dans `grade-ab .ignore`.
 
-- **Toucher V/STOL sans événement DCS — corrigé, non revalidé en vol.** Sur huit posés constatés,
-  deux seulement ont émis `Land`/`RunwayTouch`, et dans ces deux cas l'avion était passé 7 à 8 m
-  sous le pont (origine à 13,8 m MSL, contre 21,9 m pour un AV-8B posé). Un toucher de repli lit
-  désormais le posé sur le pont (voir AGENTS.md, « Toucher V/STOL ») ; rejoué sur les ACMI de cette
-  capture, il relit trois des six posés sans événement (`--`, 2,0 points, 109 à 144 m en avant du
-  spot 7.5). Les trois autres restent fermés en `WO?` avant le posé (point plus bas). Reste à
-  rejouer la mission `.ignore/vstol-ia/` avec le binaire courant, puis à vérifier avec un pilote
-  humain, dont les événements et la hauteur au repos peuvent différer : bande de 0,2 m, 2 s et
-  1 m sont réglés sur l'IA seule.
-- **Fin de série d'un posé IA inutilisable.** Dans les posés avec événement, l'origine descend à
-  3-5 m/s sous le pont dans la dernière seconde ; dans les posés sans événement, elle traverse le
-  pont et tombe 40 à 51 m dessous en une dizaine de secondes, puis l'avion est replacé sur le
-  pont, toutes vitesses relatives et cap relatif exactement nuls. Taux de descente et dérive « au
-  contact » n'y mesurent rien, et le toucher de repli, qui attend le repos sur le pont, date le
-  contact au replacement, une dizaine de secondes après le passage réel du pont. Dater le contact
-  au franchissement du pont reste à décider ; un pilote humain ne devrait pas traverser le pont.
-- **Clôture en remise de gaz pendant un stationnaire en avant — bug confirmé.** Avec le vent par
-  le travers, l'IA, nez au vent (jusqu'à 57° de cap relatif), dérive vers l'avant et à bâbord à
-  ~15 m au-dessus du pont ; à plus de 150 m du point de toucher (spot 7.5) la track se ferme en
-  `WO?`, puis l'avion se pose.
+- **Toucher V/STOL sans événement DCS — corrigé, revalidé avec l'IA seulement.** Sur huit posés
+  constatés, deux seulement ont émis `Land`/`RunwayTouch`, et dans ces deux cas l'avion était
+  passé 7 à 8 m sous le pont (origine à 13,8 m MSL, contre 21,9 m pour un AV-8B posé). Un toucher
+  de repli lit désormais le posé sur le pont (voir AGENTS.md, « Toucher V/STOL »). Mission rejouée
+  le même jour avec le binaire du commit `c30179c` (`captures/20261221-150734/`, même serveur,
+  même DLL/Lua, même mission, garde posée dès le départ) : DCS n'a émis aucun événement de toucher
+  sur huit posés ; les cinq posés du navire A sont lus `Recovered` par le repli (`--`, 2,0 points,
+  spot D à 144-148 m en avant du spot 7.5) et l'enregistrement s'arrête 10 s après le contact ;
+  les quatre passes du navire B restent fermées en `WO?` avant le posé (point plus bas). Reste à
+  vérifier avec un pilote humain, dont les événements et la hauteur au repos peuvent différer :
+  bande de 0,2 m, 2 s et 1 m sont réglés sur l'IA seule.
+- **Contact d'un posé IA daté à l'arrivée sur le pont — corrigé, non revalidé en direct.** Dans
+  les posés avec événement, l'origine descend à 3-5 m/s sous le pont dans la dernière seconde ;
+  dans les posés sans événement, elle traverse le pont et tombe 44 à 53 m dessous en 6 à 10 s,
+  puis l'avion est replacé sur le pont, toutes vitesses relatives et cap relatif exactement nuls.
+  Le contact est désormais daté à l'arrivée sur le pont, que le toucher vienne du repli ou d'un
+  événement reçu pendant la chute (`vstol_phases` seulement dans ce dernier cas, où
+  `touchdown_time_dcs` reste l'heure de l'événement). Rejoué sur les ACMI des deux captures, les
+  huit posés du navire A sont datés 6 à 10 s avant la remise sur le pont. Reste à rejouer la
+  mission en direct ; un pilote humain ne devrait pas traverser le pont.
+- **Clôture en remise de gaz pendant un stationnaire en avant — corrigé, non revalidé en
+  direct.** Avec le vent par le travers, l'IA, nez au vent (jusqu'à 57° de cap relatif), dérive
+  vers l'avant et à bâbord à ~15 m au-dessus du pont, à 2-3,5 m/s ; à plus de 150 m du point de
+  toucher, la track se fermait en `WO?` avant le posé (quatre passes sur quatre au second essai).
+  La règle de départ est désormais suspendue tant que l'avion reste lent, bas et près du spot
+  (voir AGENTS.md, « Maintien près du pont V/STOL »). Le rejeu ne peut pas le montrer : les ACMI
+  des passes B s'arrêtent à l'ancienne clôture. Reste à rejouer la mission en direct, puis à
+  confronter les seuils (10 m/s, 60 m, 300 m) à un pilote humain.
 - **Nouvel enregistrement d'un avion arrêté sur le pont.** Un AV-8B arrêté à l'avant du pont est
   à plus de 200 m du spot 7.5 : le détecteur ne l'exclut plus et ouvre une tentative fantôme.
 - **Phases ancrées sur le spot 7.5.** L'IA arrive tout droit sur une ligne 27 à 37 m à bâbord du

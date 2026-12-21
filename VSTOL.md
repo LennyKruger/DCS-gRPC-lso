@@ -48,8 +48,14 @@ active spot (`touchdown_basis = "dcs_event"`). DCS does not always send it: in a
 resting on the deck after groove entry: the ground-contact plane stays within 1 m of the deck,
 inside a 0.2 m height band, within 18 m of the ship's centerline, for 2 s with no capture gap over
 300 ms. The contact is the first sample of that rest (`touchdown_basis` and `cause` =
-`settled_on_deck_without_dcs_event`). It gets the same admission, spot reading and points as an
-event, and the recording stops 10 s later. These thresholds are `PROJECT-DERIVED`, set on AI
+`settled_on_deck_without_dcs_event`). DCS lets an AI AV-8B that reaches the deck fall through it
+and puts it back on it 6 to 10 s later: the contact is then the sample where the aircraft reached
+the deck (`vstol_phases.deck_fall_through`). It gets the same admission, spot reading and points
+as an event, and the recording stops 10 s after the start of the rest.
+
+A hovering aircraft is not leaving the ship: while it stays within 10 m/s of the ship, 60 m above
+the deck and 300 m of the spot, a distance to the spot that has grown by more than 150 m does not
+close the pass as a waveoff, nor turn a landing into a touch-and-go. These thresholds are `PROJECT-DERIVED`, set on AI
 landings, and not yet flown by a human pilot.
 
 ## Phases after the last gate (diagnostic)
