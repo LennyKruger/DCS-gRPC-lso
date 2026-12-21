@@ -186,13 +186,16 @@ struct RecoveryReport<'a> {
     /// event and the aircraft was seen resting on the deck. Absent without a touchdown.
     #[serde(skip_serializing_if = "Option::is_none")]
     touchdown_basis: Option<&'static str>,
-    /// V/STOL grading by episodes (`crate::vstol_grading`), computed beside the production grade
-    /// and written here as information only: the grade, points, Discord, PNG and SQLite are the
-    /// production ones. Absent for an arrested recovery.
+    /// V/STOL grading by episodes (`crate::vstol_grading`): the production V/STOL grade, points
+    /// and reason come from it. Absent for an arrested recovery.
     #[serde(skip_serializing_if = "Option::is_none")]
     vstol_assessment: Option<&'a crate::vstol_grading::VstolAssessment>,
+    /// The V/STOL grade up to `project-derived-v7` (mean of the gates plus the spot bonus), for
+    /// comparison only. Absent for an arrested recovery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vstol_gate_grade: Option<&'a crate::vstol_grading::VstolGateGrade>,
     /// Ship-relative V/STOL series from groove entry to touchdown, the phases found in it and
-    /// their measurements (`crate::vstol_phases`). Diagnostic only: no grading rule reads it.
+    /// their measurements (`crate::vstol_phases`). The grading by episodes reads its phases.
     /// Absent for an arrested recovery.
     #[serde(skip_serializing_if = "Option::is_none")]
     vstol_phases: Option<&'a crate::vstol_phases::VstolPhaseReport>,
@@ -256,7 +259,7 @@ struct ReportCauses<'a> {
 // v5: lineup inside that window uses a fixed 150 m angular reference and exposes its raw offset
 // in metres, so proximity to the ramp does not silently tighten the lateral threshold.
 // v7: CASE I CATOBAR evaluates correction from the episode peak with zone-specific deadlines.
-const GRADING_VERSION: &str = "project-derived-v7";
+const GRADING_VERSION: &str = "project-derived-v8";
 const GRADING_SOURCE: &str = "PROJECT-DERIVED";
 #[derive(Debug)]
 struct HookPoll {
@@ -549,9 +552,9 @@ struct PilotNotes {
 
 /// DCS writes no comment for a touch-and-go, a pass without a ball call or a straight-in it
 /// never saw; the project's own graded episodes are then written in the same shorthand
-/// (`crate::lso_notation::from_episodes`), and the gate summary is used when there are no
-/// episodes (V/STOL, gates-only grading) -- always marked measured, never presented as a
-/// DCS/NATOPS comment.
+/// (`crate::lso_notation::from_episodes`; for V/STOL, the groove episodes of its grading by
+/// episodes), and the gate summary is used when there are none (gates-only grading, a clean
+/// groove) -- always marked measured, never presented as a DCS/NATOPS comment.
 fn pilot_notes(track: &crate::track::TrackResult) -> PilotNotes {
     let non_empty = |s: String| (!s.is_empty()).then_some(s);
     if let Some(comment) = &track.dcs_grading {
@@ -561,7 +564,12 @@ fn pilot_notes(track: &crate::track::TrackResult) -> PilotNotes {
             source: Some("dcs"),
         };
     }
-    let measured = crate::lso_notation::from_episodes(&track.grading_episodes);
+    let measured = crate::lso_notation::from_episodes(
+        track
+            .vstol_assessment
+            .as_ref()
+            .map_or(&track.grading_episodes, |assessment| &assessment.episodes),
+    );
     let (notation, notes) = if measured.deviations.is_empty() {
         (
             None,
@@ -1821,11 +1829,18 @@ pub async fn record_recovery(
         actual_nearest_spot: track.actual_nearest_spot,
         spot_grade: track.spot_grade,
         spot_distance_m: track.spot_distance_m,
-        spot_bonus_points: track.spot_grade.map(|g| g.bonus_points()),
+        // The spot bonus left the V/STOL points with `project-derived-v8`; the former value is
+        // in `vstol_gate_grade`.
+        spot_bonus_points: None,
         dcs_grading: track.dcs_grading.as_deref(),
         dcs_grading_parsed: track.dcs_grading.as_deref().map(crate::lso_notation::parse),
-        lso_notation_measured: Some(crate::lso_notation::from_episodes(&track.grading_episodes))
-            .filter(|notation| !notation.deviations.is_empty()),
+        lso_notation_measured: Some(crate::lso_notation::from_episodes(
+            track
+                .vstol_assessment
+                .as_ref()
+                .map_or(&track.grading_episodes, |assessment| &assessment.episodes),
+        ))
+        .filter(|notation| !notation.deviations.is_empty()),
         gate_deviations: &track.gate_deviations,
         trajectory_deviations: &track.trajectory_deviations,
         grading_episodes: &track.grading_episodes,
@@ -1899,6 +1914,7 @@ pub async fn record_recovery(
         touchdown_horizontal_speed_mps: track.touchdown_horizontal_speed_mps,
         touchdown_basis: track.touchdown_basis,
         vstol_assessment: track.vstol_assessment.as_ref(),
+        vstol_gate_grade: track.vstol_gate_grade.as_ref(),
         vstol_phases: track.vstol_phases.as_ref(),
         final_coverage: track.final_coverage,
         hook_observation: &track.hook_observation,
@@ -2220,19 +2236,14 @@ pub async fn record_recovery(
                 {
                     embed = embed.field(
                         "Spot 7.5",
-                        format!(
-                            "{} — {:.2} m — +{:.2} pt",
-                            spot_grade.label(),
-                            distance_m,
-                            spot_grade.bonus_points()
-                        ),
+                        format!("{} — {:.2} m", spot_grade.label(), distance_m),
                         false,
                     );
                 }
                 // Diagnostic phases, one line each (`VstolPhaseReport::display_lines`).
                 if let Some(phases) = &track.vstol_phases {
                     embed = embed.field(
-                        "V/STOL phases (measured, not graded)",
+                        "V/STOL phases (measured)",
                         discord_field_value(&phases.display_lines().join("\n")),
                         false,
                     );

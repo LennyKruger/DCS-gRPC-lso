@@ -304,7 +304,7 @@ groove de 15 à 18 s (médiane 20 s, 55 au-dessus de 18 s) : à regarder avant d
   passe humaine ne soit refusée pour `capture_gap_over_300_ms`, notamment en source `unary`, et
   faire revoir humainement les écarts de base/finale des entrées en groove tardives (sous 1/2 NM,
   35 des 134 trajectoires locales) pour vérifier que la règle ne masque pas une situation
-  dangereuse. V/STOL reste aux trois portes.
+  dangereuse.
 - **Bolter et survol.** Valider le plafond 50 ft, la preuve de contact géométrique à 1,0 m et le
   refus d’un bolter contredit par `GRADE:WO`, notamment sur bolter léger, survol bas et rebond.
 - **Crosse F-14.** Vérifier l’offset vertical `+1,0 m` et le gel de lecture au premier contact sur
@@ -390,25 +390,26 @@ translation, régularité, taux de descente, dérive au toucher, distance au spo
    (`height_above_deck_m` proche de 0) ; heure de l'événement `Land` contre `contact_time_dcs` ;
    `series_skipped_*` et `max_sample_gap_s` ; taille du JSON. Les seuils de `criteria` ne sont
    réglés que sur la simulation : les corriger sur ces vols avant l'étape 3.
-3. **Notation par épisodes : règles décidées le 21 décembre 2026, calculée en parallèle, pas en
-   production.** Le bloc JSON `vstol_assessment` et le second tableau de `grade-ab` la donnent à
-   côté de la note de production (voir AGENTS.md, « Notation V/STOL par épisodes »). Exercée sur
-   la simulation et sur les 41 rapports IA, jamais sur un vol humain. Reste, avec les vols de
-   l'étape 2 : régler les seuils en comparant les deux notes dans `grade-ab` (tailles des phases
-   en mètres, lectures du toucher, Cut à 5 m/s, délais des phases, critères de `vstol_phases`),
-   puis basculer d'un coup : `GRADING_VERSION` v8, note et points de production, Discord, PNG et
-   SQLite, retrait du bonus de spot (lettre conservée), section V/STOL de `lso.toml` et de la page
-   de réglages, notice pilote V/STOL. La correction de la référence de toucher et la recalibration
-   du spot restent hors de ce chantier.
+3. **Notation par épisodes : en production depuis `project-derived-v8` (décision du
+   21 décembre 2026), avant tout vol humain.** Note, points et raison viennent de
+   `vstol_assessment` ; l'ancienne note des portes reste dans `vstol_gate_grade` (voir AGENTS.md,
+   « Notation V/STOL par épisodes »). Exercée sur la simulation et, recalculée, sur les 41
+   rapports IA écrits en v7 ; jamais en direct par un binaire v8, ni sur un vol humain, ni vue sur
+   un vrai Discord. Reste, avec les vols de l'étape 2 : vérifier en direct la note, les points et
+   la cause `insufficient_coverage` sur les quatre surfaces ; régler les seuils en comparant
+   `vstol_assessment` et `vstol_gate_grade` (tailles des phases en mètres, lectures du toucher,
+   Cut à 5 m/s, délais des phases, critères de `vstol_phases`) ; section V/STOL de `lso.toml` et
+   de la page de réglages ; notice pilote V/STOL. La correction de la référence de toucher et la
+   recalibration du spot restent hors de ce chantier.
 
-Points ouverts de la notation par épisodes, à trancher avant la bascule :
+Points ouverts de la notation par épisodes, passée en production sans les trancher :
 
 - **Groove au-dessus de 500 ft.** Un groove volé en entier au-dessus de 500 ft MSL n'a aucun
   échantillon noté et sort `NC`, sans points, au lieu d'un `--` : la garde de 500 ft de la
   trajectoire V/STOL a été gardée telle quelle.
 - **Observation source invalide dans le bracket d'une porte.** Elle reste bloquante en V/STOL
   (`invalid_telemetry`), donc aussi pour la notation par épisodes, alors que les portes n'y sont
-  plus que des mesures ; à aligner sur la règle CATOBAR à la bascule.
+  plus que des mesures ; à aligner sur la règle CATOBAR.
 - **Échantillons de circuit espacés.** Avant la zone notée de production (3/4 NM et 500 ft), un
   `datum` sur quatre est gardé : 0,2 s à 20 Hz en source bufferisée, mais 0,4 s en unary à
   10 Hz, où un roll-out au-delà de 3/4 NM ne serait ni confirmé ni couvert.
@@ -430,13 +431,6 @@ rapports CATOBAR locaux.
 Constats de la simulation Case 1 du 20 décembre 2026 (`src/vstol_simulation.rs`, géométrie
 supposée, à confronter à un vol réel avant toute décision) :
 
-- **Porte 3/4 NM lue dans le virage, référence sans palier, seuils d'étiquette — tranchés le
-  21 décembre 2026, en production seulement à la bascule.** Pour un roll-out à 0,6 NM, la porte
-  3/4 NM porte le lineup du virage et coûte une note (4,33 points) ; à 0,4 NM la passe n'est pas
-  notée ; un groove à 300 ft se lit 0,74° bas à 3/4 NM (4,67 points) ; l'approche passe à `OK`
-  dès 3,5 de moyenne et la note finale à 4,0 ; `_OK_` n'existe pas. La notation par épisodes
-  règle les quatre (roll-out, palier de 300 ft, points selon la note, `_OK_` V/STOL) : ces passes
-  y sont `_OK_`. La note de production garde ces défauts jusqu'à la bascule.
 - **Référence de toucher AV-8B — bug probable, à vérifier.** `AV8B.landing_reference` porte ses
   3,43 m sur l'axe latéral du repère avion (z est l'axe avant), alors qu'elle vise le poste
   pilote. Si le spot 7.5 a été calibré avec ce même décalage, un posé aligné sur le navire se lit
@@ -535,10 +529,9 @@ trouvés viennent du script MOOSE `Ops.Airboss`, qui est un précédent logiciel
 - **Ce que cela éclaire.** La pente à 3° coupe 350 ft à 0,72 NM et 300 ft à 0,57 NM : à 3/4 NM un
   avion en palier dans la plage du manuel est sous la droite par construction. La lecture « basse »
   de la porte 3/4 NM et sa lecture en virage relèvent donc du même défaut de mesure, pas du
-  pilotage. Les bandes de la note de production V/STOL sont les constantes compilées CATOBAR
-  (`GS_SLIGHT_*`, `GS_SIGNIFICANT`, `LU_SLIGHT`, `LU_MEDIUM`, `src/grading.rs`) ; celles de la
-  notation par épisodes sont des constantes distinctes (`GROOVE_POLICY` et tailles des phases,
-  `src/vstol_grading.rs`), égales aux valeurs CATOBAR pour le groove.
+  pilotage. La notation par épisodes, en production, ne lit plus les portes : ses bandes sont des
+  constantes distinctes (`GROOVE_POLICY` et tailles des phases, `src/vstol_grading.rs`), égales
+  aux valeurs CATOBAR pour le groove.
 
 ## Détection du cas de recovery (Case I / II / III)
 

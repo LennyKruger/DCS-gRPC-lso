@@ -4,7 +4,7 @@
 > Dépôt `E:\DCS stuffs\Initiative ESG\DCS-gRPC-lso`, branche de travail `dev`. `git log -1` et
 > `git status` font foi pour le dernier commit et l'état du working tree : ils ne sont pas recopiés
 > ici. Crate `lso` 0.5.0, Rust 2021 ; les changements postérieurs à 0.5.0 sont sous `Unreleased`
-> dans [CHANGES.md](CHANGES.md). Grading `project-derived-v7`, rapports JSON `schema_version` 9,
+> dans [CHANGES.md](CHANGES.md). Grading `project-derived-v8`, rapports JSON `schema_version` 9,
 > stubs DCS-gRPC `v0.10.0`. Le greenie board est la page LSO du DCS Web Dashboard, qui lit `lso.db`
 > directement (WAL) : LSO n'embarque aucun dashboard.
 
@@ -115,35 +115,38 @@ Branche `dev`, 21 décembre 2026 :
 - la simulation V/STOL ([src/vstol_simulation.rs](src/vstol_simulation.rs), tests uniquement) fait
   voler dans `Track` une passe Case 1 AV-8B/Tarawa complète, du vent arrière au posé vertical, sur
   un navire en route : passe de référence (roll-out à 0,75 NM, groove à 350 ft) posée sur le spot,
-  trois portes valides, `OK` et 5,0 points ; même lecture quels que soient le cap et la vitesse du
-  navire ; second `Land` refusé ; bonus de spot A/B/C/D appliqué de bout en bout. Elle montre
+  trois portes valides, `_OK_` et 5,0 points (l'ancienne note des portes, `vstol_gate_grade`, y
+  lisait `OK` et 5,0 avec le bonus) ; même lecture quels que soient le cap et la vitesse du
+  navire ; second `Land` refusé ; lettre de spot A/B/C/D lue de bout en bout. Elle montre
   aussi les phases de `vstol_phases` avec les valeurs volées, des variantes (stationnaire 30 ft
   trop haut ou errant, dérive pendant la translation, posé dur, nez décalé) lues comme telles sans
-  que la note bouge, la même lecture quels que soient le cap et la vitesse du navire, et un
+  que l'ancienne note des portes bouge, la même lecture quels que soient le cap et la vitesse du navire, et un
   événement de toucher livré avant les derniers échantillons ou 0,6 s après le contact. Sans
   aucun événement de toucher, la même passe est lue posée depuis le pont (toucher de repli) avec
   la même note, les mêmes points et le même spot, et l'enregistrement s'arrête 10 s après ce
   contact ; un événement 1,5 s après le contact reste la source du toucher. Un stationnaire qui
-  glisse à 180 m en avant du spot puis se pose est noté `Recovered`, avec ou sans événement, et
-  n'est plus fermé en `WO?` (le test échoue sans la règle de maintien près du pont). Un posé qui
+  glisse à 180 m en avant du spot puis se pose est noté `Recovered` et `--`, avec ou sans
+  événement, et n'est plus fermé en `WO?` (le test échoue sans la règle de maintien près du pont). Un posé qui
   traverse le pont de 48 m pendant 8 s avant d'y être remis est daté à l'arrivée sur le pont, avec
   la note, les points et le spot de la passe de référence, sans événement comme avec un événement
   reçu pendant la chute. C'est une simulation géométrique : elle ne prouve rien du comportement de
   DCS ;
-- la notation V/STOL par épisodes (information seulement, `vstol_assessment`) lit sur cette
-  simulation : passe de référence `_OK_` et 5,0 points, quels que soient le cap et la vitesse du
-  navire, sans événement de toucher, avec traversée du pont ou après un appel waveoff DCS ; groove
-  en palier à 300 ft `_OK_` (production 4,67) ; roll-out à 0,6 et 0,4 NM noté depuis la sortie de
-  virage, `_OK_` (production 4,33 et `NC`) ; ballon de 30 ft `--` (pente en `IN CLOSE`,
-  stationnaire et translation trop hauts) ; stationnaire 30 m en avant `--` ; dérive de 12 m
-  corrigée pendant la translation `OK` ; posé à 2/4/8 m du spot `OK`/`(OK)`/`--` ; descente
-  finale de 3 s (4,9 m/s au contact) `--`, de 2,5 s (5,9 m/s) `C` ; stationnaire trop agité pour
-  être reconnu, non noté. La note de production reste `OK` dans tous ces cas. Sur les 41 rapports
-  IA de `.ignore/vstol-ia` (`grade-ab`), toutes les finales sont reconnues par leur roll-out vers
-  1,1 NM ; 20 posés restent `--` (posés 112 à 156 m du spot), 13 `WO?` et trois finales sans issue
-  `--` sans points restent inchangés, et cinq posés de la capture `20261221-150734` passent de `--`
-  à `C`, artefact de ces anciens rapports dont la lecture de contact date de la traversée du pont
-  (13 m/s ; 1,5 à 1,8 m/s dans les captures suivantes) ;
+- la notation V/STOL par épisodes (note de production depuis `project-derived-v8`,
+  `vstol_assessment`) lit sur cette simulation : passe de référence `_OK_` et 5,0 points, quels
+  que soient le cap et la vitesse du navire, sans événement de toucher, avec traversée du pont ou
+  après un appel waveoff DCS ; groove en palier à 300 ft `_OK_` (ancienne note des portes 4,67) ;
+  roll-out à 0,6, 0,5 et 0,4 NM noté depuis la sortie de virage, `_OK_` (ancienne note 4,33,
+  4,33 et `NC`) ; ballon de 30 ft `--` (pente en `IN CLOSE`, stationnaire et translation trop
+  hauts) ; stationnaire 30 m en avant `--` ; dérive de 12 m corrigée pendant la translation `OK` ;
+  posé à 2/4/8 m du spot `OK`/`(OK)`/`--` (ancienne note `OK`, 4,75/4,5/4,0) ; descente finale de
+  3 s (4,9 m/s au contact) `--`, de 2,5 s (5,9 m/s) `C` ; stationnaire trop agité pour être
+  reconnu, non noté ; stationnaire 180 m en avant puis posé `--`. L'ancienne note des portes lit
+  `OK` dans tous ces cas. Sur les 41 rapports IA de `.ignore/vstol-ia` (`grade-ab`, rapports
+  écrits en v7), toutes les finales sont reconnues par leur roll-out vers 1,1 NM ; 20 posés
+  restent `--` (posés 112 à 156 m du spot), 13 `WO?` et trois finales sans issue `--` sans points
+  restent inchangés, et cinq posés de la capture `20261221-150734` passent de `--` à `C`, artefact
+  de ces anciens rapports dont la lecture de contact date de la traversée du pont (13 m/s ; 1,5 à
+  1,8 m/s dans les captures suivantes) ;
 - captures IA du 21 décembre 2026 (`.ignore/vstol-ia/captures/`, même mission, serveur, DLL et
   Lua DCS-gRPC) : `20261221-125514`, binaire d'avant le toucher de repli, deux événements de
   toucher sur huit posés ; `20261221-150734`, binaire du commit `c30179c`, aucun événement sur
@@ -214,7 +217,8 @@ débrief (JSON, PNG, ACMI, SQLite, Discord).
   `lso groove-ab` sont des diagnostics hors-ligne en lecture seule, jamais des rejeux live ;
   `lso weather` est un diagnostic live en lecture seule qui imprime la météo mission brute.
 
-Le grade est un score **PROJECT-DERIVED** `project-derived-v7`, jamais une certification
+Le grade est un score **PROJECT-DERIVED** `project-derived-v8` (CATOBAR inchangé depuis v7,
+V/STOL noté par épisodes), jamais une certification
 USN/USMC. Puissance moteur et mouvement du pont ne sont pas notés ; l'auteur d'un
 waveoff ne vient que du LQM DCS. L'AoA
 entre dans le classificateur CASE I CATOBAR uniquement quand la référence de vent est établie ; le
@@ -385,14 +389,13 @@ Frontières implémentées (fichiers vérifiés présents) :
   vérifications excluraient de vraies approches légitimes.
 - [src/telemetry.rs](src/telemetry.rs) : politique de fraîcheur monotone, skew, extrapolation et
   reset après coupure — voir "Contrat de télémétrie" plus bas pour les seuils exacts.
-- [src/grading.rs](src/grading.rs) : score projet CATOBAR et modèle V/STOL expérimental — voir
-  "Gates, outcomes et câble" plus bas.
+- [src/grading.rs](src/grading.rs) : score projet CATOBAR, moteur d'épisodes commun et ancienne
+  note V/STOL des portes — voir "Gates, outcomes et câble" plus bas.
 - [src/vstol_phases.rs](src/vstol_phases.rs) : série V/STOL continue dans le repère du navire,
-  détecteur de phases pur et mesures par phase, diagnostiques seulement — voir "Phases V/STOL"
-  dans "Gates, outcomes et câble".
-- [src/vstol_grading.rs](src/vstol_grading.rs) : notation V/STOL par épisodes, pure, calculée à
-  côté de la note de production et écrite en information seulement — voir "Notation V/STOL par
-  épisodes" dans "Gates, outcomes et câble".
+  détecteur de phases pur et mesures par phase — voir "Phases V/STOL" dans "Gates, outcomes et
+  câble".
+- [src/vstol_grading.rs](src/vstol_grading.rs) : notation V/STOL par épisodes, pure, note de
+  production V/STOL — voir "Notation V/STOL par épisodes" dans "Gates, outcomes et câble".
 - [src/db.rs](src/db.rs) : migrations additives et persistance privée idempotente — voir
   "Persistance et atomicité" plus bas.
 - [src/metrics.rs](src/metrics.rs) : instrumentation RPC/stream/queue/IO/rendu — voir
@@ -554,8 +557,9 @@ l'état du code (voir "Règles de vérité" plus haut).
   (`GateDeviations::three_quarter_counts`/`all_valid`) ; échec `insufficient_gates`. Sur le
   corpus local (454 rapports CATOBAR), aucune trajectoire n'a d'intervalle de plus de 300 ms, une
   seule s'arrête avant 463 m (Ghost-72, 12 septembre 2026, déjà `NC`) et aucune note ne change.
-  Décision utilisateur du 21 décembre 2026, `PROJECT-DERIVED`. **V/STOL exige toujours les trois
-  portes** (sa note est la moyenne des trois portes ; `final_coverage` absent) ; `lso.exe
+  Décision utilisateur du 21 décembre 2026, `PROJECT-DERIVED`. V/STOL n'a pas de
+  `final_coverage` : sa couverture est celle de la notation par épisodes (groove, phases, contact,
+  spot ; voir "Notation V/STOL par épisodes") et ses portes ne sont que des mesures ; `lso.exe
   cadence-ab` ne juge aucune éligibilité. La revue humaine de sécurité des écarts de base/finale
   reste ouverte dans [tasking-roadmap.md](tasking-roadmap.md).
 - Démarrage à l'intérieur : `Late`, jamais de donnée inventée.
@@ -681,8 +685,9 @@ l'état du code (voir "Règles de vérité" plus haut).
   roulage (le T-45 ne présente pas ce biais). `F14_HOOK` porte donc une correction verticale
   empirique `F14_HOOK_VERTICAL_CORRECTION_M = +1,0 m`, `PROJECT-DERIVED`, confirmée live pour le
   F-14B(U) uniquement ; à vérifier sur F-14A/F-14B et à remplacer par une remesure ModelViewer2.
-- Grading v7 (`project-derived-v7`, `GRADING_VERSION` dans `src/tasks/record_recovery.rs`), CATOBAR
-  uniquement (pattern Case I et straight-in Case III) : `compute_catobar_assessment_with_policy`
+- Grading CATOBAR v7 (`GRADING_VERSION` = `project-derived-v8` dans
+  `src/tasks/record_recovery.rs` ; v8 n'a changé que V/STOL), pattern Case I et straight-in
+  Case III : `compute_catobar_assessment_with_policy`
   (`src/grading.rs`) découpe la trajectoire continue, de l'entrée en groove au toucher, en épisodes
   sur trois axes indépendants (glideslope, lineup, AoA), puis lit la note du pire épisode dans la
   table de convention plus bas. La politique de production est `CatobarGradingPolicy::CONVENTION`
@@ -835,7 +840,8 @@ interne ; `cause`/`causes` (voir "Contrats de données") distinguent déjà :
 | `invalid_telemetry` | un sample noté a échoué à la validation (skew, temps non croissant...) | Télémétrie trop dégradée pour mesurer |
 | `position_buffer_limit` | buffer de position débordé/perdu dans le segment noté | Télémétrie trop dégradée pour mesurer |
 | `insufficient_coverage` | CATOBAR : trajectoire continue arrêtée avant 463 m, ou intervalle de plus de 300 ms / temps non croissant entre deux échantillons (`final_coverage.reason`) | Structurel — rien à noter |
-| `insufficient_gates` | V/STOL, ou CATOBAR sans trajectoire continue : couverture valide/ordonnée incomplète aux gates requises (deux ou trois selon l'éligibilité CATOBAR 3/4 NM) | Structurel — rien à noter |
+| `insufficient_coverage` (V/STOL) | notation par épisodes privée de points faute d'observation : pas d'entrée en groove, groove non couvert, phase cachée par un trou, contact ou spot non mesuré (`vstol_assessment.cause` donne la raison exacte) | Structurel — rien à noter |
+| `insufficient_gates` | CATOBAR sans trajectoire continue : couverture valide/ordonnée incomplète aux gates requises (deux ou trois selon l'éligibilité CATOBAR 3/4 NM) | Structurel — rien à noter |
 | `unconfirmed_arrest` | contact observé mais aucun brin DCS/LQM ne confirme un arrêt | Preuve manquante, pas une mesure |
 | `unknown` (`Grading::Unknown`) | avion suivi mais jamais devenu une approche notée | Pas un problème de télémétrie du tout |
 
@@ -923,20 +929,28 @@ jamais en `Bolter` (concept CATOBAR non transposé tel quel). Des contacts dupli
 comme preuve de robustesse plutôt qu'écrasés. Aucune de ces observations ne prouve l'ordre ou la
 fiabilité des événements DCS réels côté Tarawa — voir [tasking-roadmap.md](tasking-roadmap.md).
 
-Points V/STOL (`Track::finish()`, `src/track.rs`) : une passe posée vaut la moyenne des trois
-portes plus le bonus de spot, plafonnés à 5,0, que le bonus change ou non la note. La note finale
-se lit sur ces points (`OK` à partir de 4,0, `(OK)` de 3,0, `--` de 2,0, sinon `C`), alors que la
-note d'approche passe à `OK` dès 3,5 de moyenne ; `_OK_` n'existe pas en V/STOL. L'échelle
-0/1/2/3/4/5 est `OFFICIAL` (NAVAIR 00-80T-111 §16.7) ; moyenne, bonus et seuils sont
-`PROJECT-DERIVED`.
-
 Notation V/STOL par épisodes (`crate::vstol_grading::assess`, politique `vstol-episodes-v1`,
-bloc JSON `vstol_assessment`) : **information seulement**. Calculée dans `Track::finish()` après
-la note de production et par `lso.exe grade-ab`, avec les mêmes entrées (`datums`, bloc
-`vstol_phases` relu par sa sérialisation, `spot_distance_m`, issue, LQM) ; ni la note, ni les
-points, ni Discord, le PNG ou SQLite ne la lisent. Décisions utilisateur du 21 décembre 2026,
-toutes les valeurs `PROJECT-DERIVED` ; la bascule en production attend des vols humains et
-passera par `GRADING_VERSION` v8.
+bloc JSON `vstol_assessment`) : **note de production V/STOL** depuis `project-derived-v8`
+(décision utilisateur du 21 décembre 2026, prise sans vol humain). `Track::finish()` en prend la
+note, les points et la raison (`grade_reason`) ; Discord, le PNG et SQLite les affichent.
+`lso.exe grade-ab` la recalcule avec les mêmes entrées (`datums`, bloc `vstol_phases` relu par sa
+sérialisation, `spot_distance_m`, issue, LQM). Les points suivent la note, sans bonus de spot :
+`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2, `WO` 1, `C` 0, comme l'échelle `OFFICIAL` de NAVAIR
+00-80T-111 §16.7 (`_OK_` « OK underline = 5.0 », figure 23-1 « Perfect Pass ») ; tailles,
+délais, lectures et seuils sont `PROJECT-DERIVED`. Quand `vstol_assessment.cause` dit que la passe
+n'a pas été assez observée (`VstolAssessment::lacks_coverage` : pas d'entrée en groove, groove
+non couvert, phase cachée par un trou, contact ou spot non mesuré, pas de série), la complétude
+reçoit `insufficient_coverage` ; une cause de télémétrie y est déjà, une issue (remise de gaz,
+issue inconnue) n'en est pas une. Les portes ne décident plus rien en V/STOL. Les notes pilote
+(`pilot_notes`, `lso_notation_measured`) écrivent les épisodes du groove V/STOL en notation LSO.
+
+Ancienne note V/STOL des portes (bloc JSON `vstol_gate_grade`, `VstolGateGrade`, politique
+`gate-average-plus-spot-bonus-v7`, `verdict_effect = "information_only_former_production_grade"`) :
+gardée à côté pour comparaison, lue par rien. Moyenne des trois portes plus le bonus de spot d'une
+passe posée (A 1,00, B 0,75, C 0,50, D 0), plafonnés à 5,0, note lue sur ces points (`OK` à partir
+de 4,0, `(OK)` de 3,0, `--` de 2,0, sinon `C`), note d'approche `OK` dès 3,5 de moyenne, sans
+`_OK_` ; l'initiateur d'une remise de gaz vient du LQM. Valeurs avant tout retrait de points
+(télémétrie, issue inconnue). `PROJECT-DERIVED`.
 
 - Groove (`replay_vstol_groove`, `src/track.rs`, sur les `datums`) : mêmes détecteurs purs que
   CATOBAR, roll-out Case I (armement à 600 ft MSL) et straight-in Case III ; la boîte de
@@ -1027,8 +1041,9 @@ supposé en demi-cercle dans le repère du navire, décélération constante dan
 - La porte 3/4 NM est franchie pendant le virage dès que le roll-out se fait plus près : elle
   porte alors le lineup du virage, 0,2° pour un roll-out à 0,7 NM, 2,0° à 0,6 NM (porte `--`,
   approche `(OK)`) et 6,0° à 0,5 NM.
-- Pour un roll-out à 0,4 NM, ce lineup dépasse la garde de 10° : la porte est invalide et la passe
-  posée n'est pas notée (`insufficient_gates`) ; la raison sérialisée de la porte est
+- Pour un roll-out à 0,4 NM, ce lineup dépasse la garde de 10° : la porte est invalide (l'ancienne
+  note des portes ne notait pas la passe ; la notation par épisodes la lit `_OK_` depuis le
+  roll-out) ; la raison sérialisée de la porte est
   `outside_approach_lineup`. La recherche de bracket est retentée sur les échantillons suivants
   avec les mêmes échantillons extérieurs, donc un bracket qui ne fait que s'élargir : une
   retentative refusée comme `stale_gate_bracket` ne remplace jamais une raison de refus antérieure
@@ -1042,11 +1057,11 @@ supposé en demi-cercle dans le repère du navire, décélération constante dan
   `vstol_phases.touchdown.relative_horizontal_speed_mps`.
 
 Phases V/STOL ([src/vstol_phases.rs](src/vstol_phases.rs), bloc JSON `vstol_phases`, absent en
-CATOBAR) : **diagnostic, lu par aucune règle de notation de production**, absent de SQLite ;
-la notation V/STOL par épisodes, information seulement, le relit.
+CATOBAR, `verdict_effect = "phases_graded_by_vstol_episodes"`) : mesures et phases, absentes de
+SQLite ; la notation V/STOL par épisodes les note.
 
 - Affichage (`VstolPhaseReport::display_lines`, `terminal_series`, `phase_at`) : une ligne par
-  phase, sans symbole de note, dans le champ Discord « V/STOL phases (measured, not graded) »
+  phase, sans symbole de note, dans le champ Discord « V/STOL phases (measured) »
   (coupé à 1 024 caractères) et dans un panneau ajouté sous les deux vues du PNG d'approche
   (`draw_vstol_phases`, `src/draw.rs`). Stationnaire : durée, altitude moyenne contre 120 ft et
   plage, débattements ; translation : durée, hauteur contre 50 ft et plage, dérive ; descente :
@@ -1584,11 +1599,14 @@ JSON porte `schema_version: 9`, évolution additive : aucun champ n'est supprim�
   avant ; absent sans traversée), les cinq phases présentes, `absent_phases`,
   puis `series` et ses compteurs (`series_truncated_samples`, `series_skipped_*`,
   `series_max_skew_ms`) ; environ 0,5 Mo pour une minute de série à 20 Hz.
-- `vstol_assessment` (V/STOL seulement, information seulement) : `policy`, `verdict_effect`
-  (`diagnostic_only_not_the_production_grade`), `grade`, `points`, `points_eligible`, `reason`,
+- `vstol_assessment` (V/STOL seulement, note de production) : `policy`, `verdict_effect`
+  (`production_grade`), `grade`, `points`, `points_eligible`, `reason`,
   `cause` (`graded`, ou ce qui retire les points), `groove` (`entry`, `end_time_dcs`,
   `end_basis`, `sample_count`, `coverage`, `floor_ft`), `graded_phases`, `episodes`,
   `touchdown_readings` (mesure, valeur, unité, taille et ses trois bornes) et `cut_reason`.
+- `vstol_gate_grade` (V/STOL seulement, comparaison) : `policy`, `verdict_effect`,
+  `approach_grade`, `approach_points`, `spot_bonus_points`, `grade`, `points`. Depuis v8, le champ
+  racine `spot_bonus_points` est absent : le bonus n'entre plus dans les points.
 
 Voir "Gates, outcomes et câble" et "Contrat de
 télémétrie" ci-dessus.

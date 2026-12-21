@@ -1,7 +1,9 @@
-//! V/STOL grading by episodes (AV-8B NA on the LHA Tarawa), computed beside the production
-//! grade and written in the report as information only (`vstol_assessment`). It changes no
-//! grade, point, Discord message, PNG or SQLite row: the production V/STOL grade stays the mean
-//! of the three gates plus the spot bonus until human flights have been compared with it.
+//! V/STOL grading by episodes (AV-8B NA on the LHA Tarawa): the production V/STOL grade since
+//! `project-derived-v8` (user decision of 21 December 2026). `Track::finish` takes its grade,
+//! points and reason; the report keeps the whole assessment (`vstol_assessment`) and, for
+//! comparison, the former mean of the three gates plus the spot bonus (`VstolGateGrade`).
+//! Points follow the grade, as in NAVAIR 00-80T-111 §16.7 (`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2,
+//! `WO` 1, `C` 0), with no spot bonus.
 //!
 //! The groove is graded by the CATOBAR episode engine (glideslope and lineup, peak, zone,
 //! correction, convention table, worst episode), from the roll-out or the straight-in arrival
@@ -324,6 +326,9 @@ pub struct VstolAssessment {
     pub policy: &'static str,
     pub verdict_effect: &'static str,
     pub grade: &'static str,
+    /// `grade`, typed, for the production grade.
+    #[serde(skip)]
+    pub pass_grade: PassGrade,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub points: Option<f64>,
     pub points_eligible: bool,
@@ -338,6 +343,49 @@ pub struct VstolAssessment {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cut_reason: Option<String>,
 }
+
+impl VstolAssessment {
+    /// Whether what kept the pass from points is that the pass itself was not observed well
+    /// enough (groove, phases, contact or spot not measured), rather than its outcome or a
+    /// telemetry cause the track already carries. `Track::finish` records it as
+    /// `insufficient_coverage`; `cause` keeps the precise reason.
+    pub fn lacks_coverage(&self) -> bool {
+        !matches!(
+            self.cause.as_str(),
+            "graded"
+                | "dcs_lso_waveoff"
+                | "dcs_own_waveoff"
+                | "go_around_initiator_unknown"
+                | "outcome_unknown"
+                | "no_recognised_approach"
+                | "telemetry_gap"
+                | "invalid_telemetry"
+                | "buffer_limit"
+        )
+    }
+}
+
+/// The V/STOL grade up to `project-derived-v7`: mean of the three gate scores plus the spot
+/// bonus (A 1.00, B 0.75, C 0.50, D 0), capped at 5.0, the grade read from the points.
+/// Written beside the production grade for comparison; nothing reads it. `PROJECT-DERIVED`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct VstolGateGrade {
+    pub policy: &'static str,
+    pub verdict_effect: &'static str,
+    /// Grade of the gates alone.
+    pub approach_grade: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approach_points: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_bonus_points: Option<f64>,
+    pub grade: &'static str,
+    /// Before any rule that withholds points (incomplete telemetry, outcome unknown).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub points: Option<f64>,
+}
+
+/// Name of the former gate grading, written in `VstolGateGrade`.
+pub const VSTOL_GATE_GRADE_POLICY: &str = "gate-average-plus-spot-bonus-v7";
 
 const fn rank(grade: PassGrade) -> u8 {
     match grade {
@@ -539,8 +587,9 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
     };
     let mut assessment = VstolAssessment {
         policy: VSTOL_GRADING_POLICY,
-        verdict_effect: "diagnostic_only_not_the_production_grade",
+        verdict_effect: "production_grade",
         grade: PassGrade::Incomplete.label(),
+        pass_grade: PassGrade::Incomplete,
         points: None,
         points_eligible: false,
         reason: String::new(),
@@ -553,6 +602,7 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
     };
     let mut finish = |grade: PassGrade, reason: String, problem: Option<String>| {
         assessment.grade = grade.label();
+        assessment.pass_grade = grade;
         assessment.points_eligible = problem.is_none() && grade.points().is_some();
         assessment.points = grade.points().filter(|_| assessment.points_eligible);
         assessment.reason = reason;

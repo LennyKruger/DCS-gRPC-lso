@@ -570,13 +570,7 @@ fn draw_grade_symbol(root: &Area, track: &TrackResult) -> Result<(), DrawError> 
 }
 
 fn points_text(track: &TrackResult) -> Option<String> {
-    track.grade_points.map(|points| {
-        if track.carrier_info.is_vstol() {
-            format!("{points:.2} PTS")
-        } else {
-            format!("{points:.1} PTS")
-        }
-    })
+    track.grade_points.map(|points| format!("{points:.1} PTS"))
 }
 
 /// Pilot, aircraft, outcome, grade badge and the three gates.
@@ -742,12 +736,7 @@ fn header_notes(track: &TrackResult) -> Vec<(String, RGBColor)> {
     if track.carrier_info.is_vstol() {
         if let (Some(spot_grade), Some(distance_m)) = (track.spot_grade, track.spot_distance_m) {
             notes.push((
-                format!(
-                    "Spot 7.5: {}  {:.2}m  +{:.2}pt",
-                    spot_grade.label(),
-                    distance_m,
-                    spot_grade.bonus_points()
-                ),
+                format!("Spot 7.5: {}  {:.2}m", spot_grade.label(), distance_m),
                 CYAN,
             ));
         }
@@ -1377,7 +1366,7 @@ fn draw_vstol_phases(
         theme::BODY,
         20.0,
         TEXT_MUTED,
-        "measured, not graded",
+        "measured",
         (margin + title_width + 14, 18),
     )?;
     for (index, line) in phases.display_lines().iter().enumerate() {

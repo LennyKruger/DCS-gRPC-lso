@@ -392,9 +392,9 @@ pub fn execute(opts: Opts) -> Result<(), crate::error::Error> {
     Ok(())
 }
 
-/// Header of the V/STOL table: the recorded production grade (mean of the three gates plus the
-/// spot bonus) against the grading by episodes of `crate::vstol_grading`, which the report
-/// carries as information only.
+/// Header of the V/STOL table: the recorded grade (up to `project-derived-v7`, the mean of the
+/// three gates plus the spot bonus; from v8, the grading by episodes itself) against the
+/// grading by episodes of `crate::vstol_grading` replayed on the report.
 fn vstol_table_header() -> String {
     format!(
         "| report | outcome | DCS LSO | recorded | {} | cause | groove entry | groove end | phases graded | deciding |\n|---|---|---|---|---|---|---|---|---|---|",

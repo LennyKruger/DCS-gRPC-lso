@@ -16,29 +16,27 @@ This branch keeps the native CATOBAR path intact and adds a separate recovery pa
 
 ## Recovery grading
 
-The V/STOL approach uses the same GS/LU severity thresholds as the CATOBAR gate logic, evaluated independently at:
+Since `project-derived-v8` the V/STOL grade is the grading by episodes described below
+(`vstol_assessment`): the grade, the points, Discord, the PNG and SQLite come from it. Points
+follow the grade, as in the V/STOL LSO grading criteria of NAVAIR 00-80T-111 section 16.7:
 
-- 3/4 NM
-- 1/2 NM
-- 1/4 NM
-
-For V/STOL only, the numeric approach score is the arithmetic mean of the three gate scores. CATOBAR continues to use its native grading path unchanged.
-
-Gate points:
-
+- `_OK_` = 5.0
 - `OK` = 4.0
 - `(OK)` = 3.0
 - `--` = 2.0
+- `WO` = 1.0
 - `C` = 0.0
 
-Spot 7.5 bonus:
+The spot 7.5 letter is still shown (A `< 1 m`, B `1–<3 m`, C `3–<5 m`, D `>=5 m`) but adds no
+bonus: the distance from the spot is one of the touchdown readings. The three gates (3/4, 1/2 and
+1/4 NM) are measured and shown; they no longer decide the grade or whether the pass is graded.
 
-- A: `< 1 m` = `+1.00`
-- B: `1–<3 m` = `+0.75`
-- C: `3–<5 m` = `+0.50`
-- D: `>=5 m` = `+0.00`
+### Former grade (comparison only)
 
-Final V/STOL points = averaged approach points + spot bonus, capped at 5.0.
+Up to `project-derived-v7` the grade was the mean of the three gate scores (`OK` 4, `(OK)` 3,
+`--` 2, `C` 0) plus a spot bonus (A `+1.00`, B `+0.75`, C `+0.50`, D `+0.00`), capped at 5.0, the
+grade read from the points, with no `_OK_`. The report keeps it in `vstol_gate_grade` for
+comparison while human flights calibrate the episodes; nothing reads it.
 
 ## Touchdown
 
@@ -58,10 +56,10 @@ the spot, and is either within 10 m/s of the ship or getting closer to the spot,
 close the pass as a waveoff, nor turn a landing into a touch-and-go. These thresholds are `PROJECT-DERIVED`, set on AI
 landings, and not yet flown by a human pilot.
 
-## Phases after the last gate (diagnostic)
+## Phases after the last gate
 
-The JSON report of a V/STOL pass carries a `vstol_phases` block (`src/vstol_phases.rs`). It does not
-change the grade or the points; the grading by episodes below, information only, reads it. Discord and the approach PNG show it as one line per phase, with no
+The JSON report of a V/STOL pass carries a `vstol_phases` block (`src/vstol_phases.rs`). The
+grading by episodes below grades the phases it finds. Discord and the approach PNG show it as one line per phase, with no
 grade symbol, and the PNG adds a top view of the track in the ship's frame, from the arrival in
 slow flight by the ship to the contact, coloured by phase. Nothing of it goes to SQLite.
 
@@ -78,13 +76,13 @@ detection thresholds are in `criteria`; they are `PROJECT-DERIVED` and were set 
 The manual's 120 ft abeam and 50 ft above the deck (NAVAIR 00-80T-111 section 6.3) are in
 `manual_references` for comparison only. `series` holds the samples the measurements come from.
 
-## Grading by episodes (information only)
+## Grading by episodes
 
-The JSON report also carries `vstol_assessment` (`src/vstol_grading.rs`, policy
-`vstol-episodes-v1`): a second grade, computed beside the one above and changing nothing else. The
-grade, the points, Discord, the PNG and SQLite are those of the gates and the spot bonus until
-human flights have been compared with it. `lso grade-ab` prints it for every V/STOL report, in a
-table of its own, next to the recorded grade.
+The JSON report carries `vstol_assessment` (`src/vstol_grading.rs`, policy `vstol-episodes-v1`),
+the production V/STOL grade since `project-derived-v8`. It was switched on by user decision on
+21 December 2026, before any human flight; only AI landings and simulated passes have exercised
+it. `lso grade-ab` replays it for every V/STOL report, in a table of its own, next to the recorded
+grade.
 
 - **Groove**: from the roll-out (Case I detector) or a straight-in arrival (Case III detector) to
   abeam spot 7.5, or to the start of the hover, the cross or the descent if one comes first. If
@@ -106,9 +104,10 @@ table of its own, next to the recorded grade.
 Each phase is graded by the CATOBAR episode engine on its samples: a deviation still there when
 the pilot leaves the hover or the cross was not corrected; one still there at the contact had no
 time left. A phase that was not recognised is not graded; a phase hidden by a capture gap, or
-holding one over 300 ms, takes the points away. The worst of the groove, the phases and the
-readings decides. Points follow the grade as in CATOBAR (`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2,
-`C` 0); the spot letter stays shown, without bonus. `C`: the CATOBAR Cuts in the last 463 m of the
+holding one over 300 ms, takes the points away, and so does a contact or a spot distance that was
+not measured; the report's `cause` is then `insufficient_coverage` and `vstol_assessment.cause`
+names the reason. The worst of the groove, the phases and the readings decides. Points follow the
+grade (see "Recovery grading"); the spot letter stays shown, without bonus. `C`: the CATOBAR Cuts in the last 463 m of the
 groove, or a contact at 5 m/s of sink rate or more; never for the hover. `_OK_`: no deviation
 anywhere, the groove inside the `_OK_` band, every reading under its small size (so on the spot
 within 1 m); no groove time. Every value is `PROJECT-DERIVED` (user decisions of 21 December

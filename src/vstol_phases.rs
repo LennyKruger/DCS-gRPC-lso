@@ -1,9 +1,9 @@
 //! Continuous V/STOL recording in the ship's frame, from groove entry to touchdown, with a
 //! phase detector and per-phase measurements.
 //!
-//! Diagnostic only: no grading rule reads anything from this module. It exists to measure what
-//! happens after the last distance gate (deceleration, hover abeam, cross, vertical landing)
-//! before any of it is graded.
+//! It measures what happens after the last distance gate (deceleration, hover abeam, cross,
+//! vertical landing). The V/STOL grading by episodes (`crate::vstol_grading`) grades the phases
+//! it finds; this module grades nothing itself.
 //!
 //! Frame: the ship's deck axes, origin at the calibrated landing spot. The horizontal position
 //! is the one of the aircraft reference that `Track::landed` already measures against the spot
@@ -759,7 +759,7 @@ impl VstolRecorder {
             });
         }
         VstolPhaseReport {
-            verdict_effect: "diagnostic_only_no_grading_change",
+            verdict_effect: "phases_graded_by_vstol_episodes",
             criteria,
             manual_references: VstolManualReferences {
                 source: "NAVAIR 00-80T-111 section 6.3",

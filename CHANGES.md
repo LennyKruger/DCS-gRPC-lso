@@ -8,6 +8,23 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- V/STOL graded by episodes in production, `GRADING_VERSION` `project-derived-v8` (user decision,
+  21 December 2026, before any human flight). `Track::finish` (`src/track.rs`) takes grade, points
+  and reason from `vstol_assessment` (`src/vstol_grading.rs`, `verdict_effect =
+  "production_grade"`): groove, hover, cross, descent and touchdown, worst episode decides, points
+  follow the grade as in NAVAIR 00-80T-111 §16.7 (`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2, `WO` 1,
+  `C` 0). Why: the former rule averaged three gates plus a spot bonus, gave `OK` with 5 points and
+  no `_OK_`, contrary to §16.7, and missed the hover, cross and descent. The spot letter stays
+  shown without bonus (root `spot_bonus_points` now absent; Discord and PNG drop the `+pt`); the
+  gates no longer decide coverage (no `insufficient_gates` in V/STOL); a pass the assessment could
+  not observe (no groove entry, groove not covered, phase hidden by a gap, contact or spot not
+  measured) gets `insufficient_coverage`, `vstol_assessment.cause` naming the reason. The former
+  grade is kept for comparison in the new JSON block `vstol_gate_grade` (policy
+  `gate-average-plus-spot-bonus-v7`). Pilot notes and `lso_notation_measured` write the V/STOL
+  groove episodes in LSO shorthand (`src/tasks/record_recovery.rs`). `vstol_phases.verdict_effect`
+  is now `phases_graded_by_vstol_episodes`; Discord field renamed `V/STOL phases (measured)`. CATOBAR
+  grading unchanged. Simulation tests rewritten against the new grade, the former one asserted in
+  `vstol_gate_grade`.
 - Debrief PNGs restyled after the ESF website's Ouija Board and greenie board (`src/draw.rs`,
   new `src/draw/theme.rs`): navy page with a tactical grid, chamfered panels with bracket corners,
   a header with pilot, aircraft, outcome tag and a grade badge in the greenie board tone, one

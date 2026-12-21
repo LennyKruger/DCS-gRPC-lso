@@ -2041,22 +2041,20 @@ impl Grading {
 pub struct TrackResult {
     pub pilot_name: String,
     pub grading: Grading,
-    /// Approach grade before any V/STOL touchdown bonus. CASE I CATOBAR uses the episode
-    /// classifier; V/STOL retains its gate-average model.
+    /// Grade of the approach flown: the CATOBAR episode classifier, or the V/STOL grading by
+    /// episodes (`crate::vstol_grading`).
     pub approach_grade: PassGrade,
-    /// Final display grade. For CATOBAR this is identical to approach_grade;
-    /// for V/STOL it includes the spot-7.5 bonus.
+    /// Final display grade: `approach_grade` once the DCS waveoff mark has named the initiator
+    /// and incomplete telemetry has been applied.
     pub pass_grade: PassGrade,
-    /// Final numeric score. Kept separately because V/STOL bonuses can produce
-    /// quarter-point values (e.g. 4.75) while reusing the CATOBAR labels.
+    /// Final numeric score: the points of `pass_grade`, or `None` when none are awarded.
     pub grade_points: Option<f64>,
     /// Short, plain-language explanation of the specific rule that produced `approach_grade`
     /// (see `grading::grade_from_gates_with_reason`/`compute_pass_grade_with_reason`) -- built
     /// alongside the grade itself, not reconstructed afterward, so it can never disagree with
     /// it. Used for the Discord "Why This Grade" field alongside the telemetry-availability
     /// message when grading itself was unavailable (that message takes priority; see
-    /// `record_recovery.rs`). A short generic placeholder for V/STOL, which does not yet have a
-    /// detailed per-gate breakdown of its own.
+    /// `record_recovery.rs`). For V/STOL, the reason of the grading by episodes.
     pub grade_reason: String,
     /// Additive schema-v3 audit trail for the PROJECT-DERIVED CASE I CATOBAR classifier.
     /// Empty for V/STOL and for tracks without a continuous groove trajectory.
@@ -2091,9 +2089,11 @@ pub struct TrackResult {
     /// Ship-relative series, phases and per-phase measurements of a V/STOL recovery
     /// (`crate::vstol_phases`), diagnostic only. `None` for an arrested recovery.
     pub vstol_phases: Option<VstolPhaseReport>,
-    /// V/STOL grading by episodes (`crate::vstol_grading`), information only: the production
-    /// grade, points and pilot surfaces do not read it. `None` for an arrested recovery.
+    /// V/STOL grading by episodes (`crate::vstol_grading`): the production V/STOL grade,
+    /// points and reason come from it. `None` for an arrested recovery.
     pub vstol_assessment: Option<crate::vstol_grading::VstolAssessment>,
+    /// The former V/STOL grade (gates plus spot bonus), for comparison only. `None` in CATOBAR.
+    pub vstol_gate_grade: Option<crate::vstol_grading::VstolGateGrade>,
     /// CATOBAR: what showed the final was observed well enough to be graded. `None` in V/STOL.
     pub final_coverage: Option<FinalCoverage>,
     pub hook_observation: HookObservation,
@@ -3353,6 +3353,45 @@ impl Track {
         self.deck_kinematics.clear();
     }
 
+    /// The V/STOL grade up to `project-derived-v7`: mean of the gate scores plus the spot bonus
+    /// of a recovered pass, capped at 5.0, the grade read from the points; the DCS waveoff mark
+    /// names the initiator of a go-around. Before any rule that withholds points.
+    fn vstol_gate_grade(
+        grading: &Grading,
+        gates: &GateDeviations,
+        trajectory: &[TrajectoryDeviation],
+        spot_distance_m: Option<f64>,
+        dcs_grading: Option<&str>,
+    ) -> crate::vstol_grading::VstolGateGrade {
+        let (approach_grade, approach_points) =
+            compute_vstol_approach_grade_points(grading, gates, trajectory);
+        let spot = matches!(grading, Grading::Recovered { .. })
+            .then(|| spot_distance_m.map(SpotGrade::from_distance_m))
+            .flatten();
+        let (grade, points) = match (spot, approach_points) {
+            (Some(spot), Some(points)) => {
+                let (grade, points) = compute_vstol_final_grade_from_points(points, spot);
+                (grade, Some(points))
+            }
+            _ => (approach_grade, approach_points),
+        };
+        let marked = crate::grading::apply_dcs_waveoff_initiator(grade, dcs_grading);
+        let points = if marked == grade {
+            points
+        } else {
+            marked.points()
+        };
+        crate::vstol_grading::VstolGateGrade {
+            policy: crate::vstol_grading::VSTOL_GATE_GRADE_POLICY,
+            verdict_effect: "information_only_former_production_grade",
+            approach_grade: approach_grade.label(),
+            approach_points,
+            spot_bonus_points: spot.map(SpotGrade::bonus_points),
+            grade: marked.label(),
+            points,
+        }
+    }
+
     pub fn finish(mut self) -> TrackResult {
         // A point-in-time gate object is a convenient measurement, not the only possible proof
         // that the required distance was observed. The continuous groove trajectory contains
@@ -3526,29 +3565,64 @@ impl Track {
             "groove/touchdown timing summary"
         );
 
-        // CATOBAR keeps the native wire/groove grading path.  AV-8B V/STOL
-        // deliberately reuses the same GS/LU gate tiers, referenced to its 3.0°
-        // glide slope, but excludes CATOBAR-only wire/groove bonuses.  AOA is
-        // visual information only and is not part of the points calculation.
+        // The former V/STOL grade (mean of the three gates plus the spot bonus), kept beside
+        // the production grade for comparison while human flights calibrate the episodes.
+        let vstol_gate_grade = self.carrier_info.is_vstol().then(|| {
+            Self::vstol_gate_grade(
+                &grading,
+                &self.gate_deviations,
+                &self.trajectory_deviations,
+                self.spot_distance_m,
+                self.dcs_grading.as_deref(),
+            )
+        });
+        // V/STOL is graded by episodes (`crate::vstol_grading`, `project-derived-v8`): groove,
+        // hover, cross, descent and touchdown, the worst decides and the points follow the
+        // grade, with no spot bonus. The series runs from the groove entry to the touchdown,
+        // including the hover, the cross and the descent, and after a `GRADE:WO`.
+        let vstol_phases = self.vstol_recorder.map(VstolRecorder::finish);
+        let vstol_assessment = vstol_phases.as_ref().and_then(|report| {
+            let reference =
+                crate::vstol_grading::VstolReference::for_pass(self.carrier_info, self.plane_info)?;
+            Some(crate::vstol_grading::assess(
+                crate::vstol_grading::VstolGradingInput {
+                    grading: &grading,
+                    dcs_grading: self.dcs_grading.as_deref(),
+                    samples: self.datums.iter().map(ReplaySample::from_datum).collect(),
+                    reference,
+                    phases: Some(crate::vstol_grading::PhaseInput::from_report(report)),
+                    spot_distance_m: self.spot_distance_m,
+                    blocking_cause: self
+                        .telemetry_quality
+                        .vstol_episode_blocking_cause()
+                        .map(Completeness::as_str),
+                },
+            ))
+        });
+        // CATOBAR keeps the native wire/groove grading path. AOA is visual information only in
+        // V/STOL and is not part of its grade.
         let (approach_grade, approach_points, grade_reason, grading_episodes) =
             if self.carrier_info.is_vstol() {
-                let (grade, points) = compute_vstol_approach_grade_points(
-                    &grading,
-                    &self.gate_deviations,
-                    &self.trajectory_deviations,
-                );
-                // V/STOL does not yet have a detailed per-gate rationale of its own (see
-                // `grade_reason`'s doc comment) -- a short, generic placeholder naming the final
-                // grade is still more useful than an empty field.
-                (
-                    grade,
-                    points,
-                    format!(
-                        "{}: V/STOL approach grade averaged from gate scores.",
-                        grade.label()
+                match &vstol_assessment {
+                    Some(assessment) => {
+                        if assessment.lacks_coverage() {
+                            self.telemetry_quality
+                                .add_unavailability_cause(Completeness::InsufficientCoverage);
+                        }
+                        (
+                            assessment.pass_grade,
+                            assessment.points,
+                            assessment.reason.clone(),
+                            Vec::new(),
+                        )
+                    }
+                    None => (
+                        PassGrade::Incomplete,
+                        None,
+                        "NC: no ship-relative series to grade this V/STOL pass.".to_string(),
+                        Vec::new(),
                     ),
-                    Vec::new(),
-                )
+                }
             } else {
                 let assessment = compute_catobar_assessment_with_policy(
                     CatobarEvidence {
@@ -3572,24 +3646,11 @@ impl Track {
             };
         let spot_grade = self.spot_distance_m.map(SpotGrade::from_distance_m);
 
-        // Only a successfully recovered V/STOL pass receives the spot-accuracy bonus and is then
-        // mapped back to the same greenie-board labels used by CATOBAR (_OK_/OK/(OK)/--/C).
-        let (mut pass_grade, mut grade_points) =
-            if self.carrier_info.is_vstol() && matches!(&grading, Grading::Recovered { .. }) {
-                match (spot_grade, approach_points) {
-                    (Some(spot), Some(points)) => {
-                        let (grade, points) = compute_vstol_final_grade_from_points(points, spot);
-                        (grade, Some(points))
-                    }
-                    _ => (approach_grade, approach_points),
-                }
-            } else {
-                (approach_grade, approach_points)
-            };
+        let (mut pass_grade, mut grade_points) = (approach_grade, approach_points);
         // A neutral `WO?` takes the initiator the DCS mark names (`WO` ordered by the LSO,
         // `OWO` by the pilot); with no mark, or on any other grade, nothing changes. The points
-        // follow the grade only when the mark changed it: a V/STOL recovery whose spot bonus
-        // moved it to another grade keeps its own points (approach average plus bonus).
+        // follow the grade only when the mark changed it (the V/STOL assessment has already
+        // named the initiator itself).
         let grade_before_waveoff_mark = pass_grade;
         pass_grade =
             crate::grading::apply_dcs_waveoff_initiator(pass_grade, self.dcs_grading.as_deref());
@@ -3597,9 +3658,9 @@ impl Track {
             grade_points = pass_grade.points();
         }
 
-        // V/STOL keeps the unconditional three-gates rule (`None`): it has no roll-out-confirmed
-        // groove entry to distinguish a mid-turn 3/4 NM reading from a real one. CATOBAR asks the
-        // continuous trajectory to have covered the final (`catobar_final_coverage`).
+        // CATOBAR asks the continuous trajectory to have covered the final
+        // (`catobar_final_coverage`). V/STOL coverage is the assessment's own (groove, phases,
+        // contact, spot), recorded above; its gates are measurements only.
         let final_coverage = (!self.carrier_info.is_vstol()).then(|| {
             catobar_final_coverage(
                 &self.gate_deviations,
@@ -3608,9 +3669,6 @@ impl Track {
             )
         });
         match final_coverage {
-            None if !self.gate_deviations.all_valid(None) => self
-                .telemetry_quality
-                .add_unavailability_cause(Completeness::InsufficientGates),
             Some(coverage) if !coverage.covered => {
                 self.telemetry_quality
                     .add_unavailability_cause(if coverage.basis == "gates" {
@@ -3731,28 +3789,6 @@ impl Track {
             _ => grade_reason,
         };
 
-        // V/STOL grading by episodes, beside the production grade and without changing it
-        // (`crate::vstol_grading`, information only until human flights decide the switch).
-        let vstol_phases = self.vstol_recorder.map(VstolRecorder::finish);
-        let vstol_assessment = vstol_phases.as_ref().and_then(|report| {
-            let reference =
-                crate::vstol_grading::VstolReference::for_pass(self.carrier_info, self.plane_info)?;
-            Some(crate::vstol_grading::assess(
-                crate::vstol_grading::VstolGradingInput {
-                    grading: &grading,
-                    dcs_grading: self.dcs_grading.as_deref(),
-                    samples: self.datums.iter().map(ReplaySample::from_datum).collect(),
-                    reference,
-                    phases: Some(crate::vstol_grading::PhaseInput::from_report(report)),
-                    spot_distance_m: self.spot_distance_m,
-                    blocking_cause: self
-                        .telemetry_quality
-                        .vstol_episode_blocking_cause()
-                        .map(Completeness::as_str),
-                },
-            ))
-        });
-
         TrackResult {
             pilot_name: self.pilot_name,
             grading,
@@ -3787,6 +3823,7 @@ impl Track {
             },
             vstol_phases,
             vstol_assessment,
+            vstol_gate_grade,
             final_coverage,
             hook_observation: self.hook_observation,
             wire_estimation,
@@ -7223,7 +7260,7 @@ mod tests {
     }
 
     #[test]
-    fn vstol_coverage_still_comes_from_its_three_gates() {
+    fn vstol_coverage_comes_from_the_grading_by_episodes_not_from_the_gates() {
         let carrier = CarrierInfo::by_type("LHA_Tarawa").unwrap();
         let plane = AirplaneInfo::by_type("AV8BNA").unwrap();
         let mut track = Track::new("pilot", carrier, plane);
@@ -7232,10 +7269,16 @@ mod tests {
         track.trajectory_deviations = clean_final(900.0, 100.0);
         let result = track.finish();
         assert!(result.final_coverage.is_none());
+        // No recorded sample, so no groove entry: the pass itself was not observed.
         assert_eq!(
             result.telemetry_quality.completeness,
-            Completeness::InsufficientGates
+            Completeness::InsufficientCoverage
         );
+        assert_eq!(
+            result.vstol_assessment.as_ref().map(|a| a.cause.as_str()),
+            Some("no_groove_entry")
+        );
+        assert_eq!(result.grade_points, None);
     }
 
     #[test]
@@ -7323,7 +7366,7 @@ mod tests {
     }
 
     #[test]
-    fn vstol_approach_only_is_graded_without_points_too() {
+    fn vstol_approach_only_earns_no_points_either() {
         let carrier = CarrierInfo::by_type("LHA_Tarawa").unwrap();
         let plane = AirplaneInfo::by_type("AV8BNA").unwrap();
         let mut track = Track::new("pilot", carrier, plane);
@@ -7340,15 +7383,16 @@ mod tests {
 
         let result = track.finish();
         assert_eq!(result.grading, Grading::ApproachOnly);
-        assert_eq!(result.pass_grade, PassGrade::Ok);
         assert_eq!(result.grade_points, None);
+        // The former gate grade read the approach OK, without points either.
+        let former = result.vstol_gate_grade.expect("former gate grade");
+        assert_eq!(former.grade, "OK");
     }
 
     #[test]
-    fn vstol_recovery_keeps_approach_average_plus_spot_bonus_when_the_bonus_changes_the_grade() {
-        // VSTOL.md: final points = averaged approach points + spot bonus, capped at 5.0. The
-        // points used to be reset to the round value of the final grade whenever the bonus moved
-        // the pass to another grade than its approach grade.
+    fn the_former_vstol_gate_grade_keeps_approach_average_plus_spot_bonus() {
+        // The V/STOL grade up to `project-derived-v7`, kept beside the production grade: points
+        // = averaged approach points + spot bonus, capped at 5.0, the grade read from them.
         let carrier_info = CarrierInfo::by_type("LHA_Tarawa").unwrap();
         let plane_info = AirplaneInfo::by_type("AV8BNA").unwrap();
         let spot = match &carrier_info.recovery {
@@ -7406,10 +7450,13 @@ mod tests {
 
             let result = track.finish();
             let case = format!("lineup {lineup_deg} deg, {past_spot_m} m past the spot");
-            assert_eq!(result.approach_grade, approach_grade, "{case}");
-            assert_eq!(result.pass_grade, final_grade, "{case}");
-            let awarded = result.grade_points.expect("a recovered pass earns points");
+            let former = result.vstol_gate_grade.expect("former gate grade");
+            assert_eq!(former.approach_grade, approach_grade.label(), "{case}");
+            assert_eq!(former.grade, final_grade.label(), "{case}");
+            let awarded = former.points.expect("a recovered pass had points");
             assert!((awarded - points).abs() < 1e-9, "{case}: {awarded}");
+            // Without any recorded sample, the production grade has nothing to grade.
+            assert_eq!(result.grade_points, None, "{case}");
         }
     }
 

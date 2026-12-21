@@ -419,7 +419,39 @@ fn points(flown: &Flown) -> f64 {
     flown
         .result
         .grade_points
-        .expect("a recovered pass with three valid gates earns points")
+        .expect("a graded recovered pass earns points")
+}
+
+/// The former V/STOL grade (mean of the gates plus the spot bonus), kept beside the production
+/// grade for comparison.
+fn former(flown: &Flown) -> &crate::vstol_grading::VstolGateGrade {
+    flown
+        .result
+        .vstol_gate_grade
+        .as_ref()
+        .expect("a V/STOL pass carries its former gate grade")
+}
+
+/// The former grade: approach grade of the gates, final grade and points with the spot bonus.
+fn assert_former(flown: &Flown, approach: PassGrade, grade: PassGrade, points: f64, what: &str) {
+    let former = former(flown);
+    assert_eq!(former.approach_grade, approach.label(), "{what}");
+    assert_eq!(former.grade, grade.label(), "{what}");
+    assert_close(
+        former.points.expect("the former grade had points"),
+        points,
+        what,
+    );
+}
+
+/// The production grade and its points.
+fn assert_grade(flown: &Flown, grade: PassGrade, what: &str) {
+    assert_eq!(
+        flown.result.pass_grade, grade,
+        "{what}: {}",
+        flown.result.grade_reason
+    );
+    assert_close(points(flown), grade.points().unwrap(), what);
 }
 
 fn assert_close(actual: f64, expected: f64, what: &str) {
@@ -462,9 +494,10 @@ fn textbook_pass_is_recovered_on_the_spot_with_three_valid_gates() {
             datum.lineup_deg
         );
     }
-    assert_eq!(result.approach_grade, PassGrade::Ok);
-    assert_eq!(result.pass_grade, PassGrade::Ok);
-    assert_close(points(&flown), 5.0, "points");
+    assert_grade(&flown, PassGrade::Perfect, "textbook pass");
+    assert_eq!(result.approach_grade, PassGrade::Perfect);
+    // The former rule read it OK, with the spot bonus making up the fifth point.
+    assert_former(&flown, PassGrade::Ok, PassGrade::Ok, 5.0, "former grade");
 
     assert_eq!(result.spot_grade, Some(SpotGrade::A));
     let spot_distance_m = result.spot_distance_m.expect("spot distance measured");
@@ -507,19 +540,19 @@ fn the_reading_does_not_depend_on_the_ship_heading_or_speed() {
             "{case}: lineup {}",
             gate.lineup_deg
         );
-        assert_eq!(flown.result.pass_grade, PassGrade::Ok, "{case}");
-        assert_close(points(&flown), 5.0, &case);
+        assert_grade(&flown, PassGrade::Perfect, &case);
         assert_eq!(flown.result.spot_grade, Some(SpotGrade::A), "{case}");
     }
 }
 
 #[test]
-fn the_touchdown_distance_sets_the_spot_bonus_of_a_flown_pass() {
-    for (touchdown_past_spot_m, spot_grade, expected_points) in [
-        (0.0, SpotGrade::A, 5.0),
-        (2.0, SpotGrade::B, 4.75),
-        (4.0, SpotGrade::C, 4.5),
-        (8.0, SpotGrade::D, 4.0),
+fn the_touchdown_distance_is_read_at_the_touchdown_and_no_longer_adds_a_bonus() {
+    // (metres past the spot, letter, production grade, former points with the spot bonus)
+    for (touchdown_past_spot_m, spot_grade, grade, former_points) in [
+        (0.0, SpotGrade::A, PassGrade::Perfect, 5.0),
+        (2.0, SpotGrade::B, PassGrade::Ok, 4.75),
+        (4.0, SpotGrade::C, PassGrade::OkParentheses, 4.5),
+        (8.0, SpotGrade::D, PassGrade::NoGrade, 4.0),
     ] {
         let flown = fly(CaseOnePass {
             touchdown_past_spot_m,
@@ -532,21 +565,21 @@ fn the_touchdown_distance_sets_the_spot_bonus_of_a_flown_pass() {
             touchdown_past_spot_m,
             &case,
         );
-        assert_eq!(flown.result.approach_grade, PassGrade::Ok, "{case}");
-        assert_eq!(flown.result.pass_grade, PassGrade::Ok, "{case}");
-        assert_close(points(&flown), expected_points, &case);
+        assert_grade(&flown, grade, &case);
+        assert_former(&flown, PassGrade::Ok, PassGrade::Ok, former_points, &case);
     }
 }
 
-// The three tests below record how the gates-only V/STOL rule reads variations that the manual
-// allows or names. They describe the rule as it stands and are expected to change with it.
+// The three tests below show how the former gates-only V/STOL rule read variations that the
+// manual allows or names, and how the grading by episodes reads them.
 
 #[test]
 fn a_short_doctrinal_groove_has_its_three_quarter_nm_gate_read_in_the_turn() {
     // The manual's groove is one-half to three-quarters of a nautical mile long, so an aircraft
     // rolling out at the short end is still turning when it passes 3/4 NM. The gate is valid
-    // (inside the 10 degree lineup guard) and carries the lineup of the turn, which costs the
-    // approach a grade although the groove itself is flown on the axis.
+    // (inside the 10 degree lineup guard) and carries the lineup of the turn, which cost the
+    // approach a grade under the former rule although the groove itself is flown on the axis.
+    // The grading by episodes starts at the roll-out and reads the pass perfect.
     for groove_length_nm in [0.5, 0.6] {
         let flown = fly(CaseOnePass {
             groove_length_nm,
@@ -570,14 +603,15 @@ fn a_short_doctrinal_groove_has_its_three_quarter_nm_gate_read_in_the_turn() {
             assert!(on_the_axis.lineup_deg.abs() < 0.1, "{case}");
             assert!(on_the_axis.gs_deviation_deg.abs() < 0.1, "{case}");
         }
-        assert_eq!(
-            flown.result.approach_grade,
+        assert_former(
+            &flown,
             PassGrade::OkParentheses,
-            "{case}"
+            PassGrade::Ok,
+            10.0 / 3.0 + 1.0,
+            &case,
         );
         assert_eq!(flown.result.spot_grade, Some(SpotGrade::A), "{case}");
-        assert_eq!(flown.result.pass_grade, PassGrade::Ok, "{case}");
-        assert_close(points(&flown), 10.0 / 3.0 + 1.0, &case);
+        assert_grade(&flown, PassGrade::Perfect, &case);
     }
 }
 
@@ -585,7 +619,8 @@ fn a_short_doctrinal_groove_has_its_three_quarter_nm_gate_read_in_the_turn() {
 fn a_300_ft_groove_reads_slightly_low_at_three_quarter_nm() {
     // The manual's groove altitude is 300 to 350 ft. The reference path is a straight 3 degree
     // line to 120 ft abeam the spot, which stands at 359 ft at 3/4 NM: the lower end of the
-    // manual's band is read as a slight low there.
+    // manual's band was read as a slight low there by the former rule. The grading by episodes
+    // takes the level groove down to 300 ft as on reference.
     let flown = fly(CaseOnePass {
         groove_altitude_ft: 300.0,
         ..CaseOnePass::textbook()
@@ -601,15 +636,21 @@ fn a_300_ft_groove_reads_slightly_low_at_three_quarter_nm() {
         "{}",
         gate.gs_deviation_deg
     );
-    assert_eq!(flown.result.approach_grade, PassGrade::Ok);
-    assert_close(points(&flown), 11.0 / 3.0 + 1.0, "points");
+    assert_former(
+        &flown,
+        PassGrade::Ok,
+        PassGrade::Ok,
+        11.0 / 3.0 + 1.0,
+        "former grade",
+    );
+    assert_grade(&flown, PassGrade::Perfect, "300 ft groove");
 }
 
 #[test]
-fn a_groove_shorter_than_the_manual_allows_is_not_graded() {
+fn a_groove_shorter_than_the_manual_allows_is_graded_from_its_roll_out() {
     // Rolling out at 0.4 NM leaves the aircraft outside the 10 degree lineup guard at 3/4 NM:
-    // the gate is not valid, and with three gates required the pass earns no grade and no
-    // points, although the landing and its spot distance are recorded. The gate says why.
+    // the gate is not valid, and the gate says why. The former rule required three gates and
+    // gave no grade; the grading by episodes reads the groove from the roll-out.
     let flown = fly(CaseOnePass {
         groove_length_nm: 0.4,
         ..CaseOnePass::textbook()
@@ -638,15 +679,17 @@ fn a_groove_shorter_than_the_manual_allows_is_not_graded() {
     assert!(matches!(result.grading, Grading::Recovered { .. }));
     assert_eq!(
         result.telemetry_quality.completeness,
-        Completeness::InsufficientGates
+        Completeness::Complete
     );
-    assert_eq!(result.pass_grade, PassGrade::Incomplete);
-    assert_eq!(result.grade_points, None);
+    assert_grade(&flown, PassGrade::Perfect, "roll-out at 0.4 NM");
     assert_eq!(result.spot_grade, Some(SpotGrade::A));
+    assert_eq!(former(&flown).grade, "NC");
+    assert_eq!(former(&flown).points, None);
 }
 
-// The tests below read the ship-relative series and its phases (`crate::vstol_phases`). They are
-// diagnostic: the grade of each variation is asserted only to show that it does not move.
+// The tests below read the ship-relative series and its phases (`crate::vstol_phases`). The
+// grading by episodes reads them; the former gate grade is asserted to show that it did not see
+// these variations.
 
 /// Height of the contact plane above the deck for an aircraft origin 120 ft above the water.
 const LEVEL_CROSS_HEIGHT_FT: f64 = 48.3;
@@ -778,18 +821,11 @@ fn textbook_pass_shows_the_three_phases_with_the_flown_values() {
 }
 
 #[test]
-fn variations_after_the_last_gate_are_measured_and_leave_the_grade_alone() {
+fn variations_after_the_last_gate_are_measured_and_left_the_former_grade_alone() {
     let reference = fly(CaseOnePass::textbook());
     let read = |pass: CaseOnePass, what: &str| {
         let flown = fly(pass);
-        assert_eq!(
-            flown.result.pass_grade, reference.result.pass_grade,
-            "{what}"
-        );
-        assert_eq!(
-            flown.result.grade_points, reference.result.grade_points,
-            "{what}"
-        );
+        assert_eq!(former(&flown), former(&reference), "{what}");
         let found = phases(&flown).phases.clone();
         assert!(
             found.absent_phases.is_empty(),
@@ -1091,7 +1127,7 @@ fn a_dcs_waveoff_call_does_not_stop_the_series() {
 fn the_json_block_is_additive_and_names_what_is_missing() {
     let flown = fly(CaseOnePass::textbook());
     let json = serde_json::to_value(phases(&flown)).unwrap();
-    assert_eq!(json["verdict_effect"], "diagnostic_only_no_grading_change");
+    assert_eq!(json["verdict_effect"], "phases_graded_by_vstol_episodes");
     assert_eq!(json["criteria"]["source"], "PROJECT-DERIVED");
     assert_eq!(json["manual_references"]["hover_altitude_msl_ft"], 120.0);
     assert_eq!(
@@ -1221,11 +1257,13 @@ fn a_hover_that_drifts_far_forward_of_the_spot_is_not_a_waveoff() {
         );
         assert_eq!(result.spot_grade, Some(SpotGrade::D));
         assert_near(result.spot_distance_m.unwrap(), 180.0, 0.5, "spot distance");
-        // The gates are those of the textbook pass; only the spot bonus is lost.
+        // Graded, not closed as a waveoff: far from the spot, hover and landing are gross.
+        assert_grade(&flown, PassGrade::NoGrade, "landed 180 m from the spot");
+        // The gates are those of the textbook pass; the former rule lost only the spot bonus.
         assert_close(
-            points(&flown),
-            points(&reference) - 1.0,
-            "points without the spot bonus",
+            former(&flown).points.unwrap(),
+            former(&reference).points.unwrap() - 1.0,
+            "former points without the spot bonus",
         );
     }
 }
@@ -1355,14 +1393,11 @@ fn deciding_axes(flown: &Flown) -> Vec<(GradingAxis, ApproachZone)> {
 }
 
 #[test]
-fn the_episode_grading_reads_the_textbook_pass_as_perfect_beside_the_production_grade() {
+fn the_episode_grading_reads_the_textbook_pass_as_perfect() {
     let flown = fly(CaseOnePass::textbook());
     let assessment = assessment(&flown);
     assert_eq!(assessment.policy, "vstol-episodes-v1");
-    assert_eq!(
-        assessment.verdict_effect,
-        "diagnostic_only_not_the_production_grade"
-    );
+    assert_eq!(assessment.verdict_effect, "production_grade");
     assert_eq!(assessment.grade, "_OK_", "{}", assessment.reason);
     assert_eq!(assessment.points, Some(5.0));
     assert!(assessment.points_eligible);
@@ -1387,12 +1422,16 @@ fn the_episode_grading_reads_the_textbook_pass_as_perfect_beside_the_production_
         .touchdown_readings
         .iter()
         .all(|reading| reading.size == EpisodeSeverity::None));
-    // Information only: the production grade is the gates and the spot bonus.
-    assert_eq!(flown.result.pass_grade, PassGrade::Ok);
-    assert_close(points(&flown), 5.0, "production points");
+    // The production grade is the grading by episodes, its reason too.
+    assert_grade(&flown, PassGrade::Perfect, "production grade");
+    assert_eq!(flown.result.grade_reason, assessment.reason);
     let json = serde_json::to_value(assessment).unwrap();
     assert_eq!(json["grade"], "_OK_");
     assert!(json["groove"]["entry"]["distance_m"].is_number());
+    let former = serde_json::to_value(former(&flown)).unwrap();
+    assert_eq!(former["policy"], "gate-average-plus-spot-bonus-v7");
+    assert_eq!(former["grade"], "OK");
+    assert_eq!(former["spot_bonus_points"], 1.0);
 }
 
 #[test]
@@ -1449,7 +1488,10 @@ fn the_groove_is_graded_from_its_roll_out_and_its_level_segment_is_on_reference(
         ..CaseOnePass::textbook()
     });
     assert_eq!(assessment(&level_300_ft).grade, "_OK_");
-    assert!(points(&level_300_ft) < 5.0, "the gates read it low");
+    assert!(
+        former(&level_300_ft).points.unwrap() < 5.0,
+        "the gates read it low"
+    );
 
     // A roll-out inside 3/4 NM: the 3/4 NM gate taken in the turn no longer counts.
     for (groove_length_nm, closest_entry_m, farthest_entry_m) in
@@ -1471,12 +1513,13 @@ fn the_groove_is_graded_from_its_roll_out_and_its_level_segment_is_on_reference(
         groove_length_nm: 0.4,
         ..CaseOnePass::textbook()
     });
-    assert_eq!(roll_out_at_04_nm.result.pass_grade, PassGrade::Incomplete);
+    assert_eq!(roll_out_at_04_nm.result.pass_grade, PassGrade::Perfect);
+    assert_eq!(former(&roll_out_at_04_nm).grade, "NC");
 }
 
 #[test]
 fn each_deviation_is_graded_in_the_phase_where_it_happens() {
-    // Production grade: OK in every case; the episode grading reads the deviation.
+    // The former gate grade read OK in every case; the episode grading reads the deviation.
     let ballooned = fly(CaseOnePass {
         ballooned_ft: 30.0,
         ..CaseOnePass::textbook()
@@ -1515,7 +1558,7 @@ fn each_deviation_is_graded_in_the_phase_where_it_happens() {
         CorrectionQuality::Good
     );
 
-    // The spot distance is a touchdown reading; the letter stays the production one.
+    // The spot distance is a touchdown reading; the letter is still shown.
     for (past_spot_m, grade, points_new) in [(2.0, "OK", 4.0), (4.0, "(OK)", 3.0), (8.0, "--", 2.0)]
     {
         let flown = fly(CaseOnePass {
@@ -1545,7 +1588,9 @@ fn each_deviation_is_graded_in_the_phase_where_it_happens() {
     assert_eq!(assessment(&hard).points, Some(0.0));
     assert!(assessment(&hard).cut_reason.is_some());
     for flown in [&ballooned, &hover_ahead, &bulge, &firm, &hard] {
-        assert_eq!(flown.result.pass_grade, PassGrade::Ok);
+        assert_eq!(flown.result.pass_grade.label(), assessment(flown).grade);
+        assert_eq!(flown.result.grade_points, assessment(flown).points);
+        assert_eq!(former(flown).grade, "OK");
     }
 }
 
