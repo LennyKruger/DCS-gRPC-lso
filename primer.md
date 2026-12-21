@@ -730,9 +730,12 @@ deux rapports en double si jamais deux processus tournaient en même temps) :
 2. **Un fichier ACMI** — un rejeu du passage, ouvrable dans Tacview, pour revoir l'approche en
    3D.
 3. **Une image PNG** — un petit graphique visuel de l'écart glideslope/lineup pendant
-   l'approche, et un schéma du circuit d'approche (le "pattern"). Si un même suivi contient
-   plusieurs circuits avant la finale, la branche réellement évaluée garde ses couleurs ; les
-   circuits antérieurs sont tracés séparément en gris fin pour rester visibles sans masquer la
+   l'approche, et un schéma du circuit d'approche (le "pattern"). Les deux images reprennent le
+   style de l'Ouija Board du site : en haut, votre nom, l'avion, l'issue de la passe et la note
+   dans un cadre à la couleur du greenie board, puis une carte par porte ; en bas, la légende des
+   couleurs d'AoA. Le tracé de votre approche est coloré selon l'AoA. Si un même suivi
+   contient plusieurs circuits avant la finale, la branche réellement évaluée garde ses couleurs ;
+   les circuits antérieurs sont tracés séparément en gris fin pour rester visibles sans masquer la
    finale ni créer de faux raccord entre deux tours.
 4. **Une ligne dans une base de données locale** — pour garder un historique de tous vos
    passages et calculer des moyennes dans le temps (le "greenie board").

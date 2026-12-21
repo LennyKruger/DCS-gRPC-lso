@@ -76,8 +76,12 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 Branche `dev`, 21 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **528 réussis, 0 échec, 1 ignoré** (525 tests du
+- `cargo test --locked --no-fail-fast` : **529 réussis, 0 échec, 1 ignoré** (526 tests du
   binaire + 3 tests de provenance) ;
+- `generate_chart_images` (`src/tests.rs`, cinq ACMI CATOBAR de `tests/recordings`) et
+  `generate_vstol_chart_images` (`src/vstol_simulation.rs`, passe V/STOL de référence) écrivent
+  leurs PNG d'approche et de pattern dans `target/test-charts/` ; relus visuellement après le
+  passage au style du site ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe --config <essai> grade-ab .ignore` avec `benefit_of_doubt_at_touchdown = false` : sur
   les 110 passes locales notées `OK`/`(OK)`/`--`, 23 passent de `(OK)` à `--` et aucune autre note
@@ -401,6 +405,22 @@ Frontières implémentées (fichiers vérifiés présents) :
   pattern est segmenté aux retournements approche/départ confirmés (>150 m) et aux discontinuités ;
   la branche contenant l’entrée en groove, ou le touchdown/la plus récente en fallback, conserve
   les couleurs AoA, tandis que les branches antérieures sont atténuées et jamais reliées entre elles.
+  Style repris de l'Ouija Board et du greenie board du site ESF
+  ([src/draw/theme.rs](src/draw/theme.rs)) : page marine à grille, panneaux à coins coupés et
+  crochets, en-tête (pilote, avion et cas, issue `pilot_facing_outcome`, badge de note dans la
+  couleur du greenie board, points, mention d'évaluation partielle), une carte par porte, notes
+  (trace en fragments, spot V/STOL), légende AoA. Chaque PNG est rendu dans un tampon mémoire ;
+  seul le symbole de note reçoit un halo (dessiné sur noir, trois flous en boîte de rayon 5,
+  ajouté avec un gain de 1,35). Les trajectoires n'en ont pas, à la demande de l'utilisateur :
+  il gênait la lecture des écarts. Image d'approche de 1 048 px de large, graphiques toujours à 1 000 px (calibration
+  du Tarawa en pixels inchangée). Pattern à la même échelle sur les deux axes (760 × 912 px pour
+  5 × 6 NM, image 896 × 1 142 px), anneaux ¼/½/¾ NM tracés à leur vraie distance. Textes en
+  Orbitron (libellés et symboles de note, ASCII seulement) et Manrope (le reste, nom de pilote
+  compris), intégrés depuis [fonts/](fonts/README.md) (OFL), dessinés par `ab_glyph` avec leur
+  approche latérale ; `plotters` est compilé sans police système (`default-features = false`,
+  fonction `ab_glyph`), les graduations d'axes passant par les mêmes polices enregistrées. Les
+  sprites CATOBAR `carrier-side.png`/`carrier-top.png`, au fond gris `#1F2937` figé, sont
+  recolorés vers le fond des panneaux au rendu ; les sprites Tarawa sont composés sur ce fond.
 
 Le collecteur source bufferisé Lua/DCS-gRPC **est implémenté et actif par défaut**
 (`--position-source buffered`) : `PositionCollector` consomme

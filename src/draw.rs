@@ -8,7 +8,7 @@ use plotters::coord::ranged1d::ValueFormatter;
 use plotters::coord::types::RangedCoordf64;
 use plotters::coord::Shift;
 use plotters::prelude::*;
-use plotters::style::{Color, IntoFont, RGBColor, TextStyle};
+use plotters::style::{Color, RGBColor, TextStyle};
 use plotters_bitmap::bitmap_pixel::RGBPixel;
 use plotters_bitmap::BitMapBackend;
 
@@ -16,24 +16,55 @@ use crate::data::{AirplaneInfo, Aoa, CarrierRecovery};
 use crate::track::{Datum, GateDatum, GateQuality, GateStatus, PatternDatum, TrackResult};
 use crate::utils::{ft_to_nm, m_to_ft, m_to_nm, nm_to_ft, nm_to_m};
 
-const THEME_BG: RGBColor = RGBColor(31, 41, 55); // 1F2937
-const THEME_FG: RGBColor = RGBColor(156, 163, 175); // 9CA3AF
+mod theme;
 
-const THEME_GUIDE_RED: RGBColor = RGBColor(239, 68, 68); // EF4444
-const THEME_GUIDE_YELLOW: RGBColor = RGBColor(254, 240, 138); // FEF08A
-const THEME_GUIDE_GREEN: RGBColor = RGBColor(34, 197, 94); // 22C55E
-const THEME_GUIDE_GRAY: RGBColor = RGBColor(100, 116, 139); // 64748B
+use theme::{Area, CYAN, MINT, PANEL_BG, TEXT_MAIN, TEXT_MUTED, TEXT_SOFT};
 
-const THEME_AOA_FAST: RGBColor = RGBColor(239, 68, 68); // EF4444
-const THEME_AOA_SLIGHTLY_FAST: RGBColor = RGBColor(239, 165, 68); // EFA544
-const THEME_AOA_ON_SPEED: RGBColor = RGBColor(254, 240, 138); // FEF08A
-const THEME_AOA_SLIGHTLY_SLOW: RGBColor = RGBColor(170, 197, 34); // AAC522
-const THEME_AOA_SLOW: RGBColor = RGBColor(34, 197, 94); // 22C55E
+/// `carrier-side.png` and `carrier-top.png` carry the former chart grey as an opaque background;
+/// it is moved to `PANEL_BG` when they are drawn.
+const LEGACY_SPRITE_BG: RGBColor = RGBColor(31, 41, 55); // 1F2937
+
+const THEME_GUIDE_RED: RGBColor = RGBColor(255, 45, 85); // FF2D55
+const THEME_GUIDE_YELLOW: RGBColor = RGBColor(255, 232, 58); // FFE83A
+const THEME_GUIDE_GREEN: RGBColor = RGBColor(61, 255, 110); // 3DFF6E
+/// Centreline and innermost guides.
+const THEME_GUIDE_AXIS: RGBColor = CYAN;
+
+const THEME_AOA_FAST: RGBColor = RGBColor(255, 77, 77); // FF4D4D
+const THEME_AOA_SLIGHTLY_FAST: RGBColor = RGBColor(255, 159, 67); // FF9F43
+const THEME_AOA_ON_SPEED: RGBColor = RGBColor(255, 232, 58); // FFE83A
+const THEME_AOA_SLIGHTLY_SLOW: RGBColor = RGBColor(180, 240, 60); // B4F03C
+const THEME_AOA_SLOW: RGBColor = RGBColor(61, 255, 110); // 3DFF6E
 /// Neutral grey for a datum whose AoA is unknown (`NaN`: zero velocity, or no wind reference
 /// and no usable geometry). It must never borrow a real band's colour.
-const THEME_AOA_UNKNOWN: RGBColor = RGBColor(148, 163, 184); // 94A3B8
+const THEME_AOA_UNKNOWN: RGBColor = RGBColor(141, 161, 173); // 8DA1AD
 
+/// The AoA legend printed under both PNGs.
+const AOA_LEGEND: [(&str, RGBColor); 6] = [
+    ("Fast", THEME_AOA_FAST),
+    ("Slightly fast", THEME_AOA_SLIGHTLY_FAST),
+    ("On speed", THEME_AOA_ON_SPEED),
+    ("Slightly slow", THEME_AOA_SLIGHTLY_SLOW),
+    ("Slow", THEME_AOA_SLOW),
+    ("Unknown", THEME_AOA_UNKNOWN),
+];
+
+/// How much of the blurred glow layer is added onto the image. Only the grade symbol glows: a
+/// glow on the flown trace made the deviation harder to read.
+const GLOW_GAIN: f64 = 1.35;
+
+/// Width of the plots. The ship sprites and the V/STOL calibration are expressed in these pixels.
 const WIDTH: u32 = 1000;
+/// Padding of the page around the header, the panels and the footer.
+const PAGE_PAD: u32 = 24;
+const CANVAS_WIDTH: u32 = WIDTH + 2 * PAGE_PAD;
+/// Header of the approach PNG: pilot, aircraft, outcome and grade badge, then the three gates.
+const HEADER_HEIGHT: u32 = 244;
+/// Optional row of notes under the gates (partial trace, V/STOL spot).
+const NOTES_HEIGHT: u32 = 42;
+/// AoA legend under the panels, then the bottom padding.
+const FOOTER_HEIGHT: u32 = 58;
+const PANEL_CHAMFER: i32 = 14;
 const X_LABEL_AREA_SIZE: u32 = 30;
 const RANGE_X: Range<f64> = -0.02..0.78;
 const FINAL_APPROACH_ALT_RANGE: Range<f64> = 0.0..500.0;
@@ -119,20 +150,29 @@ const VSTOL_PHASES_PANEL_HEIGHT: u32 = VSTOL_PHASES_TEXT_HEIGHT + VSTOL_PHASES_P
 const VSTOL_PHASES_MARGIN_PX: u32 = 16;
 const VSTOL_PHASES_Y_LABEL_AREA: u32 = 75;
 const VSTOL_PHASES_X_LABEL_AREA: u32 = 55;
-const THEME_PHASE_HOVER: RGBColor = RGBColor(56, 189, 248); // 38BDF8
+const THEME_PHASE_HOVER: RGBColor = RGBColor(125, 139, 255); // 7D8BFF
 
 fn themed_png_from_bytes(bytes: &[u8]) -> Result<image::DynamicImage, DrawError> {
     // The user-provided Tarawa PNGs already contain an alpha channel. Composite
-    // that alpha over the graph theme instead of chroma-keying black pixels;
+    // that alpha over the panel colour instead of chroma-keying black pixels;
     // this preserves the genuinely dark parts of the hull/deck.
     let img = image::load_from_memory_with_format(bytes, ImageFormat::Png)?.into_rgba8();
     let mut bg = image::RgbaImage::from_pixel(
         img.width(),
         img.height(),
-        image::Rgba([THEME_BG.0, THEME_BG.1, THEME_BG.2, 255]),
+        image::Rgba([PANEL_BG.0, PANEL_BG.1, PANEL_BG.2, 255]),
     );
     image::imageops::overlay(&mut bg, &img, 0, 0);
     Ok(image::DynamicImage::ImageRgba8(bg))
+}
+
+/// An opaque sprite whose background is the former chart grey, moved onto `PANEL_BG`.
+fn legacy_sprite(bytes: &[u8], size: (u32, u32)) -> Result<image::DynamicImage, DrawError> {
+    let mut sprite = image::load_from_memory_with_format(bytes, ImageFormat::Png)?
+        .resize_exact(size.0, size.1, FilterType::Nearest)
+        .into_rgb8();
+    theme::rebase_background(&mut sprite, LEGACY_SPRITE_BG, PANEL_BG);
+    Ok(image::DynamicImage::ImageRgb8(sprite))
 }
 
 /// Small owned copy helper for rendering-only approach selections.
@@ -398,6 +438,7 @@ pub fn draw_chart(
     // indeterminate or not assessed (ACMI replay).
     recovery_label: Option<&str>,
 ) -> Result<PathBuf, DrawError> {
+    theme::install_fonts();
     let path = out_dir.join(filename).with_extension("png");
 
     // Both recovery types use independent vertical-profile and lineup panels.
@@ -407,165 +448,410 @@ pub fn draw_chart(
         .vstol_phases
         .as_ref()
         .filter(|_| track.carrier_info.is_vstol());
-    let phases_height = if phases.is_some() {
-        PANEL_GAP + VSTOL_PHASES_PANEL_HEIGHT
-    } else {
-        0
+    let notes = header_notes(track);
+    let plots_top = HEADER_HEIGHT + if notes.is_empty() { 0 } else { NOTES_HEIGHT };
+    let phases_top = plots_top + root_height + PANEL_GAP;
+    let plots_bottom = match phases {
+        Some(_) => phases_top + VSTOL_PHASES_PANEL_HEIGHT,
+        None => plots_top + root_height,
     };
+    let size = (CANVAS_WIDTH, plots_bottom + FOOTER_HEIGHT);
 
-    let root_drawing_area =
-        BitMapBackend::new(&path, (WIDTH, root_height + phases_height)).into_drawing_area();
-    root_drawing_area.fill(&THEME_BG)?;
+    // The two views, at the same pixels in every pass.
+    let layout = (root_height, side_height, top_start);
+    let left = PAGE_PAD as i32;
+    let right = (PAGE_PAD + WIDTH) as i32 - 1;
+    let side_box = (
+        (left, plots_top as i32),
+        (right, (plots_top + side_height) as i32 - 1),
+    );
+    let top_box = (
+        (left, (plots_top + top_start) as i32),
+        (right, (plots_top + root_height) as i32 - 1),
+    );
 
-    let (side, _) = root_drawing_area.split_vertically(side_height);
-    let (_, below_side) = root_drawing_area.split_vertically(top_start);
-    let (top, phases_area) = below_side.split_vertically(root_height - top_start);
+    let mut pixels = vec![0u8; size.0 as usize * size.1 as usize * 3];
+    theme::paint_page(&mut pixels, size);
+    {
+        let root = BitMapBackend::with_buffer(&mut pixels, size).into_drawing_area();
+        for (top_left, bottom_right) in [side_box, top_box] {
+            theme::frame(
+                &root,
+                top_left,
+                bottom_right,
+                Some(PANEL_BG),
+                CYAN,
+                PANEL_CHAMFER,
+            )?;
+        }
+        draw_header(&root, track, recovery_label, &notes)?;
+        let (side, top) = approach_views(&root, plots_top, layout);
+        draw_side_view(track, side)?;
+        draw_top_view(track, top)?;
+        theme::label(
+            &root,
+            "GLIDESLOPE",
+            12.0,
+            CYAN,
+            (side_box.0 .0 + 18, side_box.0 .1 + 18),
+        )?;
+        theme::label(
+            &root,
+            "LINEUP",
+            12.0,
+            CYAN,
+            (top_box.0 .0 + 18, top_box.0 .1 + 18),
+        )?;
 
-    // Both functions already branch internally on CarrierRecovery. For CATOBAR
-    // they therefore retain the original carrier images and guide geometry; for
-    // V/STOL they use the Tarawa / parallel-axis references.
-    draw_side_view(track, side)?;
-    draw_top_view(track, top)?;
-
-    let sep_y = side_height + PANEL_GAP / 2;
-    root_drawing_area.draw(&PathElement::new(
-        vec![(0, sep_y as i32), (WIDTH as i32, sep_y as i32)],
-        THEME_GUIDE_GRAY.mix(0.35),
-    ))?;
-    if let Some(phases) = phases {
-        let sep_y = root_height + PANEL_GAP / 2;
-        root_drawing_area.draw(&PathElement::new(
-            vec![(0, sep_y as i32), (WIDTH as i32, sep_y as i32)],
-            THEME_GUIDE_GRAY.mix(0.35),
-        ))?;
-        let (_, panel) = phases_area.split_vertically(PANEL_GAP);
-        draw_vstol_phases(track, phases, panel)?;
+        if let Some(phases) = phases {
+            let phases_box = (
+                (left, phases_top as i32),
+                (right, (phases_top + VSTOL_PHASES_PANEL_HEIGHT) as i32 - 1),
+            );
+            theme::frame(
+                &root,
+                phases_box.0,
+                phases_box.1,
+                Some(PANEL_BG),
+                CYAN,
+                PANEL_CHAMFER,
+            )?;
+            let panel = root
+                .clone()
+                .shrink((PAGE_PAD, phases_top), (WIDTH, VSTOL_PHASES_PANEL_HEIGHT));
+            draw_vstol_phases(track, phases, panel)?;
+        }
+        draw_aoa_legend(&root, (left, (plots_bottom + 20) as i32))?;
     }
 
-    let text_style = TextStyle::from(("sans-serif", 24).into_font()).color(&THEME_FG);
+    let mut glow = vec![0u8; pixels.len()];
+    {
+        let root = BitMapBackend::with_buffer(&mut glow, size).into_drawing_area();
+        draw_grade_symbol(&root, track)?;
+    }
+    theme::add_glow(&mut pixels, &mut glow, size, GLOW_GAIN);
 
-    root_drawing_area.draw_text(
-        &format!("Pilot: {}", track.pilot_name),
-        &text_style,
-        (16, 16),
+    theme::save_png(&path, &pixels, size)?;
+    Ok(path)
+}
+
+/// The side and top views of the approach PNG, `plots_top` pixels down.
+fn approach_views<'a>(
+    root: &Area<'a>,
+    plots_top: u32,
+    (root_height, side_height, top_start): (u32, u32, u32),
+) -> (Area<'a>, Area<'a>) {
+    let plots = root
+        .clone()
+        .shrink((PAGE_PAD, plots_top), (WIDTH, root_height));
+    let (side, _) = plots.split_vertically(side_height);
+    let (_, top) = plots.split_vertically(top_start);
+    (side, top)
+}
+
+/// Where the grade badge of the approach PNG sits.
+fn grade_badge_box() -> ((i32, i32), (i32, i32)) {
+    let right = (CANVAS_WIDTH - PAGE_PAD) as i32 - 1;
+    let top = PAGE_PAD as i32;
+    ((right - 250, top), (right, top + 136))
+}
+
+fn draw_grade_symbol(root: &Area, track: &TrackResult) -> Result<(), DrawError> {
+    let ((x0, y0), _) = grade_badge_box();
+    theme::text(
+        root,
+        theme::DISPLAY_HEAVY,
+        60.0,
+        theme::grade_tone(track.pass_grade),
+        track.pass_grade.label(),
+        (x0 + 20, y0 + 46),
     )?;
+    Ok(())
+}
 
-    let grade_points_text = match track.grade_points {
-        Some(points) if track.carrier_info.is_vstol() => format!("{points:.2}"),
-        Some(points) => format!("{points:.1}"),
-        None => "no".to_string(),
-    };
-    let assessment_suffix =
-        if track.telemetry_quality.completeness == crate::track::Completeness::Complete {
-            ""
-        } else if track.pass_grade != crate::grading::PassGrade::Incomplete {
-            " — partial assessment"
+fn points_text(track: &TrackResult) -> Option<String> {
+    track.grade_points.map(|points| {
+        if track.carrier_info.is_vstol() {
+            format!("{points:.2} PTS")
         } else {
-            " — outcome only"
-        };
-    root_drawing_area.draw_text(
-        &format!(
-            "Grade: {}{}  ({} pts)",
-            track.pass_grade.label(),
-            assessment_suffix,
-            grade_points_text
-        ),
-        &text_style,
-        (16, 48),
-    )?;
+            format!("{points:.1} PTS")
+        }
+    })
+}
 
-    root_drawing_area.draw_text(
-        &match recovery_label {
-            Some(label) => format!("Aircraft: {}  ·  {label}", track.plane_info.name),
-            None => format!("Aircraft: {}", track.plane_info.name),
-        },
-        &text_style,
-        (16, 80),
-    )?;
+/// Pilot, aircraft, outcome, grade badge and the three gates.
+fn draw_header(
+    root: &Area,
+    track: &TrackResult,
+    recovery_label: Option<&str>,
+    notes: &[(String, RGBColor)],
+) -> Result<(), DrawError> {
+    let vstol = track.carrier_info.is_vstol();
+    let left = PAGE_PAD as i32;
+    let ((badge_x0, badge_y0), (badge_x1, badge_y1)) = grade_badge_box();
 
+    theme::label(root, "LSO // RECOVERY DEBRIEF", 12.0, MINT, (left, 26))?;
+    let pilot_room = badge_x0 - left - 24;
+    let pilot_size = fitting_size(theme::BODY_BOLD, &track.pilot_name, pilot_room, 48.0);
+    theme::text(
+        root,
+        theme::BODY_BOLD,
+        pilot_size,
+        TEXT_MAIN,
+        &track.pilot_name,
+        (left, 52),
+    )?;
+    let aircraft = match recovery_label {
+        Some(label) => format!("{}  ·  {label}", track.plane_info.name),
+        None => track.plane_info.name.to_string(),
+    };
+    theme::text(root, theme::BODY, 25.0, TEXT_SOFT, &aircraft, (left, 94))?;
     // Same pilot-facing headline as the Discord embed and SQLite log: DCS/LQM wire evidence is
     // shown alone whenever available, never next to a diverging Rust estimate.
     // See Grading::pilot_facing_outcome for the rationale.
-    root_drawing_area.draw_text(
-        &track
-            .grading
-            .pilot_facing_outcome(track.carrier_info.is_vstol()),
-        &text_style,
-        (16, 112),
+    let outcome = track.grading.pilot_facing_outcome(vstol);
+    let outcome_size = fitting_size(theme::BODY_BOLD, &outcome, pilot_room - 20, 22.0);
+    theme::tag(
+        root,
+        theme::BODY_BOLD,
+        outcome_size,
+        MINT,
+        &outcome,
+        (left, 122),
+        34,
     )?;
 
-    let text_style_small = TextStyle::from(("sans-serif", 18).into_font()).color(&THEME_FG);
-    for (index, (label, gate, quality)) in [
+    // Grade badge (greenie board tone).
+    let tone = theme::grade_tone(track.pass_grade);
+    theme::frame(
+        root,
+        (badge_x0, badge_y0),
+        (badge_x1, badge_y1),
+        Some(theme::mix(PANEL_BG, tone, 0.10)),
+        tone,
+        16,
+    )?;
+    theme::label(root, "GRADE", 12.0, tone, (badge_x0 + 20, badge_y0 + 20))?;
+    match points_text(track) {
+        Some(points) => {
+            theme::text_right(
+                root,
+                theme::DISPLAY,
+                17.0,
+                TEXT_MAIN,
+                &points,
+                (badge_x1 - 20, badge_y0 + 20),
+            )?;
+        }
+        None => {
+            theme::text_right(
+                root,
+                theme::DISPLAY,
+                15.0,
+                TEXT_MUTED,
+                "NO PTS",
+                (badge_x1 - 20, badge_y0 + 20),
+            )?;
+        }
+    }
+    draw_grade_symbol(root, track)?;
+    let assessment = if track.telemetry_quality.completeness == crate::track::Completeness::Complete
+    {
+        None
+    } else if track.pass_grade != crate::grading::PassGrade::Incomplete {
+        Some("PARTIAL ASSESSMENT")
+    } else {
+        Some("OUTCOME ONLY")
+    };
+    if let Some(assessment) = assessment {
+        theme::tag(
+            root,
+            theme::DISPLAY,
+            11.0,
+            theme::AMBER,
+            assessment,
+            (badge_x0 + 20, badge_y1 - 34),
+            22,
+        )?;
+    }
+
+    // The three gates, one card each.
+    let gates = [
         (
-            "3/4nm",
+            "3/4 NM",
             track.gate_deviations.at_three_quarter_nm.as_ref(),
             &track.gate_deviations.three_quarter_quality,
         ),
         (
-            "1/2nm",
+            "1/2 NM",
             track.gate_deviations.at_half_nm.as_ref(),
             &track.gate_deviations.half_quality,
         ),
         (
-            "1/4nm",
+            "1/4 NM",
             track.gate_deviations.at_quarter_nm.as_ref(),
             &track.gate_deviations.quarter_quality,
         ),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let (label, gate, quality) = (*label, *gate, *quality);
-        let y_pos = 144 + (index as i32) * 28;
-        root_drawing_area.draw_text(
-            &format!(
-                "{}: {}",
-                label,
-                fmt_gate(gate, quality, track.carrier_info.is_vstol())
-            ),
-            &text_style_small,
-            (16, y_pos),
+    ];
+    let gap = 12;
+    let card_width = (WIDTH as i32 - 2 * gap) / 3;
+    let (card_top, card_height) = (176, 56);
+    for (index, (name, gate, quality)) in gates.into_iter().enumerate() {
+        let x0 = left + index as i32 * (card_width + gap);
+        let x1 = x0 + card_width;
+        let (value, tone) = gate_reading(gate, quality, vstol);
+        theme::frame(
+            root,
+            (x0, card_top),
+            (x1, card_top + card_height),
+            Some(theme::mix(PANEL_BG, theme::CARD_BG, 0.55)),
+            tone,
+            10,
+        )?;
+        theme::label(root, name, 11.0, MINT, (x0 + 16, card_top + 13))?;
+        let value_size = fitting_size(theme::BODY_BOLD, &value, card_width - 32, 23.0);
+        let value_colour = if tone == CYAN { TEXT_MAIN } else { tone };
+        theme::text(
+            root,
+            theme::BODY_BOLD,
+            value_size,
+            value_colour,
+            &value,
+            (x0 + 16, card_top + 33),
         )?;
     }
 
-    if !track.carrier_info.is_vstol() {
-        let fragment_count = select_catobar_display_runs(&track.datums).len();
-        if fragment_count > 1 {
-            root_drawing_area.draw_text(
-                &format!(
-                    "TRACE PARTIAL — {} fragments, gaps non raccordés",
-                    fragment_count
-                ),
-                &text_style_small,
-                (16, 232),
-            )?;
-        }
+    let mut x = left;
+    for (note, tone) in notes {
+        x += theme::tag(
+            root,
+            theme::BODY_BOLD,
+            19.0,
+            *tone,
+            note,
+            (x, HEADER_HEIGHT as i32),
+            30,
+        )? + 10;
     }
+    Ok(())
+}
 
+/// Extra lines under the gates: a CATOBAR trace in several fragments, the V/STOL spot.
+fn header_notes(track: &TrackResult) -> Vec<(String, RGBColor)> {
+    let mut notes = Vec::new();
     if track.carrier_info.is_vstol() {
         if let (Some(spot_grade), Some(distance_m)) = (track.spot_grade, track.spot_distance_m) {
-            root_drawing_area.draw_text(
-                &format!(
+            notes.push((
+                format!(
                     "Spot 7.5: {}  {:.2}m  +{:.2}pt",
                     spot_grade.label(),
                     distance_m,
                     spot_grade.bonus_points()
                 ),
-                &text_style_small,
-                (16, 228),
-            )?;
+                CYAN,
+            ));
+        }
+    } else {
+        let fragment_count = select_catobar_display_runs(&track.datums).len();
+        if fragment_count > 1 {
+            notes.push((
+                format!(
+                    "TRACE PARTIAL — {} fragments, gaps non raccordés",
+                    fragment_count
+                ),
+                theme::AMBER,
+            ));
         }
     }
+    notes
+}
 
-    std::mem::drop(phases_area);
-    std::mem::drop(below_side);
-    std::mem::drop(root_drawing_area);
+/// The gate reading and its tone: cyan when measured, mint when covered by the continuous
+/// trajectory, amber when late, invalid or unavailable.
+fn gate_reading(
+    gate: Option<&GateDatum>,
+    quality: &GateQuality,
+    vstol: bool,
+) -> (String, RGBColor) {
+    let tone = match gate {
+        Some(_) => CYAN,
+        None if quality.coverage_source == Some("continuous_trajectory_bracket") => MINT,
+        None => theme::AMBER,
+    };
+    (fmt_gate(gate, quality, vstol), tone)
+}
 
-    Ok(path)
+/// The largest size up to `size` at which `content` fits in `room` pixels.
+fn fitting_size(face: theme::Face, content: &str, room: i32, size: f64) -> f64 {
+    let width = theme::text_width(face, size, content);
+    if width <= room || width == 0 {
+        return size;
+    }
+    (size * f64::from(room) / f64::from(width))
+        .floor()
+        .max(12.0)
+}
+
+/// "AOA" then one short glowing stroke per band.
+fn draw_aoa_legend(root: &Area, (x, cap_top): (i32, i32)) -> Result<(), DrawError> {
+    let mut cursor = x + theme::label(root, "AOA", 11.0, TEXT_MUTED, (x, cap_top + 1))? + 22;
+    for (name, colour) in AOA_LEGEND {
+        let middle = cap_top + 5;
+        root.draw(&PathElement::new(
+            vec![(cursor, middle), (cursor + 22, middle)],
+            colour.mix(0.35).stroke_width(7),
+        ))?;
+        root.draw(&PathElement::new(
+            vec![(cursor, middle), (cursor + 22, middle)],
+            colour.stroke_width(3),
+        ))?;
+        cursor += 30;
+        cursor += theme::text(root, theme::BODY, 20.0, TEXT_SOFT, name, (cursor, cap_top))? + 22;
+    }
+    Ok(())
+}
+
+/// Draw AoA-coloured runs: a dark outline, then the coloured line. A run is never joined to the
+/// next one.
+fn draw_aoa_runs<X, Y>(
+    chart: &mut ChartContext<'_, BitMapBackend<'_, RGBPixel>, Cartesian2d<X, Y>>,
+    runs: &[Vec<((f64, f64), RGBColor)>],
+) -> Result<(), DrawError>
+where
+    X: Ranged<ValueType = f64>,
+    Y: Ranged<ValueType = f64>,
+{
+    for run in runs {
+        // On a colour change the boundary point ends one segment and starts the next.
+        let mut segments: Vec<(RGBColor, Vec<(f64, f64)>)> = Vec::new();
+        for &(point, colour) in run {
+            match segments.last_mut() {
+                Some((current, line)) if *current == colour => line.push(point),
+                Some((_, line)) => {
+                    line.push(point);
+                    segments.push((colour, vec![point]));
+                }
+                None => segments.push((colour, vec![point])),
+            }
+        }
+        chart.draw_series(LineSeries::new(
+            run.iter().map(|&(point, _)| point),
+            PANEL_BG.stroke_width(6),
+        ))?;
+        for (colour, line) in segments {
+            chart.draw_series(LineSeries::new(line, colour.stroke_width(3)))?;
+        }
+    }
+    Ok(())
+}
+
+/// Axis tick labels.
+fn axis_text() -> TextStyle<'static> {
+    theme::BODY_BOLD.style(19.0, TEXT_MUTED)
 }
 
 #[tracing::instrument(skip_all)]
-pub fn draw_top_view(
+fn draw_top_view(
     track: &TrackResult,
     canvas: DrawingArea<BitMapBackend<'_, RGBPixel>, Shift>,
 ) -> Result<(), DrawError> {
@@ -587,13 +873,12 @@ pub fn draw_top_view(
             TOP_RANGE_Y,
         )?;
 
-    // Then we can draw a mesh
     chart
         .configure_mesh()
         .disable_mesh()
         .disable_y_axis()
-        .axis_style(THEME_FG)
-        .x_label_style(text_style())
+        .axis_style(CYAN.mix(0.35))
+        .x_label_style(axis_text())
         .draw()?;
 
     let mut vstol_visual_ref_y_nm: Option<f64> = None;
@@ -655,39 +940,19 @@ pub fn draw_top_view(
         // Explicit ideal axis: y=0 is the AV-8B parallel approach line.
         chart.draw_series(LineSeries::new(
             [(0.0, 0.0), (chart_range_x.end, 0.0)],
-            THEME_GUIDE_GRAY.mix(0.70),
+            THEME_GUIDE_AXIS.mix(0.70),
         ))?;
 
         // Same converging lineup corridors as the CATOBAR chart, but centred
         // on the parallel AV-8B approach line instead of the angled deck.
-        let lines = [
-            (0.25f64, THEME_GUIDE_GRAY),
-            (0.75, THEME_GUIDE_GREEN),
-            (3.0, THEME_GUIDE_YELLOW),
-            (6.0, THEME_GUIDE_RED),
-        ];
-        for (deg, color) in lines {
-            let y = deg.to_radians().tan() * chart_range_x.end;
-            chart.draw_series(LineSeries::new(
-                [(0.0, 0.0), (chart_range_x.end, y)],
-                color.mix(0.4),
-            ))?;
-            chart.draw_series(LineSeries::new(
-                [(0.0, 0.0), (chart_range_x.end, y.neg())],
-                color.mix(0.4),
-            ))?;
-        }
+        draw_lineup_corridors(&mut chart, chart_range_x.end)?;
     } else {
         // carrier top image is 300x300px which corresponds to 115x115m
         let (w, _h) = canvas.dim_in_pixel();
         let a = nm_to_m(RANGE_X.end - RANGE_X.start);
         let m2px = f64::from(w) / a;
         let img_size = ((115.0 * m2px) as u32, (115.0 * m2px) as u32);
-        let img_carrier_top = image::load_from_memory_with_format(
-            include_bytes!("../img/carrier-top.png"),
-            ImageFormat::Png,
-        )?
-        .resize_exact(img_size.0, img_size.1, FilterType::Nearest);
+        let img_carrier_top = legacy_sprite(include_bytes!("../img/carrier-top.png"), img_size)?;
         let elem: BitMapElement<_> = (
             (-m_to_nm(115.0 * 1.0 / 3.0), m_to_nm(115.0 / 2.0)),
             img_carrier_top,
@@ -698,24 +963,7 @@ pub fn draw_top_view(
         // draw centerline
         // Source: A Review and Analysis of Precision Approach and Landing System (PALS) Certifification
         // Procedures, Figure 5
-        let lines = [
-            (0.25f64, THEME_GUIDE_GRAY),
-            (0.75, THEME_GUIDE_GREEN),
-            (3.0, THEME_GUIDE_YELLOW),
-            (6.0, THEME_GUIDE_RED),
-        ];
-
-        for (deg, color) in lines {
-            let y = deg.to_radians().tan() * RANGE_X.end;
-            chart.draw_series(LineSeries::new(
-                [(0.0, 0.0), (RANGE_X.end, y)],
-                color.mix(0.4),
-            ))?;
-            chart.draw_series(LineSeries::new(
-                [(0.0, 0.0), (RANGE_X.end, y.neg())],
-                color.mix(0.4),
-            ))?;
-        }
+        draw_lineup_corridors(&mut chart, RANGE_X.end)?;
     }
 
     let vstol = track.carrier_info.is_vstol();
@@ -815,61 +1063,69 @@ pub fn draw_top_view(
             .collect()
     };
 
-    // draw approach shadow
-    for track_in_nm in &track_runs_in_nm {
-        chart.draw_series(LineSeries::new(
-            track_in_nm.iter().map(|d| (d.x, d.y)),
-            THEME_BG.stroke_width(4),
-        ))?;
-    }
-
-    // draw approach
-    for track_in_nm in &track_runs_in_nm {
-        let mut points = Vec::new();
-        let mut color = THEME_AOA_ON_SPEED;
-        for datum in track_in_nm {
-            let next_color = aoa_color(datum.aoa, track.plane_info);
-            let point = (datum.x, datum.y);
-
-            if points.is_empty() {
-                color = next_color;
-            }
-
-            if next_color != color {
-                points.push(point);
-                chart.draw_series(LineSeries::new(
-                    points.iter().cloned(),
-                    color.stroke_width(2),
-                ))?;
-                points.clear();
-                color = next_color;
-            }
-            points.push(point);
-        }
-
-        if !points.is_empty() {
-            chart.draw_series(LineSeries::new(
-                points.iter().cloned(),
-                color.stroke_width(2),
-            ))?;
-        }
-    }
+    let runs: Vec<Vec<_>> = track_runs_in_nm
+        .iter()
+        .map(|run| {
+            run.iter()
+                .map(|d| ((d.x, d.y), aoa_color(d.aoa, track.plane_info)))
+                .collect()
+        })
+        .collect();
+    draw_aoa_runs(&mut chart, &runs)?;
 
     // Draw the calibrated V/STOL 7.5 marker last so the terminal trace or
     // the Tarawa artwork can never hide it.
     if let Some(visual_ref_y) = vstol_visual_ref_y_nm {
-        chart.draw_series(std::iter::once(Circle::new(
-            (0.0, visual_ref_y),
-            VSTOL_MARKER_RADIUS_PX,
-            THEME_GUIDE_YELLOW.filled(),
-        )))?;
+        draw_spot_marker(&mut chart, (0.0, visual_ref_y))?;
     }
 
     Ok(())
 }
 
+/// Converging lineup corridors at 0.25°, 0.75°, 3° and 6° either side of the axis through x=0.
+fn draw_lineup_corridors<X>(
+    chart: &mut ChartContext<'_, BitMapBackend<'_, RGBPixel>, Cartesian2d<X, RangedCoordf64>>,
+    range_end_nm: f64,
+) -> Result<(), DrawError>
+where
+    X: Ranged<ValueType = f64>,
+{
+    let lines = [
+        (0.25f64, THEME_GUIDE_AXIS),
+        (0.75, THEME_GUIDE_GREEN),
+        (3.0, THEME_GUIDE_YELLOW),
+        (6.0, THEME_GUIDE_RED),
+    ];
+    for (deg, color) in lines {
+        let y = deg.to_radians().tan() * range_end_nm;
+        for end in [y, y.neg()] {
+            chart.draw_series(LineSeries::new(
+                [(0.0, 0.0), (range_end_nm, end)],
+                color.mix(0.35),
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+/// The V/STOL spot 7.5 marker.
+fn draw_spot_marker<X>(
+    chart: &mut ChartContext<'_, BitMapBackend<'_, RGBPixel>, Cartesian2d<X, RangedCoordf64>>,
+    at: (f64, f64),
+) -> Result<(), DrawError>
+where
+    X: Ranged<ValueType = f64>,
+{
+    chart.draw_series(std::iter::once(Circle::new(
+        at,
+        VSTOL_MARKER_RADIUS_PX + 1,
+        THEME_GUIDE_YELLOW.filled(),
+    )))?;
+    Ok(())
+}
+
 #[tracing::instrument(skip_all)]
-pub fn draw_side_view(
+fn draw_side_view(
     track: &TrackResult,
     canvas: DrawingArea<BitMapBackend<'_, RGBPixel>, Shift>,
 ) -> Result<(), DrawError> {
@@ -891,16 +1147,6 @@ pub fn draw_side_view(
             ),
             side_range.clone(),
         )?;
-
-    // Then we can draw a mesh
-    chart
-        .configure_mesh()
-        .disable_mesh()
-        .disable_x_axis()
-        .disable_y_axis()
-        .axis_style(THEME_FG)
-        .x_label_style(text_style())
-        .draw()?;
 
     if let CarrierRecovery::Vstol {
         target_altitude_ft, ..
@@ -942,7 +1188,7 @@ pub fn draw_side_view(
             (track.plane_info.glide_slope - 1.0, THEME_GUIDE_RED),
             (track.plane_info.glide_slope - 0.5, THEME_GUIDE_YELLOW),
             (track.plane_info.glide_slope - 0.25, THEME_GUIDE_GREEN),
-            (track.plane_info.glide_slope, THEME_GUIDE_GRAY),
+            (track.plane_info.glide_slope, THEME_GUIDE_AXIS),
             (track.plane_info.glide_slope + 0.25, THEME_GUIDE_GREEN),
             (track.plane_info.glide_slope + 0.5, THEME_GUIDE_YELLOW),
             (track.plane_info.glide_slope + 1.0, THEME_GUIDE_RED),
@@ -957,7 +1203,7 @@ pub fn draw_side_view(
             }
             chart.draw_series(LineSeries::new(
                 [(0.0, *target_altitude_ft), (x, y)],
-                color.mix(0.4),
+                color.mix(0.35),
             ))?;
         }
 
@@ -972,11 +1218,7 @@ pub fn draw_side_view(
         let a = nm_to_m(RANGE_X.end - RANGE_X.start);
         let m2px = f64::from(w) / a;
         let img_size = ((115.0 * m2px) as u32, (57.5 * m2px) as u32);
-        let img_carrier_side = image::load_from_memory_with_format(
-            include_bytes!("../img/carrier-side.png"),
-            ImageFormat::Png,
-        )?
-        .resize_exact(img_size.0, img_size.1, FilterType::Nearest);
+        let img_carrier_side = legacy_sprite(include_bytes!("../img/carrier-side.png"), img_size)?;
         let elem: BitMapElement<_> = ((-m_to_nm(115.0 * 1.0 / 3.0), 24.0), img_carrier_side).into();
         chart.draw_series(std::iter::once(elem))?;
 
@@ -985,7 +1227,7 @@ pub fn draw_side_view(
             (track.plane_info.glide_slope - 0.9, THEME_GUIDE_RED),
             (track.plane_info.glide_slope - 0.6, THEME_GUIDE_YELLOW),
             (track.plane_info.glide_slope - 0.25, THEME_GUIDE_GREEN),
-            (track.plane_info.glide_slope, THEME_GUIDE_GRAY),
+            (track.plane_info.glide_slope, THEME_GUIDE_AXIS),
             (track.plane_info.glide_slope + 0.25, THEME_GUIDE_GREEN),
             (track.plane_info.glide_slope + 0.7, THEME_GUIDE_YELLOW),
             (track.plane_info.glide_slope + 1.5, THEME_GUIDE_RED),
@@ -998,7 +1240,7 @@ pub fn draw_side_view(
                 x = ft_to_nm(SIDE_RANGE_Y.end) / deg.to_radians().tan();
                 y = SIDE_RANGE_Y.end;
             }
-            chart.draw_series(LineSeries::new([(0.0, 0.0), (x, y)], color.mix(0.4)))?;
+            chart.draw_series(LineSeries::new([(0.0, 0.0), (x, y)], color.mix(0.35)))?;
         }
     }
 
@@ -1075,45 +1317,15 @@ pub fn draw_side_view(
             .collect()
     };
 
-    // draw approach shadow
-    for track_descent in &track_descent_runs {
-        chart.draw_series(LineSeries::new(
-            track_descent.iter().map(|d| (d.x, d.alt)),
-            THEME_BG.stroke_width(4),
-        ))?;
-    }
-
-    // draw approach
-    for track_descent in &track_descent_runs {
-        let mut points = Vec::new();
-        let mut color = THEME_AOA_ON_SPEED;
-        for datum in track_descent {
-            let next_color = aoa_color(datum.aoa, track.plane_info);
-            let point = (datum.x, datum.alt);
-
-            if points.is_empty() {
-                color = next_color;
-            }
-
-            if next_color != color {
-                points.push(point);
-                chart.draw_series(LineSeries::new(
-                    points.iter().cloned(),
-                    color.stroke_width(2),
-                ))?;
-                points.clear();
-                color = next_color;
-            }
-            points.push(point);
-        }
-
-        if !points.is_empty() {
-            chart.draw_series(LineSeries::new(
-                points.iter().cloned(),
-                color.stroke_width(2),
-            ))?;
-        }
-    }
+    let runs: Vec<Vec<_>> = track_descent_runs
+        .iter()
+        .map(|run| {
+            run.iter()
+                .map(|d| ((d.x, d.alt), aoa_color(d.aoa, track.plane_info)))
+                .collect()
+        })
+        .collect();
+    draw_aoa_runs(&mut chart, &runs)?;
 
     // Draw the deck-level 7.5 marker last so it remains visible even when the
     // touchdown trace terminates on the exact same point.
@@ -1122,11 +1334,7 @@ pub fn draw_side_view(
     } = &track.carrier_info.recovery
     {
         let visual_deck_alt_ft = *target_altitude_ft - VSTOL_TERMINAL_DESCENT_DISPLAY_FT;
-        chart.draw_series(std::iter::once(Circle::new(
-            (0.0, visual_deck_alt_ft),
-            VSTOL_MARKER_RADIUS_PX,
-            THEME_GUIDE_YELLOW.filled(),
-        )))?;
+        draw_spot_marker(&mut chart, (0.0, visual_deck_alt_ft))?;
     }
 
     Ok(())
@@ -1162,18 +1370,24 @@ fn draw_vstol_phases(
     phases: &crate::vstol_phases::VstolPhaseReport,
     area: DrawingArea<BitMapBackend<'_, RGBPixel>, Shift>,
 ) -> Result<(), DrawError> {
-    let title = TextStyle::from(("sans-serif", 24).into_font()).color(&THEME_FG);
-    let line_style = TextStyle::from(("sans-serif", 18).into_font()).color(&THEME_FG);
-    area.draw_text(
-        "V/STOL phases — measured, not graded",
-        &title,
-        (VSTOL_PHASES_MARGIN_PX as i32, 0),
+    let margin = VSTOL_PHASES_MARGIN_PX as i32 + 2;
+    let title_width = theme::label(&area, "V/STOL PHASES", 12.0, CYAN, (margin, 18))?;
+    theme::text(
+        &area,
+        theme::BODY,
+        20.0,
+        TEXT_MUTED,
+        "measured, not graded",
+        (margin + title_width + 14, 18),
     )?;
     for (index, line) in phases.display_lines().iter().enumerate() {
-        area.draw_text(
+        theme::text(
+            &area,
+            theme::BODY,
+            21.0,
+            TEXT_SOFT,
             line,
-            &line_style,
-            (VSTOL_PHASES_MARGIN_PX as i32, 36 + 28 * index as i32),
+            (margin, 46 + 27 * index as i32),
         )?;
     }
 
@@ -1216,11 +1430,12 @@ fn draw_vstol_phases(
         .build_cartesian_2d(x_range.clone(), y_range.clone())?;
     chart
         .configure_mesh()
-        .light_line_style(THEME_BG.mix(0.0))
-        .bold_line_style(THEME_GUIDE_GRAY.mix(0.15))
-        .axis_style(THEME_FG)
-        .x_label_style(text_style())
-        .y_label_style(text_style())
+        .light_line_style(PANEL_BG.mix(0.0))
+        .bold_line_style(CYAN.mix(0.08))
+        .axis_style(CYAN.mix(0.35))
+        .x_label_style(axis_text())
+        .y_label_style(axis_text())
+        .axis_desc_style(theme::BODY.style(19.0, TEXT_MUTED))
         .x_label_formatter(&|aft| format!("{:.0}", 0.0 - aft))
         .y_label_formatter(&|starboard| format!("{starboard:.0}"))
         .x_desc("m forward of spot 7.5 (negative: aft)")
@@ -1230,12 +1445,12 @@ fn draw_vstol_phases(
     // Deck centreline and edges, across the whole view.
     chart.draw_series(LineSeries::new(
         [(x_range.start, centreline), (x_range.end, centreline)],
-        THEME_GUIDE_GRAY.mix(0.5).stroke_width(1),
+        CYAN.mix(0.35).stroke_width(1),
     ))?;
     for edge in [centreline - half_deck, centreline + half_deck] {
         chart.draw_series(LineSeries::new(
             [(x_range.start, edge), (x_range.end, edge)],
-            THEME_GUIDE_GRAY.mix(0.8).stroke_width(2),
+            CYAN.mix(0.7).stroke_width(2),
         ))?;
     }
 
@@ -1244,7 +1459,7 @@ fn draw_vstol_phases(
         Some("hover_abeam") => THEME_PHASE_HOVER,
         Some("cross") => THEME_GUIDE_YELLOW,
         Some("vertical_descent") => THEME_GUIDE_GREEN,
-        _ => THEME_FG,
+        _ => TEXT_SOFT,
     };
     let point = |sample: &crate::vstol_phases::VstolSample| {
         (-sample.forward_of_spot_m, sample.starboard_of_spot_m)
@@ -1315,47 +1530,48 @@ fn draw_vstol_phases(
     chart.draw_series(std::iter::once(Text::new(
         "7.5",
         (0.0, 0.0),
-        text_style().pos(plotters::style::text_anchor::Pos::new(
-            plotters::style::text_anchor::HPos::Left,
-            plotters::style::text_anchor::VPos::Bottom,
-        )),
+        theme::BODY_BOLD
+            .style(19.0, TEXT_SOFT)
+            .pos(plotters::style::text_anchor::Pos::new(
+                plotters::style::text_anchor::HPos::Left,
+                plotters::style::text_anchor::VPos::Bottom,
+            )),
     )))?;
     if let Some(contact) = contact {
         chart.draw_series(std::iter::once(Circle::new(
             contact,
             6,
-            WHITE.stroke_width(2),
+            TEXT_MAIN.stroke_width(2),
         )))?;
     }
 
     // Legend, one row between the text lines and the plot.
     let legend = [
-        ("approach / other", THEME_FG, 150),
-        ("hover abeam", THEME_PHASE_HOVER, 125),
-        ("cross", THEME_GUIDE_YELLOW, 80),
-        ("vertical descent", THEME_GUIDE_GREEN, 150),
-        ("contact", WHITE, 95),
-        ("deck centreline and edges", THEME_GUIDE_GRAY, 0),
+        ("approach / other", TEXT_SOFT),
+        ("hover abeam", THEME_PHASE_HOVER),
+        ("cross", THEME_GUIDE_YELLOW),
+        ("vertical descent", THEME_GUIDE_GREEN),
+        ("contact", TEXT_MAIN),
+        ("deck centreline and edges", CYAN),
     ];
-    let legend_y = 36 + 28 * 4 + 8;
-    let mut legend_x = VSTOL_PHASES_MARGIN_PX as i32;
-    for (label, colour, width) in legend {
+    let legend_top = 46 + 27 * 4 + 6;
+    let mut legend_x = margin;
+    for (label, colour) in legend {
         area.draw(&PathElement::new(
-            vec![(legend_x, legend_y + 9), (legend_x + 24, legend_y + 9)],
+            vec![(legend_x, legend_top + 5), (legend_x + 24, legend_top + 5)],
             colour.stroke_width(3),
         ))?;
-        area.draw_text(
+        legend_x += 32;
+        legend_x += theme::text(
+            &area,
+            theme::BODY,
+            19.0,
+            TEXT_SOFT,
             label,
-            &TextStyle::from(("sans-serif", 16).into_font()).color(&THEME_FG),
-            (legend_x + 32, legend_y),
-        )?;
-        legend_x += 32 + width;
+            (legend_x, legend_top),
+        )? + 22;
     }
     Ok(())
-}
-
-fn text_style() -> TextStyle<'static> {
-    TextStyle::from(("sans-serif", 20).into_font()).color(&THEME_FG)
 }
 
 fn fmt_gate(gate: Option<&GateDatum>, quality: &GateQuality, vstol: bool) -> String {
@@ -1694,9 +1910,19 @@ const PAT_WIDTH_NM: f64 = 5.0;
 /// Height in nm of the pattern chart (ahead–astern, 0 = carrier).
 const PAT_ASTERN_NM: f64 = 3.0; // astern (bottom of chart)
 const PAT_AHEAD_NM: f64 = 3.0; // ahead  (top of chart)
+/// Plot of the pattern PNG, at the same number of pixels per nm on both axes (152 px/nm), so a
+/// circle around the carrier stays a circle.
+const PAT_PLOT_W: u32 = 760;
+const PAT_PLOT_H: u32 = 912;
+const PAT_HEADER_H: u32 = 116;
+const PAT_INNER: u32 = 16;
+const PAT_Y_LABELS: u32 = 56;
+const PAT_X_LABELS: u32 = 46;
+const PAT_PANEL_W: u32 = PAT_INNER + PAT_Y_LABELS + PAT_PLOT_W + PAT_INNER;
+const PAT_PANEL_H: u32 = PAT_INNER + PAT_PLOT_H + PAT_X_LABELS + PAT_INNER / 2;
 /// Physical size of the pattern PNG.
-const PAT_IMG_W: u32 = 900;
-const PAT_IMG_H: u32 = 900;
+const PAT_IMG_W: u32 = 2 * PAGE_PAD + PAT_PANEL_W;
+const PAT_IMG_H: u32 = PAT_HEADER_H + PAT_PANEL_H + FOOTER_HEIGHT;
 
 const PATTERN_BRANCH_REVERSAL_M: f64 = 150.0;
 const PATTERN_BRANCH_MAX_GAP_S: f64 = 2.0;
@@ -1862,33 +2088,11 @@ pub fn draw_pattern_chart(
     filename: &str,
     track: &TrackResult,
 ) -> Result<PathBuf, DrawError> {
+    theme::install_fonts();
     let path = out_dir
         .join(format!("{filename}-pattern"))
         .with_extension("png");
-
-    let root = BitMapBackend::new(&path, (PAT_IMG_W, PAT_IMG_H)).into_drawing_area();
-    root.fill(&THEME_BG)?;
-
-    // Title
-    let title_style = TextStyle::from(("sans-serif", 22).into_font()).color(&THEME_FG);
-    root.draw_text(
-        &format!(
-            "Pattern — {}{}  {} pts",
-            track.pass_grade.label(),
-            if track.telemetry_quality.completeness == crate::track::Completeness::Complete {
-                ""
-            } else {
-                " — partial/no points"
-            },
-            match track.grade_points {
-                Some(points) if track.carrier_info.is_vstol() => format!("{points:.2}"),
-                Some(points) => format!("{points:.1}"),
-                None => "no".to_string(),
-            }
-        ),
-        &title_style,
-        (16, 12),
-    )?;
+    let size = (PAT_IMG_W, PAT_IMG_H);
 
     let groove_entry_time = track.groove_entry.as_ref().map(|entry| entry.timestamp_dcs);
     let branch_selection = select_pattern_branches(
@@ -1896,110 +2100,240 @@ pub fn draw_pattern_chart(
         groove_entry_time,
         track.touchdown_time_dcs,
     );
-    if branch_selection.ranges.len() > 1 {
-        let previous_count = branch_selection.ranges.len() - 1;
-        let branch_text_color = THEME_GUIDE_GRAY.mix(0.75);
-        let branch_style =
-            TextStyle::from(("sans-serif", 15).into_font()).color(&branch_text_color);
-        root.draw_text(
-            &format!(
-                "{previous_count} circuit{} antérieur{} atténué{}",
-                if previous_count > 1 { "s" } else { "" },
-                if previous_count > 1 { "s" } else { "" },
-                if previous_count > 1 { "s" } else { "" },
+
+    let mut pixels = vec![0u8; size.0 as usize * size.1 as usize * 3];
+    theme::paint_page(&mut pixels, size);
+    {
+        let root = BitMapBackend::with_buffer(&mut pixels, size).into_drawing_area();
+        theme::frame(
+            &root,
+            (PAGE_PAD as i32, PAT_HEADER_H as i32),
+            (
+                (PAGE_PAD + PAT_PANEL_W) as i32 - 1,
+                (PAT_HEADER_H + PAT_PANEL_H) as i32 - 1,
             ),
-            &branch_style,
-            (16, 38),
+            Some(PANEL_BG),
+            CYAN,
+            PANEL_CHAMFER,
+        )?;
+        draw_pattern_header(&root, track, &branch_selection)?;
+        draw_pattern_plot(track, plot_area(&root), &branch_selection)?;
+        draw_aoa_legend(
+            &root,
+            (PAGE_PAD as i32, (PAT_HEADER_H + PAT_PANEL_H + 20) as i32),
         )?;
     }
 
+    let mut glow = vec![0u8; pixels.len()];
+    {
+        let root = BitMapBackend::with_buffer(&mut glow, size).into_drawing_area();
+        draw_pattern_grade_symbol(&root, track)?;
+    }
+    theme::add_glow(&mut pixels, &mut glow, size, GLOW_GAIN);
+
+    theme::save_png(&path, &pixels, size)?;
+    Ok(path)
+}
+
+/// The pattern plot with its axis labels, inside the panel.
+fn plot_area<'a>(root: &Area<'a>) -> Area<'a> {
+    root.clone().shrink(
+        (PAGE_PAD + PAT_INNER, PAT_HEADER_H + PAT_INNER),
+        (PAT_Y_LABELS + PAT_PLOT_W, PAT_PLOT_H + PAT_X_LABELS),
+    )
+}
+
+fn pattern_badge_box() -> ((i32, i32), (i32, i32)) {
+    let right = (PAT_IMG_W - PAGE_PAD) as i32 - 1;
+    let top = PAGE_PAD as i32;
+    ((right - 220, top), (right, top + 82))
+}
+
+fn draw_pattern_grade_symbol(root: &Area, track: &TrackResult) -> Result<(), DrawError> {
+    let ((x0, y0), _) = pattern_badge_box();
+    theme::text(
+        root,
+        theme::DISPLAY_HEAVY,
+        40.0,
+        theme::grade_tone(track.pass_grade),
+        track.pass_grade.label(),
+        (x0 + 18, y0 + 38),
+    )?;
+    Ok(())
+}
+
+fn draw_pattern_header(
+    root: &Area,
+    track: &TrackResult,
+    branch_selection: &PatternBranchSelection,
+) -> Result<(), DrawError> {
+    let left = PAGE_PAD as i32;
+    let ((x0, y0), (x1, y1)) = pattern_badge_box();
+    theme::label(root, "LSO // PATTERN", 12.0, MINT, (left, 26))?;
+    let room = x0 - left - 24;
+    let pilot_size = fitting_size(theme::BODY_BOLD, &track.pilot_name, room, 42.0);
+    theme::text(
+        root,
+        theme::BODY_BOLD,
+        pilot_size,
+        TEXT_MAIN,
+        &track.pilot_name,
+        (left, 50),
+    )?;
+
+    let mut x = left;
+    if track.telemetry_quality.completeness != crate::track::Completeness::Complete {
+        x += theme::tag(
+            root,
+            theme::DISPLAY,
+            11.0,
+            theme::AMBER,
+            "PARTIAL / NO POINTS",
+            (left, 80),
+            24,
+        )? + 14;
+    }
+    if branch_selection.ranges.len() > 1 {
+        let previous_count = branch_selection.ranges.len() - 1;
+        let plural = if previous_count > 1 { "s" } else { "" };
+        theme::text(
+            root,
+            theme::BODY,
+            21.0,
+            TEXT_MUTED,
+            &format!("{previous_count} circuit{plural} antérieur{plural} atténué{plural}"),
+            (x, 87),
+        )?;
+    }
+
+    let tone = theme::grade_tone(track.pass_grade);
+    theme::frame(
+        root,
+        (x0, y0),
+        (x1, y1),
+        Some(theme::mix(PANEL_BG, tone, 0.10)),
+        tone,
+        14,
+    )?;
+    theme::label(root, "GRADE", 11.0, tone, (x0 + 18, y0 + 16))?;
+    match points_text(track) {
+        Some(points) => theme::text_right(
+            root,
+            theme::DISPLAY,
+            15.0,
+            TEXT_MAIN,
+            &points,
+            (x1 - 18, y0 + 16),
+        )?,
+        None => theme::text_right(
+            root,
+            theme::DISPLAY,
+            13.0,
+            TEXT_MUTED,
+            "NO PTS",
+            (x1 - 18, y0 + 16),
+        )?,
+    };
+    draw_pattern_grade_symbol(root, track)
+}
+
+/// The pattern plot: grid, BRC, ship and gate rings, earlier circuits attenuated, then the
+/// selected branch and its end marker.
+fn draw_pattern_plot(
+    track: &TrackResult,
+    area: Area,
+    branch_selection: &PatternBranchSelection,
+) -> Result<(), DrawError> {
     let x_range = (-PAT_WIDTH_NM / 2.0)..(PAT_WIDTH_NM / 2.0);
     // chart_y = -astern_m: carrier at 0, ahead = positive, astern = negative
     let y_range = (-PAT_ASTERN_NM)..PAT_AHEAD_NM;
 
-    let mut chart = ChartBuilder::on(&root)
-        .margin(48u32)
-        .x_label_area_size(30u32)
-        .y_label_area_size(52u32)
+    let mut chart = ChartBuilder::on(&area)
+        .margin(0u32)
+        .x_label_area_size(PAT_X_LABELS)
+        .y_label_area_size(PAT_Y_LABELS)
         .build_cartesian_2d(x_range, y_range.clone())?;
+
+    let ring = |radius_nm: f64| {
+        (0..=180).map(move |step| {
+            let angle = f64::from(step) / 180.0 * std::f64::consts::TAU;
+            (radius_nm * angle.sin(), radius_nm * angle.cos())
+        })
+    };
 
     chart
         .configure_mesh()
-        .light_line_style(THEME_BG.mix(0.0))
-        .bold_line_style(THEME_GUIDE_GRAY.mix(0.15))
-        .axis_style(THEME_FG)
-        .x_label_style(text_style())
-        .y_label_style(text_style())
+        .light_line_style(PANEL_BG.mix(0.0))
+        .bold_line_style(CYAN.mix(0.07))
+        .axis_style(CYAN.mix(0.35))
+        .x_label_style(axis_text())
+        .y_label_style(axis_text())
+        .axis_desc_style(theme::BODY.style(19.0, TEXT_MUTED))
         .x_desc("← Port                 Starboard →")
         .y_desc("nm")
         .draw()?;
 
-    // BRC reference line through carrier
+    // BRC reference line through carrier, and range rings every nm.
     chart.draw_series(LineSeries::new(
         [(0.0, y_range.start), (0.0, y_range.end)],
-        THEME_GUIDE_GRAY.mix(0.3).stroke_width(1),
+        CYAN.mix(0.25).stroke_width(1),
     ))?;
+    for radius_nm in [1.0, 2.0] {
+        chart.draw_series(LineSeries::new(ring(radius_nm), CYAN.mix(0.10)))?;
+    }
 
     // Draw the ship image at the chart centre.
     // CATOBAR keeps the original carrier image/scale from the fork.
     // V/STOL swaps only the centre ship image to the Tarawa while keeping
     // the rest of the pattern chart behaviour unchanged.
-    {
-        let (ship_len_m, ship_wid_m, ship_png) = if track.carrier_info.is_vstol() {
-            (
-                233.0_f64,
-                48.0_f64,
-                include_bytes!("../img/tarawa-vstol-pattern-top.png").as_slice(),
-            )
-        } else {
-            (
-                333.0_f64,
-                99.0_f64,
-                include_bytes!("../img/carrier-top-full-transp.png").as_slice(),
-            )
-        };
-        let vs = 4.5_f64;
+    let (ship_len_m, ship_wid_m, ship_png) = if track.carrier_info.is_vstol() {
+        (
+            233.0_f64,
+            48.0_f64,
+            include_bytes!("../img/tarawa-vstol-pattern-top.png").as_slice(),
+        )
+    } else {
+        (
+            333.0_f64,
+            99.0_f64,
+            include_bytes!("../img/carrier-top-full-transp.png").as_slice(),
+        )
+    };
+    let vs = 4.5_f64;
 
-        let data_w = PAT_IMG_W as f64 - 2.0 * 48.0 - 52.0;
-        let data_h = PAT_IMG_H as f64 - 2.0 * 48.0 - 30.0;
-        let m2px_x = data_w / nm_to_m(PAT_WIDTH_NM);
-        let m2px_y = data_h / nm_to_m(PAT_ASTERN_NM + PAT_AHEAD_NM);
+    let (plot_w, plot_h) = chart.plotting_area().dim_in_pixel();
+    let m2px_x = f64::from(plot_w) / nm_to_m(PAT_WIDTH_NM);
+    let m2px_y = f64::from(plot_h) / nm_to_m(PAT_ASTERN_NM + PAT_AHEAD_NM);
 
-        let img_w = ((ship_wid_m * vs * m2px_x) as u32).max(1);
-        let img_h = ((ship_len_m * vs * m2px_y) as u32).max(1);
+    let img_w = ((ship_wid_m * vs * m2px_x) as u32).max(1);
+    let img_h = ((ship_len_m * vs * m2px_y) as u32).max(1);
 
-        let img = image::load_from_memory_with_format(ship_png, ImageFormat::Png)?
-            .rotate90()
-            .resize_exact(img_w, img_h, FilterType::CatmullRom)
-            .into_rgba8();
-        let mut bg = image::RgbaImage::from_pixel(
-            img_w,
-            img_h,
-            image::Rgba([THEME_BG.0, THEME_BG.1, THEME_BG.2, 255]),
-        );
-        image::imageops::overlay(&mut bg, &img, 0, 0);
+    let img = image::load_from_memory_with_format(ship_png, ImageFormat::Png)?
+        .rotate90()
+        .resize_exact(img_w, img_h, FilterType::CatmullRom)
+        .into_rgba8();
+    let mut bg = image::RgbaImage::from_pixel(
+        img_w,
+        img_h,
+        image::Rgba([PANEL_BG.0, PANEL_BG.1, PANEL_BG.2, 255]),
+    );
+    image::imageops::overlay(&mut bg, &img, 0, 0);
 
-        let anchor_x = -m_to_nm(ship_wid_m * vs / 2.0);
-        let anchor_y = m_to_nm(ship_len_m * vs / 2.0);
-        let elem: BitMapElement<_> =
-            ((anchor_x, anchor_y), image::DynamicImage::ImageRgba8(bg)).into();
-        chart.draw_series(std::iter::once(elem))?;
-    }
+    let anchor_x = -m_to_nm(ship_wid_m * vs / 2.0);
+    let anchor_y = m_to_nm(ship_len_m * vs / 2.0);
+    let elem: BitMapElement<_> = ((anchor_x, anchor_y), image::DynamicImage::ImageRgba8(bg)).into();
+    chart.draw_series(std::iter::once(elem))?;
 
-    // Gate rings (1/4, 1/2, 3/4 nm astern)
-    for (gate_nm, label) in [(0.25, "¼"), (0.5, "½"), (0.75, "¾")] {
-        chart.draw_series(std::iter::once(Circle::new(
-            (0.0_f64, 0.0_f64),
-            // radius in pixels = gate_nm / x_range_span * img_width_minus_margins
-            ((gate_nm / PAT_WIDTH_NM) * (PAT_IMG_W as f64 - 96.0)) as u32,
-            THEME_GUIDE_GRAY.mix(0.25).stroke_width(1),
-        )))?;
+    // Gate rings (1/4, 1/2, 3/4 nm from the carrier), labelled ahead to starboard, the
+    // quarter a Case I circuit leaves empty.
+    for (gate_nm, name) in [(0.25, "¼"), (0.5, "½"), (0.75, "¾")] {
+        chart.draw_series(LineSeries::new(ring(gate_nm), CYAN.mix(0.30)))?;
+        let along = gate_nm * std::f64::consts::FRAC_1_SQRT_2;
         chart.draw_series(std::iter::once(Text::new(
-            format!("{gate_nm} nm"),
-            (m_to_nm(25.0), -gate_nm + m_to_nm(20.0)),
-            text_style().color(&THEME_GUIDE_GRAY.mix(0.6)),
+            name,
+            (along + 0.02, along + 0.02),
+            theme::BODY_BOLD.style(19.0, TEXT_SOFT),
         )))?;
-        let _ = label; // label kept for reference
     }
 
     // Draw each circuit as an independent series. Only the branch containing
@@ -2027,37 +2361,17 @@ pub fn draw_pattern_chart(
         if Some(branch_index) != branch_selection.primary_index {
             chart.draw_series(LineSeries::new(
                 datums_nm.iter().map(|d| (d.port_m, d.astern_m)),
-                THEME_GUIDE_GRAY.mix(0.35).stroke_width(1),
+                TEXT_MUTED.mix(0.45).stroke_width(1),
             ))?;
             continue;
         }
-
-        let mut iter = datums_nm.iter().peekable();
-        let mut seg_pts: Vec<(f64, f64)> = Vec::new();
-        let mut seg_color = THEME_AOA_ON_SPEED;
-        while let Some(d) = iter.next() {
-            let pt = (d.port_m, d.astern_m);
-            let color = aoa_color(d.aoa, track.plane_info);
-            if seg_pts.is_empty() {
-                seg_color = color;
-            }
-            if color != seg_color || iter.peek().is_none() {
-                if color != seg_color {
-                    seg_pts.push(pt);
-                }
-                chart.draw_series(LineSeries::new(
-                    std::mem::take(&mut seg_pts),
-                    seg_color.stroke_width(2),
-                ))?;
-                seg_color = color;
-            }
-            seg_pts.push(pt);
-        }
-        if !seg_pts.is_empty() {
-            chart.draw_series(LineSeries::new(seg_pts, seg_color.stroke_width(2)))?;
-        }
         primary_datums_nm = datums_nm;
     }
+    let primary_run: Vec<_> = primary_datums_nm
+        .iter()
+        .map(|d| ((d.port_m, d.astern_m), aoa_color(d.aoa, track.plane_info)))
+        .collect();
+    draw_aoa_runs(&mut chart, &[primary_run])?;
 
     // Touchdown/end marker belongs to the selected final branch, not to an
     // unrelated later fragment.
@@ -2065,13 +2379,10 @@ pub fn draw_pattern_chart(
         chart.draw_series(std::iter::once(Circle::new(
             (last.port_m, last.astern_m),
             5,
-            THEME_FG.filled(),
+            TEXT_MAIN.filled(),
         )))?;
     }
-
-    std::mem::drop(chart);
-    std::mem::drop(root);
-    Ok(path)
+    Ok(())
 }
 
 #[derive(Debug, thiserror::Error)]

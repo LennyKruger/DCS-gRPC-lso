@@ -1325,6 +1325,19 @@ fn the_png_of_a_vstol_pass_shows_its_phases_under_the_two_views() {
     );
 }
 
+/// Render the textbook V/STOL pass into `target/test-charts/`, next to the CATOBAR images of
+/// `generate_chart_images`, to inspect the V/STOL layout visually.
+#[test]
+fn generate_vstol_chart_images() {
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("test-charts");
+    std::fs::create_dir_all(&out).unwrap();
+    let result = fly(CaseOnePass::textbook()).result;
+    crate::draw::draw_chart(&out, "vstol_textbook", &result, None).unwrap();
+    crate::draw::draw_pattern_chart(&out, "vstol_textbook", &result).unwrap();
+}
+
 fn assessment(flown: &Flown) -> &crate::vstol_grading::VstolAssessment {
     flown
         .result

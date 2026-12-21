@@ -4,13 +4,23 @@ version = "0.5.0"
 edition = "2021"
 
 [dependencies]
+# Draws the header text of the debrief PNGs with each glyph's side bearing, which plotters'
+# own ab_glyph renderer drops; the same version plotters already uses.
+ab_glyph = "0.2"
 backoff = { version = "0.4", features = ["tokio"] }
 clap = { version = "4.0", features = ["derive"] }
 futures-util = "0.3"
 image = "0.24"
 once_cell = "1.8"
 pin-project = "1.0"
-plotters = "0.3"
+# Text is drawn with the fonts embedded from `fonts/` (ab_glyph), never with the system fonts
+# (`ttf`), so a debrief PNG looks the same on every server.
+plotters = { version = "0.3", default-features = false, features = [
+    "ab_glyph",
+    "bitmap_backend",
+    "image",
+    "line_series",
+] }
 plotters-bitmap = "0.3"
 rusqlite = { version = "0.31", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }

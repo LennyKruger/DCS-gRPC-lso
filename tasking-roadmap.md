@@ -81,6 +81,16 @@ n'est tracée. Le défaut historique du cas `g8` est donc clos pour CATOBAR/F-14
 Restent à revalider : pattern compacté jusqu'à sa limite, V/STOL, overhead et waveoff sans LQM. La
 suppression complète des faux départs sans preuve reste le chantier P0 distinct ci-dessus.
 
+### Relire sur Discord les PNG au style du site
+
+Le style Ouija Board (en-tête, badge de note, halo du symbole de note, polices intégrées) n'a été vu que
+sur les rendus de test locaux (`target/test-charts/`) : cinq ACMI CATOBAR et la passe V/STOL
+simulée. À vérifier sur de vraies passes publiées : lisibilité dans l'aperçu Discord, en
+particulier sur mobile ; nom de pilote long ou en alphabet non latin ; trace en fragments ; un
+`WO`, un `B`, un `C` et un `NC` pour les couleurs du badge ; pattern à plusieurs circuits. Le
+temps de rendu (fond peint pixel par pixel et un flou en plus) n'a pas été mesuré en conditions
+live.
+
 ### Expliquer le retard de livraison bufferisée
 
 La capture source à 20 Hz et la continuité du lecteur ont été confirmées sur le corpus humain

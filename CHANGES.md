@@ -8,6 +8,22 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- Debrief PNGs restyled after the ESF website's Ouija Board and greenie board (`src/draw.rs`,
+  new `src/draw/theme.rs`): navy page with a tactical grid, chamfered panels with bracket corners,
+  a header with pilot, aircraft, outcome tag and a grade badge in the greenie board tone, one
+  card per gate, an AoA legend, and a glow on the grade symbol only (a glow on the flown traces
+  was tried and removed: it made the deviations harder to read). Labels read `4.0 PTS`/`NO PTS` instead of `Grade: … (… pts)`; gate, outcome and
+  phase texts are unchanged. Text uses Orbitron and Manrope embedded from `fonts/` (SIL OFL,
+  provenance in `fonts/README.md`), drawn with `ab_glyph` so glyphs keep their side bearing;
+  `plotters` is built without its system-font backend, so the PNGs no longer depend on the fonts
+  of the server, and `font-kit` and its dependencies leave `Cargo.lock`. The approach PNG is
+  1 048 px wide; its plots stay 1 000 px, so the Tarawa sprite calibration is unchanged.
+- Pattern PNG at the same scale on both axes (896 × 1 142 px, 152 px/nm) with its ¼/½/¾ NM rings
+  at their true distance: the plot was about 14 % compressed along the ship's axis and the rings,
+  drawn as pixel circles, were about 7 % too large across and 25 % too large along that axis. The
+  ring labels now read `¼`, `½`, `¾`, ahead to starboard of the ship, away from a Case I circuit.
+- New test `generate_vstol_chart_images` (`src/vstol_simulation.rs`) renders the V/STOL
+  reference pass next to the CATOBAR images of `generate_chart_images` in `target/test-charts/`.
 - CATOBAR: the continuous trajectory, not the point gates, decides whether a pass can be graded
   (`catobar_final_coverage`, `FinalCoverage`, `src/track.rs`; `src/grading.rs`). From groove
   entry, it must come inside 463 m with strictly increasing times and no interval over 300 ms
