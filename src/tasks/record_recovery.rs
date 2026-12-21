@@ -191,6 +191,10 @@ struct RecoveryReport<'a> {
     /// Absent for an arrested recovery.
     #[serde(skip_serializing_if = "Option::is_none")]
     vstol_phases: Option<&'a crate::vstol_phases::VstolPhaseReport>,
+    /// CATOBAR: what showed the final was observed well enough to be graded
+    /// (`crate::track::catobar_final_coverage`). Absent in V/STOL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    final_coverage: Option<crate::track::FinalCoverage>,
     hook_observation: &'a crate::track::HookObservation,
     event_correlation: &'a super::event_correlator::EventCorrelationSummary,
 }
@@ -518,6 +522,7 @@ fn recovery_outcome(grading: &Grading, is_vstol: bool) -> String {
 fn completeness_cause(completeness: crate::track::Completeness) -> &'static str {
     match completeness {
         crate::track::Completeness::InsufficientGates => "insufficient_gates",
+        crate::track::Completeness::InsufficientCoverage => "insufficient_coverage",
         crate::track::Completeness::TelemetryGap => "telemetry_gap",
         crate::track::Completeness::InvalidTelemetry => "invalid_telemetry",
         crate::track::Completeness::UnconfirmedArrest => "unconfirmed_arrest",
@@ -1596,6 +1601,7 @@ pub async fn record_recovery(
     };
     let cause = match track.telemetry_quality.completeness {
         cause @ (crate::track::Completeness::InsufficientGates
+        | crate::track::Completeness::InsufficientCoverage
         | crate::track::Completeness::TelemetryGap
         | crate::track::Completeness::InvalidTelemetry
         | crate::track::Completeness::UnconfirmedArrest
@@ -1888,6 +1894,7 @@ pub async fn record_recovery(
         touchdown_horizontal_speed_mps: track.touchdown_horizontal_speed_mps,
         touchdown_basis: track.touchdown_basis,
         vstol_phases: track.vstol_phases.as_ref(),
+        final_coverage: track.final_coverage,
         hook_observation: &track.hook_observation,
         event_correlation: &event_correlation,
     };

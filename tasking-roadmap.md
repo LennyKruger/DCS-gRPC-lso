@@ -287,11 +287,14 @@ groove de 15 à 18 s (médiane 20 s, 55 au-dessus de 18 s) : à regarder avant d
   `arrest_deceleration_onset_time`, la corrélation via onset et la fenêtre de 1,2 s. Couvrir les
   câbles 1–4, plusieurs pilotes/types, bolter/T&G et absence de LQM ; le replay ACMI ne peuple pas
   `plane.velocity` et ne peut pas valider ce chemin.
-- **Porte 3/4 NM conditionnelle, revue humaine restante.** Sur le corpus du 8 septembre, 24 des 26
-  entrées en groove surviennent après la porte 3/4 NM ; ces passes restent évaluables et trois
-  obtiennent `(OK)`, ce qui confirme quantitativement que la relaxation évite le blocage automatique.
-  Faire encore revoir humainement les écarts de base/finale pour vérifier qu'elle ne masque pas une
-  situation dangereuse. V/STOL reste inchangé.
+- **Couverture continue de la finale CATOBAR — non revalidée en mission live.** Les portes ne
+  décident plus de l'éligibilité quand une trajectoire existe (`catobar_final_coverage`) : la
+  trajectoire doit atteindre 463 m sans intervalle de plus de 300 ms. Aucune note locale ne change
+  (454 rapports, aucun intervalle de plus de 300 ms observé). À vérifier en session : qu'aucune
+  passe humaine ne soit refusée pour `capture_gap_over_300_ms`, notamment en source `unary`, et
+  faire revoir humainement les écarts de base/finale des entrées en groove tardives (sous 1/2 NM,
+  35 des 134 trajectoires locales) pour vérifier que la règle ne masque pas une situation
+  dangereuse. V/STOL reste aux trois portes.
 - **Bolter et survol.** Valider le plafond 50 ft, la preuve de contact géométrique à 1,0 m et le
   refus d’un bolter contredit par `GRADE:WO`, notamment sur bolter léger, survol bas et rebond.
 - **Crosse F-14.** Vérifier l’offset vertical `+1,0 m` et le gel de lecture au premier contact sur
@@ -554,9 +557,9 @@ Plan approuvé le 27 septembre 2026 : `docs/CASE_RECOVERY_DETECTION_PLAN_2026-09
 - **Puissance moteur.** Maintenir hors périmètre tant que DCS n’expose pas les données nécessaires.
 - **Auteur du waveoff.** Seul le LQM DCS le nomme (`WO`/`OWO`) ; ne jamais le déduire de la seule
   trajectoire.
-- **Point du `WO` et gates manquantes — à arbitrer.** Un `WO` dont les gates comptées ne sont pas
-  toutes valides perd son point (`insufficient_gates`, `Track::finish()`), donc un avion renvoyé
-  avant 1/4 NM n’est pas traité comme un avion renvoyé après. Décider si c’est voulu.
+- **Point du `WO` et finale non couverte — à arbitrer.** Un `WO` dont la trajectoire n'atteint pas
+  463 m perd son point (`insufficient_coverage`, `Track::finish()`), donc un avion renvoyé avant
+  1/4 NM n’est pas traité comme un avion renvoyé après. Décider si c’est voulu.
 - **Modèle statistique de notation.** Écarté faute de corpus aligné de notes LSO humaines et traces
   DCS ; ne reprendre qu’avec une nouvelle source de vérité exploitable.
 

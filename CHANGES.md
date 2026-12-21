@@ -8,6 +8,17 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- CATOBAR: the continuous trajectory, not the point gates, decides whether a pass can be graded
+  (`catobar_final_coverage`, `FinalCoverage`, `src/track.rs`; `src/grading.rs`). From groove
+  entry, it must come inside 463 m with strictly increasing times and no interval over 300 ms
+  between two samples; where it starts does not matter. A gate refused in the final turn (for
+  example before a groove entry inside 1/2 NM) no longer makes the pass `NC`. A failure gives the
+  new cause `insufficient_coverage` and a pilot reason naming where the recording stopped or the
+  hole. The 1/4 NM gate Cut and the gate `_OK_` band apply only without a trajectory (old reports
+  replayed); V/STOL keeps its three gates. New JSON block `final_coverage`
+  (`src/tasks/record_recovery.rs`). User decision: a gate adds a way to lose a well-flown pass
+  without adding information the trajectory does not already carry. No grade changes on
+  `grade-ab .ignore` or on the `tests/recordings` replays.
 - Documentation aligned with the production CATOBAR grader. `CatobarGradingPolicy::CONVENTION`
   (`src/grading.rs`) has been the default since 15 September 2026: an episode's grade is read
   from the convention table (`convention_effective_severity`: size of the peak, correction

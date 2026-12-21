@@ -1184,6 +1184,96 @@ fn recover_gate_coverage_from_trajectory(
     quality.coverage_source = Some("continuous_trajectory_bracket");
 }
 
+/// What showed that a CATOBAR final was observed well enough to be graded
+/// (`catobar_final_coverage`). Serialized as `final_coverage`.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct FinalCoverage {
+    pub covered: bool,
+    /// `continuous_trajectory`, or `gates` for a pass without a continuous trajectory (a report
+    /// recorded before it existed, or a final without groove entry).
+    pub basis: &'static str,
+    /// `covered`, `no_sample_inside_quarter_nm`, `non_increasing_sample_time`,
+    /// `capture_gap_over_300_ms`, or with `basis = gates`: `gates_valid`, `gates_insufficient`.
+    pub reason: &'static str,
+    /// Distance of the first trajectory sample (the groove entry).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_distance_m: Option<f64>,
+    /// Closest distance to the touchdown point reached by the trajectory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closest_distance_m: Option<f64>,
+    /// Longest interval between two consecutive trajectory samples.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_sample_gap_ms: Option<f64>,
+    /// Distance of the sample that closed that longest interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_sample_gap_at_distance_m: Option<f64>,
+}
+
+/// Whether a CATOBAR final was observed well enough to be graded. The continuous trajectory,
+/// from groove entry to its last sample, must come inside 1/4 NM and hold no interval longer
+/// than 300 ms between two samples, the limit of a gate bracket. Nothing is interpolated across
+/// a longer interval. The point gates decide only without a continuous trajectory (reports
+/// recorded before it existed, final without groove entry): there they keep their own rule.
+/// `PROJECT-DERIVED`, user decision of 21 December 2026: a gate measured in the final turn or
+/// refused for its own reasons no longer makes a pass the trajectory saw whole ungradable. The
+/// spacing rule keeps the 300 ms of the telemetry contract; holes over 1 s in the scored segment
+/// are `TelemetryGap` as before.
+pub fn catobar_final_coverage(
+    gates: &GateDeviations,
+    trajectory: &[TrajectoryDeviation],
+    groove_entry_time: Option<f64>,
+) -> FinalCoverage {
+    let Some(first) = trajectory.first() else {
+        let covered = gates.all_valid(groove_entry_time);
+        return FinalCoverage {
+            covered,
+            basis: "gates",
+            reason: if covered {
+                "gates_valid"
+            } else {
+                "gates_insufficient"
+            },
+            from_distance_m: None,
+            closest_distance_m: None,
+            max_sample_gap_ms: None,
+            max_sample_gap_at_distance_m: None,
+        };
+    };
+    let closest = trajectory
+        .iter()
+        .map(|sample| sample.distance_m)
+        .fold(f64::INFINITY, f64::min);
+    let mut max_gap: Option<(f64, f64)> = None;
+    let mut time_goes_back = false;
+    for pair in trajectory.windows(2) {
+        let gap_ms = (pair[1].timestamp_dcs - pair[0].timestamp_dcs) * 1_000.0;
+        // A NaN interval counts as time going back, never as a covered one.
+        if gap_ms.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+            time_goes_back = true;
+        } else if max_gap.is_none_or(|(longest, _)| gap_ms > longest) {
+            max_gap = Some((gap_ms, pair[1].distance_m));
+        }
+    }
+    let reason = if closest > GATE_QUARTER_NM {
+        "no_sample_inside_quarter_nm"
+    } else if time_goes_back {
+        "non_increasing_sample_time"
+    } else if max_gap.is_some_and(|(gap_ms, _)| gap_ms > SAMPLE_GAP_WARNING_MS) {
+        "capture_gap_over_300_ms"
+    } else {
+        "covered"
+    };
+    FinalCoverage {
+        covered: reason == "covered",
+        basis: "continuous_trajectory",
+        reason,
+        from_distance_m: Some(first.distance_m),
+        closest_distance_m: Some(closest),
+        max_sample_gap_ms: max_gap.map(|(gap_ms, _)| gap_ms),
+        max_sample_gap_at_distance_m: max_gap.map(|(_, distance)| distance),
+    }
+}
+
 /// GS/lineup deviation computed at one aircraft position along the final approach, using the
 /// same geometry as a gate crossing (see `capture_gate`) but evaluated at the aircraft's own
 /// along-track distance instead of a fixed gate distance.
@@ -1224,6 +1314,8 @@ pub struct TrajectoryDeviation {
 pub enum Completeness {
     Complete,
     InsufficientGates,
+    /// CATOBAR: the continuous trajectory did not cover the final (`catobar_final_coverage`).
+    InsufficientCoverage,
     TelemetryGap,
     InvalidTelemetry,
     UnconfirmedArrest,
@@ -1235,6 +1327,7 @@ impl Completeness {
         match self {
             Self::Complete => "complete",
             Self::InsufficientGates => "insufficient_gates",
+            Self::InsufficientCoverage => "insufficient_coverage",
             Self::TelemetryGap => "telemetry_gap",
             Self::InvalidTelemetry => "invalid_telemetry",
             Self::UnconfirmedArrest => "unconfirmed_arrest",
@@ -1247,7 +1340,7 @@ impl Completeness {
             Self::BufferLimit => 0,
             Self::TelemetryGap => 1,
             Self::InvalidTelemetry => 2,
-            Self::InsufficientGates => 3,
+            Self::InsufficientGates | Self::InsufficientCoverage => 3,
             Self::UnconfirmedArrest => 4,
             Self::Complete => u8::MAX,
         }
@@ -1983,6 +2076,8 @@ pub struct TrackResult {
     /// Ship-relative series, phases and per-phase measurements of a V/STOL recovery
     /// (`crate::vstol_phases`), diagnostic only. `None` for an arrested recovery.
     pub vstol_phases: Option<VstolPhaseReport>,
+    /// CATOBAR: what showed the final was observed well enough to be graded. `None` in V/STOL.
+    pub final_coverage: Option<FinalCoverage>,
     pub hook_observation: HookObservation,
     pub wire_estimation: WireEstimateEvidence,
     pub arrest_confirmation: ArrestConfirmationEvidence,
@@ -3485,16 +3580,28 @@ impl Track {
         }
 
         // V/STOL keeps the unconditional three-gates rule (`None`): it has no roll-out-confirmed
-        // groove entry to distinguish a mid-turn 3/4 NM reading from a real one.
-        let three_quarter_groove_entry_time = (!self.carrier_info.is_vstol())
-            .then_some(self.groove_entry_time)
-            .flatten();
-        if !self
-            .gate_deviations
-            .all_valid(three_quarter_groove_entry_time)
-        {
-            self.telemetry_quality
-                .add_unavailability_cause(Completeness::InsufficientGates);
+        // groove entry to distinguish a mid-turn 3/4 NM reading from a real one. CATOBAR asks the
+        // continuous trajectory to have covered the final (`catobar_final_coverage`).
+        let final_coverage = (!self.carrier_info.is_vstol()).then(|| {
+            catobar_final_coverage(
+                &self.gate_deviations,
+                &self.trajectory_deviations,
+                self.groove_entry_time,
+            )
+        });
+        match final_coverage {
+            None if !self.gate_deviations.all_valid(None) => self
+                .telemetry_quality
+                .add_unavailability_cause(Completeness::InsufficientGates),
+            Some(coverage) if !coverage.covered => {
+                self.telemetry_quality
+                    .add_unavailability_cause(if coverage.basis == "gates" {
+                        Completeness::InsufficientGates
+                    } else {
+                        Completeness::InsufficientCoverage
+                    })
+            }
+            _ => {}
         }
         // A deck contact flown with the hook commanded up cannot be an arrest. When nothing
         // confirms one (no DCS wire, no hook transient, no deck-kinematics stop), classify it as
@@ -3639,6 +3746,7 @@ impl Track {
                 None
             },
             vstol_phases: self.vstol_recorder.map(VstolRecorder::finish),
+            final_coverage,
             hook_observation: self.hook_observation,
             wire_estimation,
             arrest_confirmation,
@@ -6563,6 +6671,189 @@ mod tests {
         }
     }
 
+    /// A clean final captured at 10 Hz, 50 m apart, from 1 400 m to `last_distance_m`.
+    fn clean_final_to(last_distance_m: f64) -> Vec<TrajectoryDeviation> {
+        clean_final(1_400.0, last_distance_m)
+    }
+
+    /// A clean final captured at 10 Hz from 1.1 s, 50 m apart, between two distances.
+    fn clean_final(first_distance_m: f64, last_distance_m: f64) -> Vec<TrajectoryDeviation> {
+        (0..)
+            .map(f64::from)
+            .map(|step| trajectory_point(1.1 + 0.1 * step, first_distance_m - 50.0 * step))
+            .take_while(|sample| sample.distance_m >= last_distance_m)
+            .collect()
+    }
+
+    /// Three gates, the 1/2 NM one refused in the final turn (`outside_approach_altitude`).
+    fn gates_with_a_refused_half_nm() -> GateDeviations {
+        GateDeviations {
+            at_three_quarter_nm: Some(gate(0.4)),
+            at_half_nm: Some(gate(0.8)),
+            at_quarter_nm: Some(gate(1.9)),
+            three_quarter_quality: valid_quality(),
+            half_quality: GateQuality {
+                status: GateStatus::Invalid,
+                reason: Some("outside_approach_altitude".to_string()),
+                ..valid_quality()
+            },
+            quarter_quality: valid_quality(),
+            case_iii_straight_in: false,
+        }
+    }
+
+    #[test]
+    fn catobar_coverage_reads_the_continuous_trajectory_and_falls_back_to_gates_without_one() {
+        let no_gates = GateDeviations::default();
+
+        let covered = catobar_final_coverage(&no_gates, &clean_final_to(450.0), Some(1.0));
+        assert!(covered.covered);
+        assert_eq!(covered.basis, "continuous_trajectory");
+        assert_eq!(covered.reason, "covered");
+        assert_eq!(covered.from_distance_m, Some(1_400.0));
+        assert_eq!(covered.closest_distance_m, Some(450.0));
+
+        let short = catobar_final_coverage(&no_gates, &clean_final_to(500.0), Some(1.0));
+        assert!(!short.covered);
+        assert_eq!(short.reason, "no_sample_inside_quarter_nm");
+        assert_eq!(short.closest_distance_m, Some(500.0));
+
+        // A 400 ms hole at 900 m: over the 300 ms limit wherever it falls.
+        let mut holed = clean_final_to(450.0);
+        for sample in holed.iter_mut().skip(10) {
+            sample.timestamp_dcs += 0.3;
+        }
+        let gap = catobar_final_coverage(&no_gates, &holed, Some(1.0));
+        assert!(!gap.covered);
+        assert_eq!(gap.reason, "capture_gap_over_300_ms");
+        assert!((gap.max_sample_gap_ms.unwrap() - 400.0).abs() < 1.0e-6);
+        assert_eq!(gap.max_sample_gap_at_distance_m, Some(900.0));
+
+        // A 290 ms interval is covered.
+        let mut edge = clean_final_to(450.0);
+        for sample in edge.iter_mut().skip(10) {
+            sample.timestamp_dcs += 0.19;
+        }
+        assert!(catobar_final_coverage(&no_gates, &edge, Some(1.0)).covered);
+
+        let mut repeated = clean_final_to(450.0);
+        repeated[5].timestamp_dcs = repeated[4].timestamp_dcs;
+        assert_eq!(
+            catobar_final_coverage(&no_gates, &repeated, Some(1.0)).reason,
+            "non_increasing_sample_time"
+        );
+
+        // Without a trajectory (an old report replayed), the gates decide.
+        let fallback = catobar_final_coverage(&no_gates, &[], Some(1.0));
+        assert!(!fallback.covered);
+        assert_eq!(fallback.basis, "gates");
+        assert_eq!(fallback.reason, "gates_insufficient");
+        let gates = GateDeviations {
+            at_three_quarter_nm: Some(gate(1.0)),
+            at_half_nm: Some(gate(2.0)),
+            at_quarter_nm: Some(gate(3.0)),
+            three_quarter_quality: valid_quality(),
+            half_quality: valid_quality(),
+            quarter_quality: valid_quality(),
+            case_iii_straight_in: false,
+        };
+        let fallback = catobar_final_coverage(&gates, &[], Some(0.5));
+        assert!(fallback.covered);
+        assert_eq!(fallback.reason, "gates_valid");
+    }
+
+    #[test]
+    fn a_trap_with_a_gate_refused_before_a_late_groove_entry_is_graded_on_its_trajectory() {
+        // A roll-out inside 1/2 NM (35 of the 134 local trajectories start there): the 1/2 NM
+        // gate was read in the turn and refused, and the trajectory, which starts at the
+        // roll-out, cannot bracket it. The gate no longer decides: the trajectory covers the
+        // final from the roll-out to the deck without a hole.
+        let carrier = CarrierInfo::by_type("CVN_71").unwrap();
+        let plane = AirplaneInfo::by_type("FA-18C_hornet").unwrap();
+        let mut track = Track::new("pilot", carrier, plane);
+        track.groove_entry_time = Some(1.0);
+        track.grading = Some(Grading::Recovered {
+            cable: Some(3),
+            cable_estimated: Some(3),
+        });
+        track.gate_deviations = gates_with_a_refused_half_nm();
+        track.trajectory_deviations = clean_final(900.0, 100.0);
+
+        let result = track.finish();
+        assert_eq!(
+            result.telemetry_quality.completeness,
+            Completeness::Complete
+        );
+        assert_eq!(result.pass_grade, PassGrade::Ok, "{}", result.grade_reason);
+        let coverage = result.final_coverage.expect("CATOBAR coverage");
+        assert!(coverage.covered);
+        assert_eq!(coverage.basis, "continuous_trajectory");
+        assert_eq!(coverage.from_distance_m, Some(900.0));
+        // The refused gate keeps its reason for the debrief.
+        assert_eq!(
+            result.gate_deviations.half_quality.reason.as_deref(),
+            Some("outside_approach_altitude")
+        );
+    }
+
+    #[test]
+    fn a_trap_whose_recorded_approach_stops_before_the_quarter_mile_is_not_graded() {
+        // 12 September 2026, LSO-20260912-134144: the trajectory stopped 1 083 m out and
+        // nothing was captured over the last kilometre. Valid gates cannot stand in for it.
+        let carrier = CarrierInfo::by_type("CVN_71").unwrap();
+        let plane = AirplaneInfo::by_type("FA-18C_hornet").unwrap();
+        let mut track = Track::new("pilot", carrier, plane);
+        track.groove_entry_time = Some(1.0);
+        track.grading = Some(Grading::Recovered {
+            cable: Some(3),
+            cable_estimated: Some(3),
+        });
+        track.gate_deviations = GateDeviations {
+            at_three_quarter_nm: Some(gate(1.2)),
+            at_half_nm: Some(gate(2.0)),
+            at_quarter_nm: Some(gate(3.0)),
+            three_quarter_quality: valid_quality(),
+            half_quality: valid_quality(),
+            quarter_quality: valid_quality(),
+            case_iii_straight_in: false,
+        };
+        track.trajectory_deviations = clean_final_to(1_100.0);
+
+        let result = track.finish();
+        assert_eq!(
+            result.telemetry_quality.completeness,
+            Completeness::InsufficientCoverage
+        );
+        assert_eq!(result.pass_grade.points(), None);
+        assert!(
+            result
+                .grade_reason
+                .contains("the recorded approach stopped 1100 m from the touchdown point"),
+            "{}",
+            result.grade_reason
+        );
+        assert_eq!(
+            result.final_coverage.map(|coverage| coverage.reason),
+            Some("no_sample_inside_quarter_nm")
+        );
+    }
+
+    #[test]
+    fn vstol_coverage_still_comes_from_its_three_gates() {
+        let carrier = CarrierInfo::by_type("LHA_Tarawa").unwrap();
+        let plane = AirplaneInfo::by_type("AV8BNA").unwrap();
+        let mut track = Track::new("pilot", carrier, plane);
+        track.grading = Some(Grading::ApproachOnly);
+        track.gate_deviations = gates_with_a_refused_half_nm();
+        track.trajectory_deviations = clean_final(900.0, 100.0);
+        let result = track.finish();
+        assert!(result.final_coverage.is_none());
+        assert_eq!(
+            result.telemetry_quality.completeness,
+            Completeness::InsufficientGates
+        );
+    }
+
     #[test]
     fn continuous_trajectory_bracket_recovers_missing_required_gate_coverage() {
         let carrier = CarrierInfo::by_type("CVN_71").unwrap();
@@ -6579,14 +6870,14 @@ mod tests {
             quarter_quality: valid_quality(),
             case_iii_straight_in: false,
         };
-        track.trajectory_deviations = vec![
-            trajectory_point(1.1, 1_400.0),
-            trajectory_point(1.2, 1_380.0),
-            trajectory_point(1.9, 940.0),
-            trajectory_point(2.0, 910.0),
-            trajectory_point(2.9, 480.0),
-            trajectory_point(3.0, 450.0),
-        ];
+        // Continuous at 10 Hz from 1 400 m to 450 m: the 1/2 NM gate is bracketed by two
+        // samples 100 ms apart.
+        track.trajectory_deviations = (0..20)
+            .map(|step| {
+                let step = f64::from(step);
+                trajectory_point(1.1 + 0.1 * step, 1_400.0 - 50.0 * step)
+            })
+            .collect();
 
         let result = track.finish();
         assert_eq!(
@@ -7388,36 +7679,30 @@ mod tests {
         // (`PERSISTENCE_MIN_CONSECUTIVE_SAMPLES` in grading.rs) that now requires a spike to
         // repeat on at least one neighboring sample before it counts, ruling out a single
         // aberrant telemetry frame.
-        track.trajectory_deviations = vec![
-            TrajectoryDeviation {
-                timestamp_dcs: 2.5,
-                distance_m: 700.0,
-                gs_deviation_deg: 1.5,
-                lineup_deg: 0.0,
-                lineup_deviation_m: 0.0,
-                track_angle_deg: 0.0,
-                alt_m: 0.0,
-                bank_deg: 0.0,
-                sink_rate_mps: 0.0,
-            },
-            TrajectoryDeviation {
-                timestamp_dcs: 2.6,
-                distance_m: 690.0,
-                gs_deviation_deg: 1.5,
-                lineup_deg: 0.0,
-                lineup_deviation_m: 0.0,
-                track_angle_deg: 0.0,
-                alt_m: 0.0,
-                bank_deg: 0.0,
-                sink_rate_mps: 0.0,
-            },
-        ];
+        // The series runs on to 450 m, inside the 1/4 NM gate, without a hole, and ends
+        // inside the excursion.
+        track.trajectory_deviations = medium_excursion_to_quarter_nm();
 
-        // A 1.5 deg medium in the middle zone (weight 1.2) is (OK) under the production policy;
+        // A 1.5 deg medium peaking in the middle zone is (OK) under the production policy;
         // the baseline added a level because the series ends inside the excursion.
         let result = track.finish();
         assert_eq!(result.pass_grade, PassGrade::OkParentheses);
-        assert_eq!(result.trajectory_deviations.len(), 2);
+        assert_eq!(result.trajectory_deviations.len(), 26);
+    }
+
+    /// A 1.5 deg glideslope excursion captured at 10 Hz from 700 m to 450 m, still open when
+    /// the series ends.
+    fn medium_excursion_to_quarter_nm() -> Vec<TrajectoryDeviation> {
+        (0..26)
+            .map(|step| {
+                let step = f64::from(step);
+                TrajectoryDeviation {
+                    gs_deviation_deg: 1.5,
+                    lineup_deg: 0.0,
+                    ..trajectory_point(2.5 + 0.1 * step, 700.0 - 10.0 * step)
+                }
+            })
+            .collect()
     }
 
     #[test]
@@ -7447,14 +7732,7 @@ mod tests {
                 cable: Some(3),
                 cable_estimated: Some(3),
             });
-            track.trajectory_deviations = [(2.5, 700.0), (2.6, 690.0)]
-                .into_iter()
-                .map(|(timestamp_dcs, distance_m)| TrajectoryDeviation {
-                    gs_deviation_deg: 1.5,
-                    lineup_deg: 0.0,
-                    ..trajectory_point(timestamp_dcs, distance_m)
-                })
-                .collect();
+            track.trajectory_deviations = medium_excursion_to_quarter_nm();
             track.finish()
         };
 
@@ -8115,6 +8393,7 @@ mod tests {
         for completeness in [
             Completeness::Complete,
             Completeness::InsufficientGates,
+            Completeness::InsufficientCoverage,
             Completeness::TelemetryGap,
             Completeness::InvalidTelemetry,
             Completeness::UnconfirmedArrest,

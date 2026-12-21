@@ -972,6 +972,8 @@ pub fn compute_pass_grade_with_reason_and_policy(
                 policy,
             )
         };
+    let coverage = crate::track::catobar_final_coverage(gates, trajectory, groove_entry_time);
+    let covered = coverage.covered;
     match grading {
         Grading::Unknown => (
             PassGrade::Incomplete,
@@ -987,7 +989,7 @@ pub fn compute_pass_grade_with_reason_and_policy(
             "WO(P): pattern waveoff, no roll-out on final; the approach was never established, not graded, no points.".to_string(),
         ),
         Grading::ApproachOnly => {
-            if gates.all_valid(groove_entry_time) {
+            if covered {
                 let (grade, reason) = grade_from_gates_with_reason(
                     gates,
                     trajectory,
@@ -999,10 +1001,7 @@ pub fn compute_pass_grade_with_reason_and_policy(
                     format!("Approach only (outcome unknown): {reason}"),
                 )
             } else {
-                (
-                    PassGrade::Incomplete,
-                    "Grading unavailable: required gate coverage was not captured in valid chronological brackets. A positioning/detection limitation, not a pilot failure.".to_string(),
-                )
+                (PassGrade::Incomplete, coverage_unavailable_reason(&coverage))
             }
         }
         Grading::WaveoffUnknown => (
@@ -1012,7 +1011,7 @@ pub fn compute_pass_grade_with_reason_and_policy(
         // A dangerous approach is a Cut whatever happened at the deck: missing every wire must
         // not turn it into 2.5 points, more than a trap graded `--`. Same three checks, same
         // order, as a trap or a touch-and-go (`danger_cut_reason`).
-        Grading::Bolter if gates.all_valid(groove_entry_time) => {
+        Grading::Bolter if covered => {
             match danger_cut_reason(gates, trajectory, &policy.cut) {
                 Some(reason) => (
                     PassGrade::Cut,
@@ -1025,7 +1024,7 @@ pub fn compute_pass_grade_with_reason_and_policy(
                 ),
             }
         }
-        Grading::Recovered { .. } if gates.all_valid(groove_entry_time) => {
+        Grading::Recovered { .. } if covered => {
             grade_from_gates_with_reason(gates, trajectory, groove_time_secs, groove_entry_time)
         }
         // A qualification touch-and-go keeps the independently measured
@@ -1034,7 +1033,7 @@ pub fn compute_pass_grade_with_reason_and_policy(
         // hook-up practice pass, never a full stop, so it is capped one tier down instead (see
         // docs/GRADING_REFERENCE.md: "A touch-and-go cannot receive `_OK_`"); it keeps the
         // points of its capped grade.
-        Grading::TouchAndGo { .. } if gates.all_valid(groove_entry_time) => {
+        Grading::TouchAndGo { .. } if covered => {
             match grade_from_gates_with_reason(gates, trajectory, groove_time_secs, groove_entry_time)
             {
                 (PassGrade::Perfect, _) => (
@@ -1044,11 +1043,30 @@ pub fn compute_pass_grade_with_reason_and_policy(
                 other => other,
             }
         }
-        Grading::TouchAndGo { .. } | Grading::Bolter | Grading::Recovered { .. } => (
-            PassGrade::Incomplete,
-            "Grading unavailable: required gate coverage was not captured in valid chronological brackets. A positioning/detection limitation, not a pilot failure.".to_string(),
-        ),
+        Grading::TouchAndGo { .. } | Grading::Bolter | Grading::Recovered { .. } => {
+            (PassGrade::Incomplete, coverage_unavailable_reason(&coverage))
+        }
     }
+}
+
+/// The pilot-facing reason of a CATOBAR pass the final coverage could not grade.
+fn coverage_unavailable_reason(coverage: &crate::track::FinalCoverage) -> String {
+    let what = match coverage.reason {
+        "no_sample_inside_quarter_nm" => format!(
+            "the recorded approach stopped {:.0} m from the touchdown point, before 1/4 NM",
+            coverage.closest_distance_m.unwrap_or(f64::NAN)
+        ),
+        "capture_gap_over_300_ms" => format!(
+            "the recorded approach has a {:.0} ms hole near {:.0} m, over the 300 ms limit",
+            coverage.max_sample_gap_ms.unwrap_or(f64::NAN),
+            coverage.max_sample_gap_at_distance_m.unwrap_or(f64::NAN)
+        ),
+        "non_increasing_sample_time" => {
+            "the recorded approach has samples out of time order".to_string()
+        }
+        _ => "required gate coverage was not captured in valid chronological brackets".to_string(),
+    };
+    format!("Grading unavailable: {what}. A positioning/detection limitation, not a pilot failure.")
 }
 
 /// Compute the AV-8B V/STOL approach grade and its numeric point value.
@@ -1118,7 +1136,7 @@ pub fn compute_catobar_assessment_with_policy(
     let episodes =
         classify_catobar_episodes(trajectory, datums, Some(plane_info), aoa_reliable, policy);
     let eligible = !trajectory.is_empty()
-        && gates.all_valid(groove_entry_time)
+        && crate::track::catobar_final_coverage(gates, trajectory, groove_entry_time).covered
         && matches!(
             grading,
             Grading::Recovered { .. } | Grading::TouchAndGo { .. } | Grading::ApproachOnly
@@ -1951,9 +1969,12 @@ fn danger_cut_reason(
     trajectory: &[TrajectoryDeviation],
     cut: &CutLimits,
 ) -> Option<String> {
+    // The 1/4 NM gate reading counts only without a continuous trajectory (older reports): the
+    // trajectory samples inside 1/4 NM, checked below, are what the aircraft actually flew.
     if let Some(g) = gates
         .at_quarter_nm
         .as_ref()
+        .filter(|_| trajectory.is_empty())
         .filter(|g| g.gs_deviation_deg < -cut.glideslope_low_deg)
     {
         return Some(format!(
@@ -2134,9 +2155,12 @@ fn is_amplitude_perfect(
         }
         None => true,
     };
-    if !gate_within_band(&gates.at_three_quarter_nm)
-        || !gate_within_band(&gates.at_half_nm)
-        || !gate_within_band(&gates.at_quarter_nm)
+    // Gate readings count only without a continuous trajectory (older reports); a 3/4 NM gate
+    // taken in the final turn must not deny `_OK_` to a groove the trajectory saw whole.
+    if trajectory.is_empty()
+        && (!gate_within_band(&gates.at_three_quarter_nm)
+            || !gate_within_band(&gates.at_half_nm)
+            || !gate_within_band(&gates.at_quarter_nm))
     {
         return false;
     }
@@ -2602,6 +2626,19 @@ mod tests {
             bank_deg: 0.0,
             sink_rate_mps: 0.0,
         }
+    }
+
+    /// Gives `points` the strictly increasing 0.1 s timestamps of a continuous capture, which
+    /// the coverage check (`catobar_final_coverage`) requires before a trajectory can grade.
+    fn timed(points: &[TrajectoryDeviation]) -> Vec<TrajectoryDeviation> {
+        points
+            .iter()
+            .zip(0_u32..)
+            .map(|(point, index)| TrajectoryDeviation {
+                timestamp_dcs: 0.1 * f64::from(index),
+                ..*point
+            })
+            .collect()
     }
 
     /// Same as `trajectory_point`, but with an explicit timestamp, for trend tests where the
@@ -3097,15 +3134,21 @@ mod tests {
 
     #[test]
     fn late_window_never_overrides_cut() {
-        // A genuine Cut (dangerously low inside the quarter-NM gate) returns before the
+        // A genuine Cut (dangerously low inside the quarter mile) returns before the
         // late-window check is ever reached; a coexisting late-window-severe sample elsewhere
         // must not somehow soften that to NoGrade.
-        let g = gates_deg(0.0, 0.0, 0.0, 0.0, -2.6, 0.0);
-        let trajectory = [trajectory_point(100.0, 0.9, 0.0)];
+        let g = gates_deg(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let trajectory = timed(&[
+            trajectory_point(400.0, -2.6, 0.0),
+            trajectory_point(100.0, 0.9, 0.0),
+        ]);
         assert_eq!(
             grade_from_gates(&g, &trajectory, None, None),
             PassGrade::Cut
         );
+        // Without a trajectory, the reading at the 1/4 NM gate decides.
+        let low_gate = gates_deg(0.0, 0.0, 0.0, 0.0, -2.6, 0.0);
+        assert_eq!(grade_from_gates(&low_gate, &[], None, None), PassGrade::Cut);
     }
 
     #[test]
@@ -3140,7 +3183,12 @@ mod tests {
                 .map(|step| TrajectoryDeviation {
                     sink_rate_mps,
                     bank_deg,
-                    ..trajectory_point(300.0 - 10.0 * f64::from(step), 0.0, 0.0)
+                    ..trajectory_point_at(
+                        0.1 * f64::from(step),
+                        300.0 - 10.0 * f64::from(step),
+                        0.0,
+                        0.0,
+                    )
                 })
                 .collect::<Vec<_>>()
         };
@@ -3156,7 +3204,11 @@ mod tests {
 
         // The same deviation outside the quarter mile, or a poor but safe approach, stays `B`.
         assert_eq!(
-            grade(&[trajectory_point(600.0, -2.7, 0.0)]).0,
+            grade(&timed(&[
+                trajectory_point(600.0, -2.7, 0.0),
+                trajectory_point(450.0, 0.0, 0.0),
+            ]))
+            .0,
             PassGrade::Bolter
         );
         assert_eq!(
@@ -3362,11 +3414,12 @@ mod tests {
             cable: Some(3),
             cable_estimated: Some(3),
         };
-        let trajectory = [
+        let trajectory = timed(&[
             trajectory_point(700.0, 0.1, 0.1),
             trajectory_point(650.0, 0.45, 0.1), // isolated: outside _OK_ band, inside Ok band
             trajectory_point(600.0, 0.1, 0.1),
-        ];
+            trajectory_point(450.0, 0.1, 0.1),
+        ]);
         assert_eq!(
             compute_pass_grade_with_reason(&grading, &g, &trajectory, Some(16.5), None).0,
             PassGrade::Perfect
@@ -3384,12 +3437,13 @@ mod tests {
             cable: Some(3),
             cable_estimated: Some(3),
         };
-        let trajectory = [
+        let trajectory = timed(&[
             trajectory_point(700.0, 0.1, 0.1),
             trajectory_point(650.0, 0.45, 0.1),
             trajectory_point(600.0, 0.45, 0.1),
             trajectory_point(550.0, 0.1, 0.1),
-        ];
+            trajectory_point(450.0, 0.1, 0.1),
+        ]);
         assert_eq!(
             compute_pass_grade_with_reason(&grading, &g, &trajectory, Some(16.5), None).0,
             PassGrade::Ok
@@ -4783,10 +4837,17 @@ mod tests {
     #[test]
     fn production_catobar_path_preserves_perfect_tg_bolter_and_waveoff_outcomes() {
         let gates = gates_deg(0.1, 0.1, 0.1, 0.1, 0.1, 0.1);
-        let trajectory = [
-            trajectory_point_at(0.0, 1_100.0, 0.1, 0.1),
-            trajectory_point_at(1.0, 900.0, 0.1, 0.1),
-        ];
+        // A clean final captured at 10 Hz from 1 100 m to 100 m.
+        let trajectory = (0..=100)
+            .map(|step| {
+                trajectory_point_at(
+                    0.1 * f64::from(step),
+                    1_100.0 - 10.0 * f64::from(step),
+                    0.1,
+                    0.1,
+                )
+            })
+            .collect::<Vec<_>>();
         let plane = AirplaneInfo::by_type("FA-18C_hornet").unwrap();
         let assess = |grading: &Grading| {
             compute_catobar_assessment(CatobarEvidence {

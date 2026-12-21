@@ -76,7 +76,7 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 Branche `dev`, 21 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **513 réussis, 0 échec, 1 ignoré** (510 tests du
+- `cargo test --locked --no-fail-fast` : **517 réussis, 0 échec, 1 ignoré** (514 tests du
   binaire + 3 tests de provenance) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe --config <essai> grade-ab .ignore` avec `benefit_of_doubt_at_touchdown = false` : sur
@@ -91,6 +91,11 @@ Branche `dev`, 21 décembre 2026 :
 - les tests P0 couvrent gate ponctuelle absente mais bracketée par la trajectoire continue à
   `<=300 ms`, refus au-delà, finale `ApproachOnly` notée sans points (CATOBAR et V/STOL), rejeu
   filtré du journal événementiel, LQM tardif et reconnexion explicitement comptée ;
+- les tests de couverture de la finale CATOBAR couvrent trajectoire complète, arrêt avant 463 m,
+  intervalle de 400 ms (refusé) et de 290 ms (accepté), temps répété, repli sur les portes sans
+  trajectoire, porte 1/2 NM refusée avant une entrée en groove à 900 m (passe notée `OK`) et
+  V/STOL inchangé ; `grade-ab .ignore` (218 passes notées) et les 19 rejeux ACMI de
+  `tests/recordings` donnent les mêmes notes qu'avant ce changement ;
 - les tests déterministes du détecteur Case I couvrent sortie nominale, undershoot, overshoot,
   lineup/route/corrections imparfaits, durée de roll-out insuffisante ou suffisante, outbound, gap
   `>300 ms`, retour du temps source, faux initial/break/vent arrière/straight-in, waveoff puis
@@ -484,24 +489,35 @@ l'état du code (voir "Règles de vérité" plus haut).
 - Validité : deux samples inbound encadrants, temps croissant, bracket <=300 ms, skew <=300 ms,
   phase/altitude admissibles. `GateQuality` conserve aussi les temps source des deux extrémités :
   une observation source invalide située dans ce bracket reste bloquante même si le bracket vaut
-  au plus 300 ms. Si l'objet gate ponctuel manque mais que deux échantillons adjacents de la
-  trajectoire continue encadrent réellement sa distance, sont valides/inbound/chronologiques et
-  séparés de `<=300 ms`, leur bracket établit la couverture sans inventer de position ;
-  `GateQuality.coverage_source = "continuous_trajectory_bracket"` conserve cette provenance et
+  au plus 300 ms. Si l'objet gate ponctuel manque ou n'est pas valide, mais que deux échantillons
+  adjacents de la trajectoire continue encadrent réellement sa distance, sont
+  valides/inbound/chronologiques et séparés de `<=300 ms`, leur bracket établit la couverture de
+  la porte sans inventer de position (`recover_gate_coverage_from_trajectory`, `src/track.rs`) ;
+  `GateQuality.reason = "covered_by_continuous_trajectory"` et
+  `GateQuality.coverage_source = "continuous_trajectory_bracket"` conservent cette provenance et
   l'amplitude reste celle des échantillons continus mesurés.
-- Trois gates valides et ordonnées sont obligatoires pour une note favorable **CATOBAR uniquement
-  lorsque la porte 3/4 NM a été capturée après l'entrée en groove confirmée** (roll-out, voir
-  ci-dessous). Quand la porte 3/4 NM (présente ou non, valide ou non) précède l'entrée en groove,
-  elle ne compte ni pour l'éligibilité ni pour l'amplitude GS/lineup retenue
-  (`GateDeviations::three_quarter_counts`/`all_valid`, `src/track.rs` ; `grade_from_gates`,
-  `src/grading.rs`) : seules les portes 1/2 NM et 1/4 NM (plus la trajectoire continue) restent
-  exigées. Sur un pattern Case I humain, la porte 3/4 NM tombe structurellement dans le virage
-  base-à-finale plutôt que dans le groove (24 entrées sur 26 surviennent après cette porte dans le
-  corpus humain CATOBAR du 8 septembre 2026) : sa lecture ne décrit pas l'approche. Aucune source
-  NATOPS ne fait d'un franchissement de porte fixe une condition de qualification. **V/STOL exige
-  toujours les trois portes** (pas d'entrée en groove confirmée par roll-out à laquelle ancrer cette
-  relaxation) ; `lso.exe cadence-ab` aussi. `PROJECT-DERIVED` : la revue humaine de sécurité des
-  écarts de base/finale reste ouverte dans [tasking-roadmap.md](tasking-roadmap.md).
+- Couverture de la finale CATOBAR (`catobar_final_coverage`, `FinalCoverage`, `src/track.rs` ;
+  JSON `final_coverage`) : une passe CATOBAR est notable quand sa trajectoire continue, de
+  l'entrée en groove à son dernier échantillon, arrive à 463 m ou moins du point de toucher
+  (`no_sample_inside_quarter_nm` sinon), avec des temps strictement croissants
+  (`non_increasing_sample_time`) et sans intervalle de plus de 300 ms entre deux échantillons
+  (`SAMPLE_GAP_WARNING_MS`, la limite d'un bracket de porte ; `capture_gap_over_300_ms`). Aucune
+  condition sur la distance de départ : une entrée en groove sous 1/2 NM reste notable (35 des
+  134 trajectoires CATOBAR locales commencent sous 926 m). Échec : cause `insufficient_coverage`
+  (`Completeness::InsufficientCoverage`, priorité de `insufficient_gates`), aucun point, raison
+  pilote `Grading unavailable: the recorded approach stopped … m from the touchdown point…` ou
+  `…has a … ms hole near … m…`. Les portes ponctuelles ne décident plus de l'éligibilité, ni du
+  Cut, ni de la bande `_OK_` dès qu'une trajectoire existe ; elles restent mesurées, affichées et
+  sérialisées (avec leur raison de refus). **Sans trajectoire** (rapport antérieur rejoué, finale
+  sans entrée en groove), `basis = "gates"` : la règle des portes s'applique —
+  trois portes valides et ordonnées, la 3/4 NM seulement si elle suit l'entrée en groove
+  (`GateDeviations::three_quarter_counts`/`all_valid`) ; échec `insufficient_gates`. Sur le
+  corpus local (454 rapports CATOBAR), aucune trajectoire n'a d'intervalle de plus de 300 ms, une
+  seule s'arrête avant 463 m (Ghost-72, 12 septembre 2026, déjà `NC`) et aucune note ne change.
+  Décision utilisateur du 21 décembre 2026, `PROJECT-DERIVED`. **V/STOL exige toujours les trois
+  portes** (sa note est la moyenne des trois portes ; `final_coverage` absent) ; `lso.exe
+  cadence-ab` ne juge aucune éligibilité. La revue humaine de sécurité des écarts de base/finale
+  reste ouverte dans [tasking-roadmap.md](tasking-roadmap.md).
 - Démarrage à l'intérieur : `Late`, jamais de donnée inventée.
 - Formule au seuil `x` : `ideal_alt = base_alt + x * tan(pente_avion)` ;
   `gs_deg = atan2(observed_alt - ideal_alt, x)` ; `lineup = atan2(écart_latéral, x)` (voir
@@ -572,9 +588,9 @@ l'état du code (voir "Règles de vérité" plus haut).
   | `GRADE:OWO` | `OWO`, décision du pilote | aucun | `dcs_own_waveoff` | `Own waveoff (DCS)` |
   | autre ou absent | `WO?` | aucun | `go_around_initiator_unknown` | `Waveoff/Go-around — initiator unknown` |
 
-  Ces causes ne valent que si la complétude est `Complete`. Sinon (gates comptées manquantes ou
-  invalides, trou de télémétrie...), `cause` porte la raison technique et aucun point n'est
-  accordé : un `WO` parti avant la gate 1/4 NM garde son symbole mais perd son point. DCS n'émet
+  Ces causes ne valent que si la complétude est `Complete`. Sinon (finale non couverte jusqu'à
+  1/4 NM, trou de télémétrie...), `cause` porte la raison technique et aucun point n'est
+  accordé : un `WO` parti avant 463 m garde son symbole mais perd son point. DCS n'émet
   cette étiquette que pour un pilote ayant fait son check-in auprès de l'ATC du navire ; son
   absence ne dit rien de l'initiateur.
 - Un LQM matching ouvrant sur `GRADE:WO` ou `GRADE:OWO` établit immédiatement `WaveoffUnknown` si
@@ -720,8 +736,9 @@ l'état du code (voir "Règles de vérité" plus haut).
     corriger » (motif `trajectory_ended_before_correction_could_be_assessed`) ou « sans retour
     stable vers la cible après le pic ».
   - Cut de sécurité (`danger_cut_reason`), évalué avant le classificateur et prioritaire sur lui :
-    glideslope strictement sous `GS_CUT_LOW_DEG = -2,5°` à la gate 1/4 NM ou sur un seul
-    échantillon continu à 463 m ou moins ; ou, sur au moins 3 échantillons consécutifs
+    glideslope strictement sous `GS_CUT_LOW_DEG = -2,5°` sur un seul échantillon continu à
+    463 m ou moins (à la gate 1/4 NM seulement sans trajectoire) ; ou, sur au moins 3
+    échantillons consécutifs
     (`DANGER_CUT_MIN_CONSECUTIVE_SAMPLES`) à 463 m ou moins, taux de chute
     `>= SINK_RATE_CUT_MPS = 8,0 m/s` ou gîte absolue `>= BANK_ANGLE_CUT_DEG = 30°`. Ces deux
     derniers seuils ne sont **pas chiffrés par NATOPS**, qui ne codifie `TMRD`/`W`/`TMA`/`DLW`/`DRW`
@@ -742,8 +759,8 @@ l'état du code (voir "Règles de vérité" plus haut).
 | `OK` | aucun épisode éligible, ou pire épisode lu `OK` dans la table de convention | 4.0 |
 | `(OK)` | pire épisode lu `(OK)` dans la table de convention | 3.0 |
 | `--` | pire épisode lu `--` dans la table de convention | 2.0 |
-| `C` | GS strictement sous `-2,5°` à la gate 1/4 NM, ou n'importe où dans la trajectoire continue à 463 m ou en dessous ; ou sink rate soutenu (>=3 échantillons) `>= 8,0 m/s` ou gîte `>= 30°` à l'intérieur de 463 m | 0.0 |
-| `B` | bolter confirmé, gates comptées valides et aucune des conditions de `C` ; ces conditions priment sur le bolter (`danger_cut_reason`, `src/grading.rs`) : l'issue reste `Bolter`, la note devient `C` | 2.5 |
+| `C` | GS strictement sous `-2,5°` n'importe où dans la trajectoire continue à 463 m ou en dessous (à la gate 1/4 NM sans trajectoire) ; ou sink rate soutenu (>=3 échantillons) `>= 8,0 m/s` ou gîte `>= 30°` à l'intérieur de 463 m | 0.0 |
+| `B` | bolter confirmé, finale couverte (`final_coverage`) et aucune des conditions de `C` ; ces conditions priment sur le bolter (`danger_cut_reason`, `src/grading.rs`) : l'issue reste `Bolter`, la note devient `C` | 2.5 |
 | `WO` | remise de gaz sans contact dont le LQM DCS ouvre sur `GRADE:WO` (ordonnée par le LSO DCS, `apply_dcs_waveoff_initiator`) | 1.0, aucun si la complétude n'est pas `Complete` |
 | `OWO` | remise de gaz sans contact dont le LQM DCS ouvre sur `GRADE:OWO` (décision du pilote) | aucun |
 | `WO?` | remise de gaz/go-around dont aucun LQM DCS ne nomme l'initiateur | aucun |
@@ -777,7 +794,8 @@ interne ; `cause`/`causes` (voir "Contrats de données") distinguent déjà :
 | `telemetry_gap` | gap dans le segment noté au-delà des limites de gap/extrapolation | Télémétrie trop dégradée pour mesurer |
 | `invalid_telemetry` | un sample noté a échoué à la validation (skew, temps non croissant...) | Télémétrie trop dégradée pour mesurer |
 | `position_buffer_limit` | buffer de position débordé/perdu dans le segment noté | Télémétrie trop dégradée pour mesurer |
-| `insufficient_gates` | télémétrie correcte, mais couverture valide/ordonnée incomplète aux gates requises (deux ou trois selon l'éligibilité CATOBAR 3/4 NM) | Structurel — rien à noter |
+| `insufficient_coverage` | CATOBAR : trajectoire continue arrêtée avant 463 m, ou intervalle de plus de 300 ms / temps non croissant entre deux échantillons (`final_coverage.reason`) | Structurel — rien à noter |
+| `insufficient_gates` | V/STOL, ou CATOBAR sans trajectoire continue : couverture valide/ordonnée incomplète aux gates requises (deux ou trois selon l'éligibilité CATOBAR 3/4 NM) | Structurel — rien à noter |
 | `unconfirmed_arrest` | contact observé mais aucun brin DCS/LQM ne confirme un arrêt | Preuve manquante, pas une mesure |
 | `unknown` (`Grading::Unknown`) | avion suivi mais jamais devenu une approche notée | Pas un problème de télémétrie du tout |
 
@@ -790,10 +808,10 @@ CATOBAR conserve les symboles projet (`OK`, `(OK)`, `--`, `C`, `B`, `WO`, `OWO`,
 `compute_catobar_assessment_with_policy`, `src/grading.rs`) : uniquement depuis une passe déjà
 `Ok`, sans aucun épisode glideslope/lineup ni épisode AoA éligible, sans aggravation
 (`trend_worsening_detail`) ni oscillation (`oscillation_detail`) sur les 4 dernières secondes, si en
-plus (1) chaque porte et chaque échantillon continu reste dans `OK_PERFECT_GS_HIGH_DEG`/
-`OK_PERFECT_GS_LOW_DEG` (+0,4°/-0,3°) et `OK_PERFECT_LU_ABS_DEG` (0,5°) — gardes sans pardon sur les
-portes (preuves déjà validées bracket/skew), avec le même pardon anti-bruit qu'ailleurs
-(`PERSISTENCE_MIN_CONSECUTIVE_SAMPLES`, 2) sur la trajectoire continue — et (2) le temps de groove
+plus (1) chaque échantillon continu reste dans `OK_PERFECT_GS_HIGH_DEG`/
+`OK_PERFECT_GS_LOW_DEG` (+0,4°/-0,3°) et `OK_PERFECT_LU_ABS_DEG` (0,5°), avec le même pardon
+anti-bruit qu'ailleurs (`PERSISTENCE_MIN_CONSECUTIVE_SAMPLES`, 2) — sans trajectoire, chaque porte
+comptée, sans pardon — et (2) le temps de groove
 (`groove_time_secs`) est connu et tombe dans `15,0..=18,0` s (`OK_PERFECT_GROOVE_TIME_MIN_S`/
 `_MAX_S`). Seuil de temps `OFFICIAL` (NAVAIR 00-80T-105 §6.2.4.3, "a 15 - 18 second groove"),
 appliqué identiquement à tous les CATOBAR (F-14/F-18/T-45, tous à 3,5° de pente dans
@@ -1443,6 +1461,10 @@ JSON porte `schema_version: 9`, évolution additive : aucun champ n'est supprim�
 - `trajectory_deviations[]` porte `lineup_deviation_m`/`alt_m`/`bank_deg`/`sink_rate_mps` et
   `track_angle_deg` (route sol, non notée), `datums[]` porte `roll_deg` : contexte, sauf
   `bank_deg`/`sink_rate_mps` qui alimentent le Cut dédié.
+- `final_coverage` (CATOBAR seulement) : `covered`, `basis` (`continuous_trajectory`/`gates`),
+  `reason`, distance du premier et du plus proche échantillon, plus long intervalle entre deux
+  échantillons et sa distance ; voir "Gates, outcomes et câble". Nouvelle valeur de `cause` :
+  `insufficient_coverage`, aussi écrite telle quelle dans la colonne SQLite `cause`.
 - `groove_time_secs` : donnée utilisée pour `_OK_` automatique. `groove_entry` : preuve d'entrée en
   groove. `gate_deviations.*_quality` : bornes source du bracket et `coverage_source`.
 - `wind_heading_deg`/`wind_speed_mps`, `wind_reference_established` et `wind_reference_probes`

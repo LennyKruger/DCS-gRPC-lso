@@ -102,7 +102,7 @@ Three fixed distances are called gates: 3/4 nautical mile (1,389 metres), 1/2 (9
 
 A gate reading is only valid if both straddling samples are valid, inbound, less than 300 milliseconds apart, below 500 feet, and (for the Harrier only) within 10 degrees of lineup.
 
-The 3/4 gate has one special rule. On a Case I pattern the aircraft usually crosses 1,389 metres while still in the final turn, so the reading there is a turn artifact. On 13 September every 3/4 reading was captured before the roll-out, with lineups of 6 to 11 degrees left. When the 3/4 gate was captured before the groove started it is ignored by the grading and is not required. The 1/2 and 1/4 gates are always required, in that order, for the pass to be gradable. The report and chart still print the 3/4 reading.
+The 3/4 gate has one special rule. On a Case I pattern the aircraft usually crosses 1,389 metres while still in the final turn, so the reading there is a turn artifact. On 13 September every 3/4 reading was captured before the roll-out, with lineups of 6 to 11 degrees left. When the 3/4 gate was captured before the groove started it is ignored by the grading. On a carrier, no gate decides whether the pass can be graded: the continuous series below does (section 10). The gates are still measured and printed, with the reason when one is refused. They decide only for an old report that has no continuous series, and the Harrier still needs all three.
 
 ### The continuous trajectory
 
@@ -214,7 +214,7 @@ What this means in practice: the hook is sampled only four times a second, and w
 
 ### Who gets graded
 
-A grade is computed for a trap, a bolter, a touch-and-go and an "approach only" pass, as long as the required gates (section 5) are valid and in order. A wave-off gets the label `WO?` and no grade. A pass whose gates are missing gets `NC` (not complete).
+A grade is computed for a trap, a bolter, a touch-and-go and an "approach only" pass, as long as the continuous series covers the final (section 10). A wave-off gets the label `WO?` and no grade. A pass whose final is not covered gets `NC` (not complete).
 
 ### Step one: safety cuts
 
@@ -295,7 +295,7 @@ In the report each episode also carries a number, `effective_severity`: 1.0 for 
 
 **Approach only.** A pass with no outcome at all is graded on its groove like any other, but earns no points: only a pass whose ending is known counts towards an average. The reason text is prefixed with "Approach only (outcome unknown)".
 
-**Bolter** is `B`, 2.5 points, as long as the gates are valid and the approach was not dangerous. The Cut checks (more than 2.5 degrees low, sustained sink rate of 8 m/s or bank of 30 degrees, inside 1/4 NM) run first: a dangerous approach followed by a bolter is `C`, 0 points, and the outcome still reads "Bolter". A poor but safe approach does not change the `B`.
+**Bolter** is `B`, 2.5 points, as long as the final is covered and the approach was not dangerous. The Cut checks (more than 2.5 degrees low, sustained sink rate of 8 m/s or bank of 30 degrees, inside 1/4 NM) run first: a dangerous approach followed by a bolter is `C`, 0 points, and the outcome still reads "Bolter". A poor but safe approach does not change the `B`.
 
 ### What the pilot is told
 
@@ -307,7 +307,8 @@ The report and the Discord message carry a one-sentence reason built at the same
 
 A grade can be computed and displayed but still award no points. The report says so with `points_eligible: false` and a `cause`. This happens when:
 
-- the required gates were not captured in valid order (`insufficient_gates`);
+- on a carrier, the continuous series stopped before 463 m (1/4 NM), or has a hole of more than 300 milliseconds between two samples (`insufficient_coverage`); where the groove starts does not matter;
+- on the Harrier, or for an old report without a continuous series, the required gates were not captured in valid order (`insufficient_gates`);
 - a data gap of more than one second, or an invalid sample, fell inside the scored part of the groove (`telemetry_gap`, `invalid_telemetry`);
 - the recorder's memory limit was hit (`buffer_limit`, never seen live);
 - the pass was a deck contact with the hook down that none of the three proofs in section 7 confirmed (`unconfirmed_arrest`).

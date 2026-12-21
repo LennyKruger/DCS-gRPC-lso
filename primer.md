@@ -344,13 +344,16 @@ prouver la couverture de la porte. Le rapport et les affichages disent alors exp
 mesurés dans la trajectoire restent ceux qui déterminent la note. Une vraie capture tardive ou un
 trou plus long reste incomplet et n'accorde aucun point.
 
-**Pourquoi ces trois photos précises comptent encore, alors que la trajectoire est déjà
-enregistrée en continu ?** Parce qu'elles apportent une vérification de fiabilité renforcée. En
-CATOBAR, si la photo ¾ NM a été prise avant la vraie entrée en groove — donc encore dans le virage
-final — elle reste visible mais ne décide ni de l'éligibilité ni de la note ; les photos ½ et ¼ NM
-doivent alors être valides et ordonnées. Si ¾ NM tombe après l'entrée en groove, les trois restent
-obligatoires. L'AV-8B/Tarawa exige toujours les trois. Une fois cette condition remplie, le
-programme combine les photos utiles avec toute la trajectoire continue — voir l'étape 7.
+**Ces trois photos décident-elles si l'appontage est notable ?** Plus pour un porte-avions
+classique (CATOBAR) : c'est le film continu qui tranche. L'appontage est notable si ce film,
+depuis l'entrée dans le groove, arrive jusqu'à 463 m du point de toucher (¼ NM) sans aucun trou de
+plus de 300 ms entre deux images. Peu importe où le groove commence : un roll-out tardif, sous
+½ NM, reste noté. Une photo refusée parce qu'elle a été prise dans le dernier virage ne coûte donc
+plus rien : elle reste affichée dans le rapport, avec la raison du refus, mais ne retire pas la
+note. Si le film s'arrête avant 463 m ou contient un trou, la passe n'est pas notée (`NC`) et le
+rapport dit où le film s'arrête ou où se trouve le trou. Les photos ne décident que pour un ancien
+rapport rejoué qui n'a pas de film continu. L'AV-8B/Tarawa, lui, exige toujours ses trois photos,
+car sa note en est la moyenne.
 
 ---
 
@@ -495,10 +498,10 @@ l'étape 3, le programme détermine l'issue :
 
 ## Étape 7 — La notation : de la trajectoire complète à une lettre *(entièrement DCS-gRPC-lso)*
 
-C'est ici que la trajectoire continue de l'étape 4 et les trois photos de l'étape 5 deviennent une
-note lisible. Les trois photos ont déjà tranché une question préalable — l'appontage est-il
-notable du tout (étape 5) ? — mais une fois cette question réglée, le calcul ne se limite pas à
-"regarder le pire écart parmi les trois photos".
+C'est ici que la trajectoire continue de l'étape 4 devient une note lisible. Le film continu a
+déjà tranché une question préalable — l'appontage est-il notable du tout (étape 5) ? — et c'est
+encore lui qui donne la note : le calcul ne se limite pas à "regarder le pire écart parmi les
+trois photos".
 
 1. **Le programme découpe le groove en quatre zones.** `START` va de l'entrée dans le groove à
    ½ NM, `MIDDLE` de ½ à ¼ NM, `IN CLOSE` de ¼ NM à 150 m et `RAMP` couvre les 150 derniers mètres.
@@ -567,10 +570,10 @@ notable du tout (étape 5) ? — mais une fois cette question réglée, le calcu
 | Aucun épisode, ou pire épisode noté `OK` par la grille | `OK` | 4.0 |
 | Pire épisode noté `(OK)` par la grille | `(OK)` | 3.0 |
 | Pire épisode noté `--` par la grille | `--` | 2.0 |
-| Très bas et dangereux à la toute dernière photo (¼ NM), ou taux de descente/gîte franchement dangereux et soutenu à ce même endroit | `C` (Cut) | 0.0 |
+| Très bas et dangereux à un instant quelconque dans les 463 derniers mètres (¼ NM), ou taux de descente/gîte franchement dangereux et soutenu dans ces mêmes 463 m | `C` (Cut) | 0.0 |
 | Bolter confirmé (voir étape 6), après une approche qui n'était pas dangereuse | `B` | 2.5 |
 | Bolter après une approche dangereuse (mêmes critères que la ligne `C`) | `C` (Cut) | 0.0 |
-| Remise de gaz ordonnée par le LSO de DCS (son message commence par `GRADE:WO`) | `WO` | 1.0, si les photos exigées ont été prises |
+| Remise de gaz ordonnée par le LSO de DCS (son message commence par `GRADE:WO`) | `WO` | 1.0, si le film continu est arrivé jusqu'à ¼ NM |
 | Remise de gaz décidée par le pilote, d'après le message de DCS (`GRADE:OWO`) | `OWO` | pas de points |
 | Remise de gaz sans message de DCS pour dire qui l'a décidée | `WO?` | pas de points |
 | Finale abandonnée avant d'être alignée sur l'axe (l'avion n'est jamais entré dans le groove) | `WO(P)` | pas de points |
@@ -803,13 +806,14 @@ Vous approchez du porte-avions
 [4] Conversion en "écart par rapport à l'axe du pont", en continu, à chaque instant du groove
         │
         ▼
-[5] Trois photos figées dans ce flux continu (¾ NM, ½ NM, ¼ NM) : décident si c'est notable du tout
+[5] Trois photos figées dans ce flux continu (¾ NM, ½ NM, ¼ NM) ; le flux continu, sans trou
+    jusqu'à ¼ NM, décide si c'est notable du tout (les trois photos pour l'AV-8B)
         │
         ▼
 [6] Verdict : posé / bolter / touch-and-go / remise de gaz + quel brin
         │
         ▼
-[7] Note calculée sur trois photos + trajectoire continue (amplitude + tendance + proximité du
+[7] Note calculée sur la trajectoire continue (amplitude + tendance + proximité du
     pont + sécurité sink-rate/gîte près du pont + _OK_ si passe parfaite et 15-18 s de groove)
         │
         ▼

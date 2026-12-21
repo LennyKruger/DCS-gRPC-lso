@@ -70,7 +70,7 @@ historical module/MOOSE-inspired model pending validation:
 | `(OK)` | no significant deviation; `abs(GS) >= 0.5 deg` or `abs(LU) >= 1.0 deg` | 3.0 |
 | `--` | `abs(GS) >= 1.0 deg` or `abs(LU) >= 2.0 deg` | 2.0 |
 | `C` | GS strictly below `-2.5 deg` at the quarter-NM gate or on any continuous sample inside 463 m; or, on three consecutive samples inside 463 m, sink rate `>= 8.0 m/s` or bank `>= 30 deg` | 0.0 |
-| `B` | confirmed bolter, counted gates valid and none of the `C` conditions; a dangerous approach followed by a bolter is `C`, with the outcome still `Bolter` | 2.5 |
+| `B` | confirmed bolter, final covered (`final_coverage`) and none of the `C` conditions; a dangerous approach followed by a bolter is `C`, with the outcome still `Bolter` | 2.5 |
 | `WO` | DCS LSO ordered a waveoff and the aircraft never touched the deck (`OFFICIAL` symbol, `PROJECT-DERIVED` points) | 1.0 |
 | `OWO` | own waveoff named by the DCS LSO (`GRADE:OWO`), no deck contact | none |
 | `WO?` | neutral waveoff/go-around, initiator unknown (no DCS mark) | none |
@@ -78,10 +78,14 @@ historical module/MOOSE-inspired model pending validation:
 | `NC` | not counted: insufficient/invalid telemetry or unconfirmed trap | none |
 
 A hook-up deck contact (`T&G (CQ)`) keeps the measured approach grade and never receives wire or
-trap upgrades. The waveoff grades (`WO`, `OWO`, `WO?`, `WO(P)`) do not require valid gates,
+trap upgrades. The waveoff grades (`WO`, `OWO`, `WO?`, `WO(P)`) do not require coverage,
 but the 1.0 point of a `WO` does: with incomplete coverage the symbol stays and no point is given; `OK`,
-`(OK)`, `--`, `C` and `B` require the counted gates: 1/2 NM and 1/4 NM, plus 3/4 NM when it was
-captured after the groove entry or on a Case III straight-in.
+`(OK)`, `--`, `C` and `B` require the final to be covered (`catobar_final_coverage`,
+`src/track.rs`): the continuous trajectory, from groove entry, comes inside 463 m with strictly
+increasing times and no interval over 300 ms between two samples, wherever it starts; otherwise
+the cause is `insufficient_coverage`. The point gates decide only for a report without a continuous
+trajectory: 1/2 NM and 1/4 NM, plus 3/4 NM when it was captured after the groove entry or on a
+Case III straight-in (`insufficient_gates`). V/STOL keeps its three gates.
 
 `OFFICIAL`: `_OK_` is a documented grade symbol in NAVAIR 00-80T-104 section 11.4.1, and the 15 to
 18 second groove is NAVAIR 00-80T-105 section 6.2.4.3. `PROJECT-DERIVED`: the automatic rule that

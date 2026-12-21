@@ -487,7 +487,7 @@ svg.art {background:transparent}
 <ol class="flow">
 <li data-n="1"><b>Approche reconnaissable ?</b><span class="arr">→</span><div class="branch">Non &nbsp;<b class="grade">NC</b></div></li>
 <li data-n="2"><div><b>Remise de gaz sans toucher ?</b><small>Qui l’a décidée selon DCS ?</small></div><span class="arr">→</span><div class="branch"><div><b class="grade">WO</b> LSO de DCS</div><div><b class="grade">OWO</b> Pilote</div><div><b class="grade">WO?</b> Inconnu</div><div><b class="grade">WO(P)</b> Abandon avant d’être établi dans l’axe</div></div></li>
-<li data-n="3"><div><b>Portes obligatoires valides ?</b><small>½ et ¼ NM toujours, plus ¾ NM <a href="#finale">selon le cas</a>.</small></div><span class="arr">→</span><div class="branch">Non &nbsp;<b class="grade">NC</b></div></li>
+<li data-n="3"><div><b>Mesure continue jusqu’à 463 m ?</b><small>Depuis le <a href="#finale">début de la finale</a>, sans trou de plus de 0,3 s entre deux mesures.</small></div><span class="arr">→</span><div class="branch">Non &nbsp;<b class="grade">NC</b></div></li>
 <li data-n="4"><div><b><a href="#danger">Danger</a> à 463 m ou moins ?</b><small>Appontage, bolter, touch-and-go ou issue inconnue.</small></div><span class="arr">→</span><div class="branch">Oui &nbsp;<b class="grade cut">C</b> Cut</div></li>
 <li data-n="5"><div><b>Bolter ?</b><small>Toucher sans prise de brin. Le touch-and-go suit la branche suivante.</small></div><span class="arr">→</span><div class="branch">Oui &nbsp;<b class="grade">B</b><br>Quels que soient les écarts.</div></li>
 <li data-n="6"><div><b>Un ou plusieurs <a href="#episodes">épisodes</a> ?</b><small>La note la plus basse l’emporte.</small></div><span class="arr">→</span><div class="branch">Oui &nbsp;<b class="grade">OK</b> <b class="grade">(OK)</b> <b class="grade">--</b><br><a href="#bareme">Lire le barème</a></div></li>
@@ -517,12 +517,12 @@ svg.art {background:transparent}
 <div><h3>Case I · Sortie du dernier virage</h3><p>Au plus <b>10°</b> d’inclinaison, en rapprochement. Il faut tenir ces deux conditions pendant <b>0,75 s</b>.</p></div></div>
 <div class="box start">
 <svg viewBox="0 0 100 90" aria-hidden="true"><path d="M4 44H96" stroke="#125997" stroke-width="3" stroke-dasharray="6 4"/><path d="M84 9V79" stroke="#125997" stroke-width="3"/><use href="#jet" transform="translate(49 44) scale(.35)" color="#112c42"/></svg>
-<div><h3>Case III · Longue finale directe</h3><p>La mesure commence à <b>¾ NM</b> du point de toucher. Cette porte est toujours obligatoire en Case III.</p></div></div>
+<div><h3>Case III · Longue finale directe</h3><p>La mesure commence à <b>¾ NM</b> du point de toucher.</p></div></div>
 </div>
 <figure class="box top">
 <div class="row"><h3>Les quatre zones de la finale</h3><b>10 à 20 mesures par seconde jusqu’au toucher</b></div>
 <p class="note">Lis de gauche à droite. Les distances sont mesurées jusqu’au point de toucher.</p><div class="chart" id="zones"></div>
-<figcaption>En Case I, la porte à ¾ NM n’est exigée que si tu l’as franchie une fois établi en finale. Le début de START dépend donc de ta sortie de virage. Les délais se lisent à partir du pic de l’écart.</figcaption>
+<figcaption>En Case I, le début de START dépend de ta sortie de virage, même tardive. Aucune porte n’est exigée. La mesure doit seulement continuer sans trou jusqu’à 463 m. Les délais se lisent à partir du pic de l’écart.</figcaption>
 </figure>
 <div class="row" style="margin:32px 0 15px"><h3>Plus tu approches, plus le couloir se resserre</h3>
 <div class="key"><span class="tag target">Cible</span><span class="tag small">Petit</span><span class="tag medium">Moyen</span><span class="tag large">Gros</span></div></div>
@@ -549,7 +549,7 @@ Au moins <b>2° au-delà du bord</b> de la bande verte, côté rapide ou lent.</
 <section id="danger">
 <div class="heading"><span class="num">04</span><h2>À 463 m ou moins, le danger passe en premier</h2></div>
 <div class="grid three" id="cuts"></div>
-<div class="callout caution top"><b>Une seule de ces trois conditions suffit pour C.</b> Le contrôle se fait après les portes, avant le bolter et le classement des écarts. Un bolter précédé d’un danger reçoit donc C, et une mesure isolée trop basse peut décider de la passe.</div>
+<div class="callout caution top"><b>Une seule de ces trois conditions suffit pour C.</b> Le contrôle se fait après celui de la mesure continue, avant le bolter et le classement des écarts. Un bolter précédé d’un danger reçoit donc C, et une mesure isolée trop basse peut décider de la passe.</div>
 </section>
 <section id="episodes">
 <div class="heading"><span class="num">05</span><h2>Comment lire un épisode ?</h2></div>
@@ -607,7 +607,7 @@ Au moins <b>2° au-delà du bord</b> de la bande verte, côté rapide ou lent.</
 <ul>
 <li><b>Valeurs exactement sur une limite.</b> Une valeur sur une limite compte dans la bande la plus éloignée de la cible. Ainsi 1° de pente et 2° d’alignement sont des écarts moyens, et 7,4° d’AoA sur F/A-18C est légèrement rapide. Une distance sur une limite compte dans la zone la plus proche du pont. À 926 m, l’avion est en MIDDLE. À 463 m, il est en IN CLOSE. À 150 m, il est en RAMP. Une baisse obtenue exactement au terme du délai est dans les temps.</li>
 <li><b>Bolter ou touch-and-go.</b> Dans les deux cas, l’avion touche le pont puis repart. Le logiciel lit la position de la crosse dans DCS pendant les dernières secondes avant le contact. Crosse relevée, c’est un touch-and-go. Crosse sortie ou position illisible, c’est un bolter.</li>
-<li><b>Remise de gaz précoce.</b> L’indication de DCS prime. Si DCS désigne l’auteur de la remise de gaz, la passe est notée WO ou OWO, même avant que l’avion soit établi dans l’axe. WO(P) ne s’applique que si DCS ne dit rien. Un WO donné aussi tôt perd son point si les portes obligatoires manquent.</li>
+<li><b>Remise de gaz précoce.</b> L’indication de DCS prime. Si DCS désigne l’auteur de la remise de gaz, la passe est notée WO ou OWO, même avant que l’avion soit établi dans l’axe. WO(P) ne s’applique que si DCS ne dit rien. Un WO donné aussi tôt perd son point si la mesure continue ne va pas jusqu’à 463 m.</li>
 <li><b>Fin de mesure.</b> Sans toucher identifié, la dernière mesure enregistrée en finale ferme la passe. Un épisode encore ouvert à cet instant est traité comme un écart tenu jusqu’au toucher. Sa correction est donc moyenne. Les quatre dernières secondes se comptent en remontant depuis cette même mesure.</li>
 <li><b>Près du pont.</b> Le Cut et la note parfaite gardent leurs seuils en degrés jusqu’à 75 m du point de toucher pour la pente, et jusqu’à 150 m pour l’alignement. Plus près, ces seuils deviennent des écarts fixes. Pour le Cut, 2,5° valent 3,3 m sous la pente idéale. Pour la note parfaite, 0,4° valent 0,5 m au-dessus de la pente, 0,3° valent 0,4 m au-dessous, et 0,5° valent 1,3 m de chaque côté de l’axe. Les mesures s’arrêtent à 3 m du point de toucher.</li>
 <li><b>Correction et perfection.</b> Une baisse est stable quand deux mesures de suite restent au niveau inférieur. L’écart reprend dès qu’une mesure repasse ensuite à une taille supérieure. En fin de passe, un écart grandit s’il augmente d’au moins 0,075° par seconde en moyenne sur les quatre dernières secondes, soit 0,3° en 4 s. Entre deux pics de même taille, le plus grand écart l’emporte. S’ils sont strictement égaux, le premier fixe la zone.</li>
@@ -639,7 +639,7 @@ function strip(y,delay=false){
 $('zones').innerHTML=svg(1050,187,'Finale de Case III. Délais après le pic en START, MIDDLE, IN CLOSE et RAMP.',
  text(35,25,'Début Case III','strong','start')+text(524,25,'Délai pour perdre au moins un niveau après le pic','fine')+text(1010,25,'Toucher','strong','end')+
  strip(42,true)+line(35,114,1010,114,blue,2)+edges.map((x,i)=>dot(x,114,4,blue)+text(x,141,['¾ NM','926 m · ½ NM','463 m · ¼ NM','150 m','0 m'][i],'strong',i===0?'start':i===4?'end':'middle')+
- text(x,166,['Obligatoire en Case III','Porte obligatoire','Porte obligatoire','',''][i],'fine',i?'middle':'start')).join(''));
+ text(x,166,['Début de la mesure','','Mesure exigée jusqu’ici','',''][i],'fine',i?'middle':'start')).join(''));
 function approach(side){
  const floor=side?100:150, at=side?940:905;
  const centre=x=>side?184+(x-35)*.14:184;
