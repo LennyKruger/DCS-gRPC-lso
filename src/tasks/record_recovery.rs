@@ -2216,6 +2216,14 @@ pub async fn record_recovery(
                         false,
                     );
                 }
+                // Diagnostic phases, one line each (`VstolPhaseReport::display_lines`).
+                if let Some(phases) = &track.vstol_phases {
+                    embed = embed.field(
+                        "V/STOL phases (measured, not graded)",
+                        discord_field_value(&phases.display_lines().join("\n")),
+                        false,
+                    );
+                }
             }
 
             // LSO notation and plain-English notes, identical to the `passes` row (`pilot_notes`).
@@ -2269,6 +2277,17 @@ pub async fn record_recovery(
     }
 
     Ok(())
+}
+
+/// Discord refuses an embed field value longer than 1 024 characters.
+fn discord_field_value(text: &str) -> String {
+    const MAX_CHARS: usize = 1_024;
+    if text.chars().count() <= MAX_CHARS {
+        return text.to_string();
+    }
+    let mut cut: String = text.chars().take(MAX_CHARS - 1).collect();
+    cut.push('\u{2026}');
+    cut
 }
 
 fn recovery_id(
@@ -2418,10 +2437,20 @@ fn post_touchdown_window_elapsed(track_stopped: Option<Instant>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        correlate_late_event, drain_hook_samples, grpc_code_name, post_touchdown_window_elapsed,
-        recovery_id, recovery_outcome, HookPoll, POST_TOUCHDOWN_WINDOW,
+        correlate_late_event, discord_field_value, drain_hook_samples, grpc_code_name,
+        post_touchdown_window_elapsed, recovery_id, recovery_outcome, HookPoll,
+        POST_TOUCHDOWN_WINDOW,
     };
     use std::time::Instant;
+
+    #[test]
+    fn a_discord_field_value_is_cut_at_1024_characters() {
+        assert_eq!(discord_field_value("a\nb"), "a\nb");
+        let long = "é".repeat(1_100);
+        let cut = discord_field_value(&long);
+        assert_eq!(cut.chars().count(), 1_024);
+        assert!(cut.ends_with('\u{2026}'));
+    }
 
     #[test]
     fn post_touchdown_window_is_evaluated_without_samples() {

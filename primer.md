@@ -420,6 +420,14 @@ l'étape 3, le programme détermine l'issue :
   du point de posé prévu, puis revenir vite vers le pont. Tant qu'il reste bas et près du navire,
   et qu'il est lent ou qu'il se rapproche du point de posé, le programme ne le compte pas comme une
   remise de gaz : il attend le posé.
+
+  Pour un Harrier, Discord et l'image de la passe montrent aussi, une ligne chacune, ce que le
+  programme a mesuré à chaque étape de la fin du vol : le stationnaire à côté du navire (durée et
+  altitude, comparée aux 120 ft du manuel), la translation au-dessus du pont (hauteur, comparée
+  aux 50 ft du manuel), la descente verticale (durée, vitesse de descente, dérive) et l'instant du
+  posé. Une étape non reconnue est signalée avec sa raison. L'image ajoute un dessin vu de
+  dessus, de l'arrivée en vol lent près du navire jusqu'au posé, une couleur par étape. Ce sont
+  des mesures, pas une note : elles ne changent ni la note ni les points.
 - **Bolter** : le train a touché le pont mais l'avion a continué et a redécollé sans s'arrêter
   (aucun brin accroché).
 - **Touch-and-go** : comme un bolter en apparence, mais la crosse était en position "up" par

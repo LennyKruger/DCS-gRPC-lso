@@ -607,15 +607,23 @@ fn a_300_ft_groove_reads_slightly_low_at_three_quarter_nm() {
 fn a_groove_shorter_than_the_manual_allows_is_not_graded() {
     // Rolling out at 0.4 NM leaves the aircraft outside the 10 degree lineup guard at 3/4 NM:
     // the gate is not valid, and with three gates required the pass earns no grade and no
-    // points, although the landing and its spot distance are recorded.
+    // points, although the landing and its spot distance are recorded. The gate says why.
     let flown = fly(CaseOnePass {
         groove_length_nm: 0.4,
         ..CaseOnePass::textbook()
     });
     let result = &flown.result;
-    assert_ne!(
+    assert_eq!(
         result.gate_deviations.three_quarter_quality.status,
-        GateStatus::Valid
+        GateStatus::Invalid
+    );
+    assert_eq!(
+        result
+            .gate_deviations
+            .three_quarter_quality
+            .reason
+            .as_deref(),
+        Some("outside_approach_lineup")
     );
     assert_eq!(
         result.gate_deviations.half_quality.status,
@@ -1291,4 +1299,26 @@ fn a_landing_that_falls_through_the_deck_is_dated_where_it_reached_it() {
         "contact at the deck",
     );
     assert!(phases(&flown).deck_fall_through.is_some());
+}
+
+#[test]
+fn the_png_of_a_vstol_pass_shows_its_phases_under_the_two_views() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let out = std::env::temp_dir().join(format!("lso-vstol-phases-png-{unique}"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut result = fly(CaseOnePass::textbook()).result;
+    let with = crate::draw::draw_chart(&out, "with-phases", &result, None).unwrap();
+    result.vstol_phases = None;
+    let without = crate::draw::draw_chart(&out, "without-phases", &result, None).unwrap();
+    let (width, height) = image::image_dimensions(&with).unwrap();
+    let (width_without, height_without) = image::image_dimensions(&without).unwrap();
+    std::fs::remove_dir_all(&out).unwrap();
+    assert_eq!(width, width_without);
+    assert!(
+        height > height_without + 500,
+        "{height} vs {height_without}"
+    );
 }

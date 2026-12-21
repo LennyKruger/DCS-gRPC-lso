@@ -5190,8 +5190,16 @@ fn capture_gate_from_window(
         }
         best_failure.get_or_insert(candidate_quality);
     }
+    // Later samples are retried against the same outside samples, so the bracket only widens:
+    // past 300 ms every retry fails as `stale_gate_bracket`. Keep the reason the gate was first
+    // refused for (lineup, altitude, invalid sample...) instead.
     if let Some(failure) = best_failure {
-        *quality = failure;
+        let widened_past_an_earlier_refusal = quality.status == GateStatus::Invalid
+            && quality.reason.as_deref() != Some("stale_gate_bracket")
+            && failure.reason.as_deref() == Some("stale_gate_bracket");
+        if !widened_past_an_earlier_refusal {
+            *quality = failure;
+        }
     }
 }
 
@@ -6825,6 +6833,52 @@ mod tests {
                 assert!((quality.bracket_gap_ms.expect("bracket gap") - 400.0).abs() < 0.001);
             }
         }
+    }
+
+    #[test]
+    fn a_refused_gate_keeps_its_reason_when_later_retries_go_stale() {
+        // Still turning onto the axis when the gate is crossed, lined up only once the bracket
+        // with the last outside sample has grown past 300 ms.
+        let samples = VecDeque::from([approach_sample(1.0, GATE_HALF_NM + 20.0)]);
+        let mut datum = None;
+        let mut quality = GateQuality::default();
+        for k in 1..20 {
+            let mut current = approach_sample(1.0 + 0.05 * f64::from(k), GATE_HALF_NM - 5.0);
+            current.lined_up = k >= 8;
+            capture_gate_from_window(
+                &samples,
+                &current,
+                GATE_HALF_NM,
+                0.0,
+                3.5,
+                &mut datum,
+                &mut quality,
+            );
+        }
+        assert!(datum.is_none());
+        assert_eq!(quality.status, GateStatus::Invalid);
+        assert_eq!(quality.reason.as_deref(), Some("outside_approach_lineup"));
+        assert!(quality.bracket_gap_ms.expect("bracket gap") <= SAMPLE_GAP_WARNING_MS);
+    }
+
+    #[test]
+    fn a_gate_bracket_that_is_stale_from_the_start_reads_stale() {
+        let samples = VecDeque::from([approach_sample(1.0, GATE_HALF_NM + 20.0)]);
+        let mut datum = None;
+        let mut quality = GateQuality::default();
+        for time in [1.4, 1.45, 1.5] {
+            capture_gate_from_window(
+                &samples,
+                &approach_sample(time, GATE_HALF_NM - 5.0),
+                GATE_HALF_NM,
+                0.0,
+                3.5,
+                &mut datum,
+                &mut quality,
+            );
+        }
+        assert_eq!(quality.status, GateStatus::Invalid);
+        assert_eq!(quality.reason.as_deref(), Some("stale_gate_bracket"));
     }
 
     #[test]

@@ -57,6 +57,12 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- V/STOL phases shown on Discord and on the approach PNG, still without any grade
+  (`VstolPhaseReport::display_lines`, `src/vstol_phases.rs`; `draw_vstol_phases`,
+  `src/draw.rs`; `src/tasks/record_recovery.rs`): one line per phase (hover against 120 ft, cross
+  against 50 ft, descent, reading before contact, or why a phase was not identified), and a top
+  view of the track in metres of the ship's frame, from the arrival in slow flight to the contact,
+  coloured by phase, with the deck edges, spot 7.5 and the contact. Nothing goes to SQLite.
 - Continuous V/STOL recording in the ship's frame, with phases (`src/vstol_phases.rs`): the
   existing `trajectory_deviations` stops when the aircraft stops closing, exactly where a V/STOL
   hover begins. A separate bounded series now runs from groove entry to touchdown (height, position
@@ -173,6 +179,11 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Fixed
 
+- A gate refused for its lineup, altitude or an invalid sample ended up labelled
+  `stale_gate_bracket`: the bracket search is retried on later samples against the same outside
+  samples, so it only widens and every retry past 300 ms read as stale. A stale retry no longer
+  replaces an earlier refusal reason (`capture_gate_from_window`, `src/track.rs`, shared with
+  CATOBAR). The gate status, hence the grade, is unchanged.
 - A V/STOL pass whose aircraft drifted far from the spot while hovering was closed as a waveoff
   (`WO?`) before it landed: the departure rule shared with CATOBAR (distance to the touchdown
   point regrowing by more than 150 m) took a slow hover for a go-around. All four AI passes on the

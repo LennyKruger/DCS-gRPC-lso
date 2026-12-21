@@ -76,7 +76,7 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 Branche `dev`, 21 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **504 réussis, 0 échec, 1 ignoré** (501 tests du
+- `cargo test --locked --no-fail-fast` : **513 réussis, 0 échec, 1 ignoré** (510 tests du
   binaire + 3 tests de provenance) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe --config <essai> grade-ab .ignore` avec `benefit_of_doubt_at_touchdown = false` : sur
@@ -354,7 +354,8 @@ Frontières implémentées (fichiers vérifiés présents) :
 - [src/tasks/detect_recovery_attempt.rs](src/tasks/detect_recovery_attempt.rs) : détecteur par
   paire, vérifié toutes les 2 s. Enveloppe de repérage d'un début d'approche (`is_recovery_attempt`)
   : altitude avion `<= 1100 ft`, distance au porte-avions `<= 3.5 NM` et `> 200 m` (exclut un avion
-  déjà posé/en train de décoller). Volontairement sans vérification de cap pointé vers le
+  déjà posé/en train de décoller ; la distance est prise au centre du navire, et un AV-8B posé
+  n'importe où sur le pont du Tarawa, long de 252 m, en reste à moins de 200 m). Volontairement sans vérification de cap pointé vers le
   porte-avions ni d'hémisphère arrière : pendant le break, l'avion est abeam avec le nez perpendiculaire
   à la BRC, et le circuit "overhead" place l'avion devant le porte-avions (initial/break) — ces deux
   vérifications excluraient de vraies approches légitimes.
@@ -922,8 +923,12 @@ supposé en demi-cercle dans le repère du navire, décélération constante dan
   porte alors le lineup du virage, 0,2° pour un roll-out à 0,7 NM, 2,0° à 0,6 NM (porte `--`,
   approche `(OK)`) et 6,0° à 0,5 NM.
 - Pour un roll-out à 0,4 NM, ce lineup dépasse la garde de 10° : la porte est invalide et la passe
-  posée n'est pas notée (`insufficient_gates`). La raison sérialisée de la porte est alors
-  `stale_gate_bracket`, la recherche de bracket étant retentée sur les échantillons suivants.
+  posée n'est pas notée (`insufficient_gates`) ; la raison sérialisée de la porte est
+  `outside_approach_lineup`. La recherche de bracket est retentée sur les échantillons suivants
+  avec les mêmes échantillons extérieurs, donc un bracket qui ne fait que s'élargir : une
+  retentative refusée comme `stale_gate_bracket` ne remplace jamais une raison de refus antérieure
+  (`capture_gate_from_window`, commun à CATOBAR ; le statut de la porte, donc la note, ne change
+  pas).
 - Un groove tenu à 300 ft se lit 0,74° bas à 3/4 NM (porte `(OK)`), contre 0,11° à 350 ft : la
   référence est la droite à 3° vers 120 ft, qui passe à 359 ft à cette distance.
 - L'entrée en groove (boîte, plafond 300 ft) se fait vers 0,56 NM, après la porte 3/4 NM.
@@ -932,7 +937,21 @@ supposé en demi-cercle dans le repère du navire, décélération constante dan
   `vstol_phases.touchdown.relative_horizontal_speed_mps`.
 
 Phases V/STOL ([src/vstol_phases.rs](src/vstol_phases.rs), bloc JSON `vstol_phases`, absent en
-CATOBAR) : **diagnostic, lu par aucune règle de notation**, absent du PNG, de Discord et de SQLite.
+CATOBAR) : **diagnostic, lu par aucune règle de notation**, absent de SQLite.
+
+- Affichage (`VstolPhaseReport::display_lines`, `terminal_series`, `phase_at`) : une ligne par
+  phase, sans symbole de note, dans le champ Discord « V/STOL phases (measured, not graded) »
+  (coupé à 1 024 caractères) et dans un panneau ajouté sous les deux vues du PNG d'approche
+  (`draw_vstol_phases`, `src/draw.rs`). Stationnaire : durée, altitude moyenne contre 120 ft et
+  plage, débattements ; translation : durée, hauteur contre 50 ft et plage, dérive ; descente :
+  durée, hauteur de départ, taux de descente moyen et maximal, dérives ; toucher : lecture
+  `before_contact` (taux, dérives, cap relatif) et mention d'un toucher lu sans événement DCS ;
+  phase absente : « not identified » et sa raison. Le panneau trace vu de dessus, en mètres et à
+  la même échelle sur les deux axes, la série depuis le premier échantillon à 60 m au plus
+  au-dessus du pont et 10 m/s au plus par rapport au navire (sans vitesse mesurée : le dernier
+  tronçon à 250 m au plus du spot) jusqu'au toucher, coloré par phase, coupé aux trous de capture
+  > 1 s, avec l'axe et les bords du pont (18 m de part et d'autre de l'axe), le spot 7.5, le
+  contact et un point au début de chaque phase.
 
 - Série (`VstolRecorder`, appelé par `Track::next_sample`) : de l'entrée en groove au toucher, y
   compris stationnaire, translation, descente et après un `GRADE:WO`. Repère des axes du pont,

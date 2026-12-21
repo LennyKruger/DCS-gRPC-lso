@@ -1277,6 +1277,152 @@ fn touchdown_summary(
     }
 }
 
+/// Without measured velocities, the top view shows the last stretch flown this close to the spot.
+const TERMINAL_VIEW_FALLBACK_DISTANCE_M: f64 = 250.0;
+
+/// `12.3 m forward`, `0.4 m port`: a signed value named by its direction.
+fn directed(value: f64, positive: &str, negative: &str, unit: &str) -> String {
+    let word = if value < 0.0 { negative } else { positive };
+    format!("{:.1} {unit} {word}", value.abs())
+}
+
+/// `never_held_slow_abeam_the_spot` -> `never held slow abeam the spot`.
+fn plain(reason: &str) -> String {
+    reason.replace('_', " ")
+}
+
+impl VstolPhaseReport {
+    /// One line per terminal phase, for Discord and the PNG: what was measured, never a grade.
+    /// The heights of `manual_references` are shown beside the values they compare with.
+    pub fn display_lines(&self) -> Vec<String> {
+        let phases = &self.phases;
+        let absent = |phase: &str| {
+            phases
+                .absent_phases
+                .iter()
+                .find(|absent| absent.phase == phase)
+                .map_or_else(
+                    || "not identified".to_string(),
+                    |absent| format!("not identified ({})", plain(absent.reason)),
+                )
+        };
+        let references = &self.manual_references;
+        let mut lines = Vec::with_capacity(4);
+        lines.push(match &phases.hover_abeam {
+            Some(hover) => format!(
+                "Hover abeam: {:.1} s at {:.0} ft MSL (ref {:.0} ft, {:.0}-{:.0}), \
+                 moved {:.1} m fore/aft and {:.1} m sideways",
+                hover.interval.duration_s,
+                hover.altitude_msl_ft.mean,
+                references.hover_altitude_msl_ft,
+                hover.altitude_msl_ft.min,
+                hover.altitude_msl_ft.max,
+                hover.fore_aft_excursion_m,
+                hover.lateral_excursion_m,
+            ),
+            None => format!("Hover abeam: {}", absent("hover_abeam")),
+        });
+        lines.push(match &phases.cross {
+            Some(cross) => format!(
+                "Cross: {:.1} s at {:.0} ft above deck (ref {:.0} ft, {:.0}-{:.0}), drift {}",
+                cross.interval.duration_s,
+                cross.height_above_deck_ft.mean,
+                references.cross_height_above_deck_ft,
+                cross.height_above_deck_ft.min,
+                cross.height_above_deck_ft.max,
+                directed(cross.fore_aft_drift_m, "forward", "aft", "m"),
+            ),
+            None => format!("Cross: {}", absent("cross")),
+        });
+        lines.push(match &phases.vertical_descent {
+            Some(descent) => format!(
+                "Vertical descent: {:.1} s from {:.0} ft above deck, sink {:.1} m/s mean \
+                 and {:.1} max, drift {} and {}",
+                descent.interval.duration_s,
+                descent.start_height_above_deck_ft,
+                descent.mean_sink_rate_mps,
+                descent.max_sink_rate_mps,
+                directed(descent.fore_aft_drift_m, "forward", "aft", "m"),
+                directed(descent.lateral_drift_m, "starboard", "port", "m"),
+            ),
+            None => format!("Vertical descent: {}", absent("vertical_descent")),
+        });
+        let source = match self.touchdown_source {
+            Some(TOUCHDOWN_SOURCE_SETTLED) => "; read on the deck, no DCS touchdown event",
+            _ => "",
+        };
+        lines.push(match &phases.touchdown {
+            Some(TouchdownSummary {
+                before_contact: Some(contact),
+                ..
+            }) => format!(
+                "Touchdown: sink {:.1} m/s, drift {} and {}, nose {:+.0}\u{00B0} \
+                 from the ship's heading{source}",
+                contact.sink_rate_mps,
+                directed(contact.drift_along_tramline_mps, "forward", "aft", "m/s"),
+                directed(
+                    contact.drift_across_tramline_mps,
+                    "starboard",
+                    "port",
+                    "m/s"
+                ),
+                contact.relative_heading_deg,
+            ),
+            Some(_) => format!("Touchdown: no measured reading before the contact{source}"),
+            None => format!("Touchdown: {}", absent("touchdown")),
+        });
+        lines
+    }
+
+    /// The samples of the top view, from the arrival in slow flight low by the ship to the
+    /// contact: the first sample at most `holding_max_height_m` above the deck and
+    /// `holding_max_relative_speed_mps` relative to the ship. Without measured velocities, the
+    /// last stretch flown within 250 m of the spot.
+    pub fn terminal_series(&self) -> &[VstolSample] {
+        let criteria = &self.criteria;
+        let slow_and_low = self.series.iter().position(|sample| {
+            sample.height_above_deck_m <= criteria.holding_max_height_m
+                && sample
+                    .horizontal_mps()
+                    .is_some_and(|speed| speed <= criteria.holding_max_relative_speed_mps)
+        });
+        let start = slow_and_low.unwrap_or_else(|| {
+            let near = |sample: &VstolSample| {
+                sample.forward_of_spot_m.hypot(sample.starboard_of_spot_m)
+                    <= TERMINAL_VIEW_FALLBACK_DISTANCE_M
+            };
+            self.series
+                .iter()
+                .rposition(|sample| !near(sample))
+                .map_or(0, |last_far| last_far + 1)
+        });
+        &self.series[start..]
+    }
+
+    /// The terminal phase a sample time falls in, for colouring the top view.
+    pub fn phase_at(&self, time_dcs: f64) -> Option<&'static str> {
+        let within = |interval: &PhaseInterval| {
+            interval.start_time_dcs <= time_dcs && time_dcs <= interval.end_time_dcs
+        };
+        let phases = &self.phases;
+        if phases
+            .vertical_descent
+            .is_some_and(|phase| within(&phase.interval))
+        {
+            Some("vertical_descent")
+        } else if phases.cross.is_some_and(|phase| within(&phase.interval)) {
+            Some("cross")
+        } else if phases
+            .hover_abeam
+            .is_some_and(|phase| within(&phase.interval))
+        {
+            Some("hover_abeam")
+        } else {
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1805,6 +1951,92 @@ mod tests {
             .map(|sample| sample.time_dcs)
             .collect();
         assert_eq!(times, [10.0, 10.2]);
+    }
+
+    /// The report `finish` gives for `flight`, landed with a DCS event on its last sample.
+    fn report_of(flight: &Flight) -> VstolPhaseReport {
+        let mut recorder = recording(flight);
+        recorder.aircraft_velocity_seen = true;
+        recorder.touchdown = flight.samples.last().copied();
+        recorder.touchdown_source = Some(TOUCHDOWN_SOURCE_DCS_EVENT);
+        recorder.finish()
+    }
+
+    #[test]
+    fn each_phase_of_a_nominal_landing_reads_as_one_line() {
+        let lines = report_of(&nominal()).display_lines();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(
+            lines[0].starts_with("Hover abeam: 4.9 s at 121 ft MSL (ref 120 ft"),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[1].starts_with("Cross: 10.0 s at 49 ft above deck (ref 50 ft"),
+            "{}",
+            lines[1]
+        );
+        assert!(lines[1].ends_with("drift 0.0 m forward"), "{}", lines[1]);
+        assert!(
+            lines[2].starts_with("Vertical descent: 10.0 s from 49 ft above deck, sink 1.5 m/s"),
+            "{}",
+            lines[2]
+        );
+        assert!(
+            lines[3].starts_with("Touchdown: sink 1.5 m/s, drift 0.0 m/s forward"),
+            "{}",
+            lines[3]
+        );
+        assert!(!lines
+            .iter()
+            .any(|line| line.contains("OK") || line.contains("pts")));
+    }
+
+    #[test]
+    fn a_missing_phase_reads_with_its_reason() {
+        let flight = Flight::from(-100.0, -20.0, 15.0)
+            .leg(10.0, 10.0, 0.0, 0.0)
+            .leg(10.0, 0.0, 0.0, -1.5);
+        let report = report_of(&flight);
+        let cross = reason(&report.phases, "cross").expect("no cross was flown");
+        assert_eq!(
+            report.display_lines()[1],
+            format!("Cross: not identified ({})", plain(cross))
+        );
+        let mut recorder = recording(&flight);
+        recorder.aircraft_velocity_seen = true;
+        let unlanded = recorder.finish().display_lines();
+        assert_eq!(
+            unlanded[3],
+            "Touchdown: not identified (no accepted touchdown event)"
+        );
+    }
+
+    #[test]
+    fn the_top_view_starts_where_the_aircraft_arrives_slow_and_low() {
+        let flight = Flight::from(-170.0, -20.0, 15.0)
+            .leg(10.0, 15.0, 0.0, 0.0)
+            .leg(5.0, 0.0, 0.0, 0.0)
+            .leg(10.0, 0.0, 2.0, 0.0)
+            .leg(10.0, 0.0, 0.0, -1.5);
+        let report = report_of(&flight);
+        let terminal = report.terminal_series();
+        // The 15 m/s approach leg is left out, the hover onwards is kept.
+        assert!(
+            (terminal[0].time_dcs - 110.05).abs() < 1e-9,
+            "{}",
+            terminal[0].time_dcs
+        );
+        assert_eq!(terminal.last(), report.series.last());
+        assert_eq!(report.phase_at(terminal[1].time_dcs), Some("hover_abeam"));
+
+        let mut without_velocity = flight;
+        for sample in &mut without_velocity.samples {
+            sample.relative_velocity = None;
+        }
+        // Without velocities: the stretch within 250 m of the spot, here the whole series.
+        let report = report_of(&without_velocity);
+        assert_eq!(report.terminal_series().len(), report.series.len());
     }
 
     #[test]

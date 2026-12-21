@@ -357,11 +357,11 @@ translation, régularité, taux de descente, dérive au toucher, distance au spo
 1. **Enregistrer, sans effet sur la note : codé, exercé une fois sur des AV-8B de l'IA, jamais par
    un pilote humain.** Série et phases dans le
    bloc JSON `vstol_phases` (`src/vstol_phases.rs`, décrit dans [AGENTS.md](AGENTS.md)), vérifiées
-   sur la seule simulation. **Affichage — à arbitrer** : proposition sur Discord et le PNG d'une
-   ligne par phase, sans symbole de note (stationnaire : durée, altitude moyenne contre 120 ft,
-   excursions ; translation : hauteur contre 50 ft, dérive avant/arrière ; posé : taux de descente,
-   dérive, cap relatif), et d'un tracé vue de dessus du stationnaire au toucher ; rien en SQLite
-   avant que l'étape 3 ait choisi les mesures notées.
+   sur la seule simulation. Affichage codé : une ligne par phase sur Discord et le PNG, sans
+   symbole de note, et un tracé vu de dessus de l'arrivée en vol lent au toucher sur le PNG ; rien
+   en SQLite avant que l'étape 3 ait choisi les mesures notées. Vérifié sur la simulation et sur le
+   rejeu d'un ACMI de l'IA ; jamais vu sur un vrai Discord ni sur un vol humain, dont il faudra
+   relire le PNG.
 2. **Voler quelques passes AV-8B/Tarawa réelles** et en garder ACMI et JSON comme fixtures. Le JSON
    est la pièce indispensable : l'ACMI ne porte aucune vitesse, donc aucune phase ne s'y rejoue.
    À capturer, en source bufferisée, avec le déroulé prévu écrit avant le vol :
@@ -407,10 +407,6 @@ supposée, à confronter à un vol réel avant toute décision) :
   pilote. Si le spot 7.5 a été calibré avec ce même décalage, un posé aligné sur le navire se lit
   juste et un posé au cap décalé se lit faux (de l'ordre de 0,85 m à 10° d'écart, par le calcul).
   Corriger exige de recalibrer le spot en mission : ne pas toucher à l'un sans l'autre.
-- **Raison d'une porte invalide écrasée.** `capture_gate_from_window` retente le bracket sur les
-  échantillons suivants ; une porte refusée pour son lineup ou son altitude finit étiquetée
-  `stale_gate_bracket`. Observé en V/STOL ; la fonction est commune à CATOBAR. Le verdict ne
-  change pas, le diagnostic si.
 
 Constats de la capture IA du 21 décembre 2026 : serveur local DCS 2.9.34.31370, DCS-gRPC 0.10.0,
 binaire du working tree dirty après le commit `3fa260f`, source bufferisée à 20 Hz, `--ki`. Deux
@@ -460,14 +456,15 @@ notation ne s'en tire. Le corpus étant sous `.ignore/`, il entre désormais dan
   du pont à la fin de la mission, restait suivie. Reste à confronter les seuils (10 m/s, 60 m,
   600 m) à un pilote humain, et à voir combien de temps un stationnaire prolongé garde la passe
   ouverte.
-- **Nouvel enregistrement d'un avion arrêté sur le pont.** Un AV-8B arrêté à l'avant du pont est
-  à plus de 200 m du spot 7.5 : le détecteur ne l'exclut plus et ouvre une tentative fantôme.
 - **Phases ancrées sur le spot 7.5.** L'IA arrive tout droit sur une ligne 27 à 37 m à bâbord du
   spot, quelle que soit sa position d'apparition, remonte jusqu'à 110-155 m en avant du spot
   7.5, y ralentit sous ~2,5 m/s à ~53 ft, fait une translation de ~20 m vers tribord puis une
   descente verticale de 35 à 45 s. Stationnaire et translation existent, mais par le travers
   d'un spot avant : `hover_abeam` et `cross` sont déclarés absents. Ancrer les phases sur le
-  point de toucher réel ou sur le spot le plus proche est à décider.
+  point de toucher réel ou sur le spot le plus proche est à décider. D'après l'utilisateur (de
+  mémoire), les pilotes humains posent à tour de rôle sur le spot 7.5 : l'ancrage actuel leur
+  correspond, et seul le posé de l'IA sur un spot avant le met en défaut. À confirmer au premier
+  vol humain avant de changer quoi que ce soit.
 - **Bon fonctionnement constaté** : 0 échantillon invalide ou extrapolé, écart de capture maximal
   50 ms, `relative_velocity_status = measured`, séries de 1 800 à 5 600 échantillons ;
   `GetWind` a renvoyé la sentinelle `180°/0,0 m/s` sur la probe basse et en fin de tentative,

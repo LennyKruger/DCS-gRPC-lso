@@ -108,3 +108,43 @@ pub fn is_recovery_attempt(carrier: &Transform, plane: &Transform) -> bool {
     );
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use ultraviolet::DVec3;
+
+    use super::is_recovery_attempt;
+    use crate::transform::Transform;
+
+    fn at(x: f64, alt: f64, z: f64) -> Transform {
+        Transform {
+            position: DVec3::new(x, alt, z),
+            alt,
+            ..Default::default()
+        }
+    }
+
+    /// The Tarawa deck is 252 m long: an AV-8B resting anywhere on it, including the forward
+    /// spots where the DCS AI lands 54 to 91 m ahead of the ship's centre, stays within 200 m of
+    /// the ship and never opens a new attempt once its landing has been recorded.
+    #[test]
+    fn an_aircraft_resting_anywhere_on_the_tarawa_deck_is_not_a_new_attempt() {
+        let ship = at(0.0, 0.0, 0.0);
+        for (forward, starboard) in [
+            (126.0, -18.0),
+            (126.0, 18.0),
+            (91.0, -14.0),
+            (0.0, 0.0),
+            (-126.0, -18.0),
+            (-126.0, 18.0),
+        ] {
+            assert!(!is_recovery_attempt(&ship, &at(starboard, 22.0, forward)));
+        }
+    }
+
+    #[test]
+    fn a_hover_just_beyond_200_m_from_the_ship_is_an_attempt() {
+        let ship = at(0.0, 0.0, 0.0);
+        assert!(is_recovery_attempt(&ship, &at(-73.0, 35.0, 190.0)));
+    }
+}

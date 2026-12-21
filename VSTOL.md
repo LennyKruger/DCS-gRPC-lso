@@ -61,7 +61,9 @@ landings, and not yet flown by a human pilot.
 ## Phases after the last gate (diagnostic)
 
 The JSON report of a V/STOL pass carries a `vstol_phases` block (`src/vstol_phases.rs`). It does not
-change the grade, the points, the PNG or Discord.
+change the grade or the points. Discord and the approach PNG show it as one line per phase, with no
+grade symbol, and the PNG adds a top view of the track in the ship's frame, from the arrival in
+slow flight by the ship to the contact, coloured by phase. Nothing of it goes to SQLite.
 
 | Phase | What is measured |
 |---|---|

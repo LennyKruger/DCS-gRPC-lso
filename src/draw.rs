@@ -111,6 +111,16 @@ const AV8B_WINGSPAN_M: f64 = 9.24;
 const VSTOL_TERMINAL_DESCENT_DISPLAY_FT: f64 = 50.0;
 const VSTOL_MARKER_RADIUS_PX: i32 = 3;
 
+// V/STOL terminal phases panel, under the two recovery views: one text line per phase, then a top
+// view in metres of the ship frame, from the arrival in slow flight to the contact.
+const VSTOL_PHASES_TEXT_HEIGHT: u32 = 190;
+const VSTOL_PHASES_PLOT_HEIGHT: u32 = 380;
+const VSTOL_PHASES_PANEL_HEIGHT: u32 = VSTOL_PHASES_TEXT_HEIGHT + VSTOL_PHASES_PLOT_HEIGHT;
+const VSTOL_PHASES_MARGIN_PX: u32 = 16;
+const VSTOL_PHASES_Y_LABEL_AREA: u32 = 75;
+const VSTOL_PHASES_X_LABEL_AREA: u32 = 55;
+const THEME_PHASE_HOVER: RGBColor = RGBColor(56, 189, 248); // 38BDF8
+
 fn themed_png_from_bytes(bytes: &[u8]) -> Result<image::DynamicImage, DrawError> {
     // The user-provided Tarawa PNGs already contain an alpha channel. Composite
     // that alpha over the graph theme instead of chroma-keying black pixels;
@@ -393,12 +403,23 @@ pub fn draw_chart(
     // Both recovery types use independent vertical-profile and lineup panels.
     // Their plot heights retain the original axis aspect ratios.
     let (root_height, side_height, top_start) = chart_layout(track.carrier_info.is_vstol());
+    let phases = track
+        .vstol_phases
+        .as_ref()
+        .filter(|_| track.carrier_info.is_vstol());
+    let phases_height = if phases.is_some() {
+        PANEL_GAP + VSTOL_PHASES_PANEL_HEIGHT
+    } else {
+        0
+    };
 
-    let root_drawing_area = BitMapBackend::new(&path, (WIDTH, root_height)).into_drawing_area();
+    let root_drawing_area =
+        BitMapBackend::new(&path, (WIDTH, root_height + phases_height)).into_drawing_area();
     root_drawing_area.fill(&THEME_BG)?;
 
     let (side, _) = root_drawing_area.split_vertically(side_height);
-    let (_, top) = root_drawing_area.split_vertically(top_start);
+    let (_, below_side) = root_drawing_area.split_vertically(top_start);
+    let (top, phases_area) = below_side.split_vertically(root_height - top_start);
 
     // Both functions already branch internally on CarrierRecovery. For CATOBAR
     // they therefore retain the original carrier images and guide geometry; for
@@ -411,6 +432,15 @@ pub fn draw_chart(
         vec![(0, sep_y as i32), (WIDTH as i32, sep_y as i32)],
         THEME_GUIDE_GRAY.mix(0.35),
     ))?;
+    if let Some(phases) = phases {
+        let sep_y = root_height + PANEL_GAP / 2;
+        root_drawing_area.draw(&PathElement::new(
+            vec![(0, sep_y as i32), (WIDTH as i32, sep_y as i32)],
+            THEME_GUIDE_GRAY.mix(0.35),
+        ))?;
+        let (_, panel) = phases_area.split_vertically(PANEL_GAP);
+        draw_vstol_phases(track, phases, panel)?;
+    }
 
     let text_style = TextStyle::from(("sans-serif", 24).into_font()).color(&THEME_FG);
 
@@ -527,6 +557,8 @@ pub fn draw_chart(
         }
     }
 
+    std::mem::drop(phases_area);
+    std::mem::drop(below_side);
     std::mem::drop(root_drawing_area);
 
     Ok(path)
@@ -1097,6 +1129,228 @@ pub fn draw_side_view(
         )))?;
     }
 
+    Ok(())
+}
+
+/// Plot ranges in metres (x = aft of the spot, y = starboard of it) holding every point, with
+/// the same number of metres per pixel on both axes.
+fn equal_aspect_ranges(
+    points: impl Iterator<Item = (f64, f64)>,
+    plot_px: (u32, u32),
+) -> (Range<f64>, Range<f64>) {
+    let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for (x, y) in points {
+        x0 = x0.min(x);
+        x1 = x1.max(x);
+        y0 = y0.min(y);
+        y1 = y1.max(y);
+    }
+    let pad = 10.0;
+    let (x0, x1, y0, y1) = (x0 - pad, x1 + pad, y0 - pad, y1 + pad);
+    let metres_per_px =
+        ((x1 - x0) / f64::from(plot_px.0.max(1))).max((y1 - y0) / f64::from(plot_px.1.max(1)));
+    let half_w = metres_per_px * f64::from(plot_px.0) / 2.0;
+    let half_h = metres_per_px * f64::from(plot_px.1) / 2.0;
+    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    ((cx - half_w)..(cx + half_w), (cy - half_h)..(cy + half_h))
+}
+
+/// The terminal phases of a V/STOL pass (`crate::vstol_phases`): one line per phase, then the
+/// track seen from above in the ship's frame. Diagnostic only, like the JSON block it reads.
+fn draw_vstol_phases(
+    track: &TrackResult,
+    phases: &crate::vstol_phases::VstolPhaseReport,
+    area: DrawingArea<BitMapBackend<'_, RGBPixel>, Shift>,
+) -> Result<(), DrawError> {
+    let title = TextStyle::from(("sans-serif", 24).into_font()).color(&THEME_FG);
+    let line_style = TextStyle::from(("sans-serif", 18).into_font()).color(&THEME_FG);
+    area.draw_text(
+        "V/STOL phases — measured, not graded",
+        &title,
+        (VSTOL_PHASES_MARGIN_PX as i32, 0),
+    )?;
+    for (index, line) in phases.display_lines().iter().enumerate() {
+        area.draw_text(
+            line,
+            &line_style,
+            (VSTOL_PHASES_MARGIN_PX as i32, 36 + 28 * index as i32),
+        )?;
+    }
+
+    let (_, plot_area) = area.split_vertically(VSTOL_PHASES_TEXT_HEIGHT);
+    let terminal = phases.terminal_series();
+    // Ship frame seen from above, bow to the left as in the views above: x is aft of the spot.
+    let centreline = match &track.carrier_info.recovery {
+        CarrierRecovery::Vstol { landing_point, .. } => -landing_point.x,
+        _ => 0.0,
+    };
+    let half_deck = phases.criteria.deck_max_lateral_from_centerline_m;
+    let contact = phases.phases.touchdown.as_ref().map(|touchdown| {
+        (
+            -touchdown.event.forward_of_spot_m,
+            touchdown.event.starboard_of_spot_m,
+        )
+    });
+    let plot_px = (
+        WIDTH - 2 * VSTOL_PHASES_MARGIN_PX - VSTOL_PHASES_Y_LABEL_AREA,
+        VSTOL_PHASES_PLOT_HEIGHT - VSTOL_PHASES_MARGIN_PX - VSTOL_PHASES_X_LABEL_AREA,
+    );
+    let (x_range, y_range) = equal_aspect_ranges(
+        terminal
+            .iter()
+            .map(|sample| (-sample.forward_of_spot_m, sample.starboard_of_spot_m))
+            .chain(contact)
+            .chain([
+                (-30.0, centreline - half_deck),
+                (30.0, centreline + half_deck),
+            ]),
+        plot_px,
+    );
+
+    let mut chart = ChartBuilder::on(&plot_area)
+        .margin_left(VSTOL_PHASES_MARGIN_PX)
+        .margin_right(VSTOL_PHASES_MARGIN_PX)
+        .margin_bottom(VSTOL_PHASES_MARGIN_PX)
+        .x_label_area_size(VSTOL_PHASES_X_LABEL_AREA)
+        .y_label_area_size(VSTOL_PHASES_Y_LABEL_AREA)
+        .build_cartesian_2d(x_range.clone(), y_range.clone())?;
+    chart
+        .configure_mesh()
+        .light_line_style(THEME_BG.mix(0.0))
+        .bold_line_style(THEME_GUIDE_GRAY.mix(0.15))
+        .axis_style(THEME_FG)
+        .x_label_style(text_style())
+        .y_label_style(text_style())
+        .x_label_formatter(&|aft| format!("{:.0}", 0.0 - aft))
+        .y_label_formatter(&|starboard| format!("{starboard:.0}"))
+        .x_desc("m forward of spot 7.5 (negative: aft)")
+        .y_desc("m starboard")
+        .draw()?;
+
+    // Deck centreline and edges, across the whole view.
+    chart.draw_series(LineSeries::new(
+        [(x_range.start, centreline), (x_range.end, centreline)],
+        THEME_GUIDE_GRAY.mix(0.5).stroke_width(1),
+    ))?;
+    for edge in [centreline - half_deck, centreline + half_deck] {
+        chart.draw_series(LineSeries::new(
+            [(x_range.start, edge), (x_range.end, edge)],
+            THEME_GUIDE_GRAY.mix(0.8).stroke_width(2),
+        ))?;
+    }
+
+    // The track, one colour per phase, broken at capture gaps longer than a phase allows.
+    let colour = |time: f64| match phases.phase_at(time) {
+        Some("hover_abeam") => THEME_PHASE_HOVER,
+        Some("cross") => THEME_GUIDE_YELLOW,
+        Some("vertical_descent") => THEME_GUIDE_GREEN,
+        _ => THEME_FG,
+    };
+    let point = |sample: &crate::vstol_phases::VstolSample| {
+        (-sample.forward_of_spot_m, sample.starboard_of_spot_m)
+    };
+    let mut run: Vec<(f64, f64)> = Vec::new();
+    let mut run_colour = None;
+    for (index, sample) in terminal.iter().enumerate() {
+        let gap = index > 0
+            && sample.time_dcs - terminal[index - 1].time_dcs > phases.criteria.max_phase_gap_s;
+        let sample_colour = colour(sample.time_dcs);
+        if gap || run_colour != Some(sample_colour) {
+            if let Some(previous) = run_colour.filter(|_| run.len() > 1) {
+                chart.draw_series(LineSeries::new(run.clone(), previous.stroke_width(2)))?;
+            }
+            // A new colour continues from the last point; a gap starts afresh.
+            let last = run.last().copied().filter(|_| !gap);
+            run.clear();
+            run.extend(last);
+            run_colour = Some(sample_colour);
+        }
+        run.push(point(sample));
+    }
+    if let Some(colour) = run_colour.filter(|_| run.len() > 1) {
+        chart.draw_series(LineSeries::new(run, colour.stroke_width(2)))?;
+    }
+
+    chart.draw_series(std::iter::once(Circle::new(
+        (0.0, 0.0),
+        5,
+        THEME_GUIDE_RED.filled(),
+    )))?;
+    // A hover or a vertical descent hardly moves seen from above: mark where each phase starts.
+    let starts = [
+        (
+            phases
+                .phases
+                .hover_abeam
+                .map(|phase| phase.interval.start_time_dcs),
+            THEME_PHASE_HOVER,
+        ),
+        (
+            phases
+                .phases
+                .cross
+                .map(|phase| phase.interval.start_time_dcs),
+            THEME_GUIDE_YELLOW,
+        ),
+        (
+            phases
+                .phases
+                .vertical_descent
+                .map(|phase| phase.interval.start_time_dcs),
+            THEME_GUIDE_GREEN,
+        ),
+    ];
+    // Phases that start where the previous one did stay visible as rings around it.
+    for ((start, colour), radius) in starts.into_iter().zip([8, 6, 4]) {
+        if let Some(sample) =
+            start.and_then(|time| terminal.iter().find(|sample| sample.time_dcs >= time))
+        {
+            chart.draw_series(std::iter::once(Circle::new(
+                point(sample),
+                radius,
+                colour.filled(),
+            )))?;
+        }
+    }
+    chart.draw_series(std::iter::once(Text::new(
+        "7.5",
+        (0.0, 0.0),
+        text_style().pos(plotters::style::text_anchor::Pos::new(
+            plotters::style::text_anchor::HPos::Left,
+            plotters::style::text_anchor::VPos::Bottom,
+        )),
+    )))?;
+    if let Some(contact) = contact {
+        chart.draw_series(std::iter::once(Circle::new(
+            contact,
+            6,
+            WHITE.stroke_width(2),
+        )))?;
+    }
+
+    // Legend, one row between the text lines and the plot.
+    let legend = [
+        ("approach / other", THEME_FG, 150),
+        ("hover abeam", THEME_PHASE_HOVER, 125),
+        ("cross", THEME_GUIDE_YELLOW, 80),
+        ("vertical descent", THEME_GUIDE_GREEN, 150),
+        ("contact", WHITE, 95),
+        ("deck centreline and edges", THEME_GUIDE_GRAY, 0),
+    ];
+    let legend_y = 36 + 28 * 4 + 8;
+    let mut legend_x = VSTOL_PHASES_MARGIN_PX as i32;
+    for (label, colour, width) in legend {
+        area.draw(&PathElement::new(
+            vec![(legend_x, legend_y + 9), (legend_x + 24, legend_y + 9)],
+            colour.stroke_width(3),
+        ))?;
+        area.draw_text(
+            label,
+            &TextStyle::from(("sans-serif", 16).into_font()).color(&THEME_FG),
+            (legend_x + 32, legend_y),
+        )?;
+        legend_x += 32 + width;
+    }
     Ok(())
 }
 
