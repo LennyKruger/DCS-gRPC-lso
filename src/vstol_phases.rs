@@ -206,7 +206,7 @@ impl Default for VstolPhaseCriteria {
             holding_max_relative_speed_mps: 10.0,
             holding_speed_window_s: 1.0,
             holding_max_height_m: 60.0,
-            holding_max_distance_m: 300.0,
+            holding_max_distance_m: 600.0,
             contact_window_s: 0.5,
         }
     }
@@ -1721,19 +1721,22 @@ mod tests {
     #[test]
     fn a_slow_aircraft_near_the_deck_is_holding_however_far_from_the_spot() {
         // The AI in a crosswind: 15 m above the deck, 141 m forward and 73 m to port of the
-        // spot, drifting at 3 m/s (21 December 2026).
+        // spot, drifting at 3 m/s, then out to about 420 m from the spot 7 m above the deck at
+        // 1.5 m/s before coming back to land (21 December 2026).
         let drifting = Flight::from(141.0, -73.0, 15.0).leg(3.0, 1.0, -2.8, -0.2);
         let now = drifting.time;
         assert!(holding(&drifting).holding_near_the_deck(now));
+        let wandering = Flight::from(197.0, -371.0, 7.0).leg(3.0, 0.0, -1.5, 0.0);
+        assert!(holding(&wandering).holding_near_the_deck(wandering.time));
         // Sitting on the deck far forward.
         let parked = Flight::from(141.0, -12.0, 0.0).leg(3.0, 0.0, 0.0, 0.0);
         assert!(holding(&parked).holding_near_the_deck(parked.time));
-        // Leaving: faster than 10 m/s, higher than 60 m, or farther than 300 m.
+        // Leaving: faster than 10 m/s, higher than 60 m, or farther than 600 m.
         let fast = Flight::from(141.0, -73.0, 15.0).leg(3.0, 12.0, 0.0, 0.0);
         assert!(!holding(&fast).holding_near_the_deck(fast.time));
         let high = Flight::from(141.0, -73.0, 61.0).leg(3.0, 0.0, 0.0, 0.0);
         assert!(!holding(&high).holding_near_the_deck(high.time));
-        let far = Flight::from(301.0, 0.0, 15.0).leg(3.0, 0.0, 0.0, 0.0);
+        let far = Flight::from(601.0, 0.0, 15.0).leg(3.0, 0.0, 0.0, 0.0);
         assert!(!holding(&far).holding_near_the_deck(far.time));
         // No recent sample, or none yet.
         assert!(!holding(&drifting).holding_near_the_deck(now + 0.5));

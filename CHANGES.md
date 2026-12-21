@@ -178,7 +178,7 @@ since the `0.2.0` tag are listed under Unreleased.
   point regrowing by more than 150 m) took a slow hover for a go-around. All four AI passes on the
   crosswind Tarawa of 21 December 2026 were lost that way (hover 15 m above the deck, 141 m
   forward and 73 m to port of the spot, 2 to 3.5 m/s). The rule is now held back while the
-  aircraft stays within 10 m/s of the ship, 60 m above the deck and 300 m of the spot, speed
+  aircraft stays within 10 m/s of the ship, 60 m above the deck and 600 m of the spot, speed
   measured from the latest positions so it also works in replay (`holding_near_the_deck`,
   `src/vstol_phases.rs`; `src/track.rs`). This also keeps a V/STOL aircraft landed far from the
   spot from reading as a touch-and-go. New `criteria` `holding_*`.

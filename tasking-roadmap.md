@@ -437,16 +437,20 @@ notation ne s'en tire. Le corpus étant sous `.ignore/`, il entre désormais dan
   Le contact est désormais daté à l'arrivée sur le pont, que le toucher vienne du repli ou d'un
   événement reçu pendant la chute (`vstol_phases` seulement dans ce dernier cas, où
   `touchdown_time_dcs` reste l'heure de l'événement). Rejoué sur les ACMI des deux captures, les
-  huit posés du navire A sont datés 6 à 10 s avant la remise sur le pont. Reste à rejouer la
-  mission en direct ; un pilote humain ne devrait pas traverser le pont.
-- **Clôture en remise de gaz pendant un stationnaire en avant — corrigé, non revalidé en
+  huit posés du navire A sont datés 6 à 10 s avant la remise sur le pont ; en direct au troisième
+  essai (`captures/20261221-162649/`, commit `1589ddf`), les cinq posés du navire A le sont aussi,
+  deux sans événement (8 s avant la remise sur le pont) et trois avec un événement reçu sous le
+  pont (3 à 5 s avant lui). Un pilote humain ne devrait pas traverser le pont.
+- **Clôture en remise de gaz pendant un stationnaire loin du spot — corrigé, non revalidé en
   direct.** Avec le vent par le travers, l'IA, nez au vent (jusqu'à 57° de cap relatif), dérive
   vers l'avant et à bâbord à ~15 m au-dessus du pont, à 2-3,5 m/s ; à plus de 150 m du point de
   toucher, la track se fermait en `WO?` avant le posé (quatre passes sur quatre au second essai).
   La règle de départ est désormais suspendue tant que l'avion reste lent, bas et près du spot
-  (voir AGENTS.md, « Maintien près du pont V/STOL »). Le rejeu ne peut pas le montrer : les ACMI
-  des passes B s'arrêtent à l'ancienne clôture. Reste à rejouer la mission en direct, puis à
-  confronter les seuils (10 m/s, 60 m, 300 m) à un pilote humain.
+  (voir AGENTS.md, « Maintien près du pont V/STOL »). Au troisième essai, avec une limite de
+  300 m, les quatre passes B ont tenu au-delà de 150 m puis ont été fermées au passage des 300 m :
+  le Tacview du serveur montre l'IA dériver jusqu'à environ 420 m du spot, 7 m au-dessus du pont
+  et 1,5 m/s, avant de revenir se poser. La limite vaut désormais 600 m ; reste à rejouer la
+  mission en direct, puis à confronter les seuils (10 m/s, 60 m, 600 m) à un pilote humain.
 - **Nouvel enregistrement d'un avion arrêté sur le pont.** Un AV-8B arrêté à l'avant du pont est
   à plus de 200 m du spot 7.5 : le détecteur ne l'exclut plus et ouvre une tentative fantôme.
 - **Phases ancrées sur le spot 7.5.** L'IA arrive tout droit sur une ligne 27 à 37 m à bâbord du

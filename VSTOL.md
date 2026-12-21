@@ -54,7 +54,7 @@ the deck (`vstol_phases.deck_fall_through`). It gets the same admission, spot re
 as an event, and the recording stops 10 s after the start of the rest.
 
 A hovering aircraft is not leaving the ship: while it stays within 10 m/s of the ship, 60 m above
-the deck and 300 m of the spot, a distance to the spot that has grown by more than 150 m does not
+the deck and 600 m of the spot, a distance to the spot that has grown by more than 150 m does not
 close the pass as a waveoff, nor turn a landing into a touch-and-go. These thresholds are `PROJECT-DERIVED`, set on AI
 landings, and not yet flown by a human pilot.
 
