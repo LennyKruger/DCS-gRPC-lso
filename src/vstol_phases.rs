@@ -167,13 +167,15 @@ pub struct VstolPhaseCriteria {
     pub settled_min_duration_s: f64,
     pub deck_max_lateral_from_centerline_m: f64,
     /// Before any outcome, an aircraft still holding near the deck is not leaving, however far
-    /// from the spot it has drifted: horizontal speed relative to the ship, measured from the
-    /// positions over `holding_speed_window_s`, at or below this...
+    /// from the spot it has drifted: no higher than `holding_max_height_m` above the deck, no
+    /// farther than `holding_max_distance_m` from the spot horizontally, and either slow
+    /// (horizontal speed relative to the ship, measured from the positions over
+    /// `holding_speed_window_s`, at or below `holding_max_relative_speed_mps`) or getting closer
+    /// to the spot over that window, at any speed: an AI AV-8B came back from 365 m to port
+    /// of the ship at 59 m/s, reached in one sample, to land (21 December 2026).
     pub holding_max_relative_speed_mps: f64,
     pub holding_speed_window_s: f64,
-    /// ...no higher than this above the deck...
     pub holding_max_height_m: f64,
-    /// ...and no farther than this from the spot, horizontally.
     pub holding_max_distance_m: f64,
     /// The contact readings come from the fastest-sinking sample of this last stretch.
     pub contact_window_s: f64,
@@ -648,7 +650,8 @@ impl VstolRecorder {
 
     /// Whether the aircraft, at `time_dcs`, is still holding near the deck (see
     /// `VstolPhaseCriteria::holding_max_relative_speed_mps`): a V/STOL aircraft hovering or
-    /// drifting slowly beside or over the ship, or sitting on its deck, is not leaving it. The
+    /// drifting slowly beside or over the ship, coming back towards the spot, or sitting on its
+    /// deck, is not leaving it. The
     /// speed comes from the latest positions, kept after the touchdown too, so it also works
     /// without velocities. `false` before groove entry, without a recent sample or without a
     /// measurable speed, which leaves the departure rule as it is.
@@ -672,10 +675,12 @@ impl VstolRecorder {
         let speed_mps = (newest.forward_of_spot_m - earlier.forward_of_spot_m)
             .hypot(newest.starboard_of_spot_m - earlier.starboard_of_spot_m)
             / elapsed_s;
-        speed_mps <= criteria.holding_max_relative_speed_mps
+        let distance_m =
+            |sample: &VstolSample| sample.forward_of_spot_m.hypot(sample.starboard_of_spot_m);
+        let getting_closer = distance_m(newest) < distance_m(earlier);
+        (speed_mps <= criteria.holding_max_relative_speed_mps || getting_closer)
             && newest.height_above_deck_m <= criteria.holding_max_height_m
-            && newest.forward_of_spot_m.hypot(newest.starboard_of_spot_m)
-                <= criteria.holding_max_distance_m
+            && distance_m(newest) <= criteria.holding_max_distance_m
     }
 
     /// Whether the source has delivered an aircraft velocity yet: an ACMI replay never does.
@@ -1731,9 +1736,17 @@ mod tests {
         // Sitting on the deck far forward.
         let parked = Flight::from(141.0, -12.0, 0.0).leg(3.0, 0.0, 0.0, 0.0);
         assert!(holding(&parked).holding_near_the_deck(parked.time));
-        // Leaving: faster than 10 m/s, higher than 60 m, or farther than 600 m.
+        // Coming back at 59 m/s, reached in one sample, from 365 m to port of the ship.
+        let returning = Flight::from(197.0, -368.0, 5.0)
+            .leg(2.0, 0.0, -1.4, 0.0)
+            .leg(0.2, 0.0, 59.0, 0.0);
+        assert!(holding(&returning).holding_near_the_deck(returning.time));
+        // Leaving: faster than 10 m/s away from the spot, higher than 60 m, or farther than
+        // 600 m.
         let fast = Flight::from(141.0, -73.0, 15.0).leg(3.0, 12.0, 0.0, 0.0);
         assert!(!holding(&fast).holding_near_the_deck(fast.time));
+        let closer_but_high = Flight::from(141.0, -73.0, 61.0).leg(3.0, -12.0, 0.0, 0.0);
+        assert!(!holding(&closer_but_high).holding_near_the_deck(closer_but_high.time));
         let high = Flight::from(141.0, -73.0, 61.0).leg(3.0, 0.0, 0.0, 0.0);
         assert!(!holding(&high).holding_near_the_deck(high.time));
         let far = Flight::from(601.0, 0.0, 15.0).leg(3.0, 0.0, 0.0, 0.0);

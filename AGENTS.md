@@ -131,9 +131,14 @@ Branche `dev`, 21 décembre 2026 :
   spot D à 120-153 m), tous datés à l'arrivée sur le pont (deux par le repli, 8 s avant la remise
   sur le pont ; trois par événement, 3 à 5 s avant lui, `before_contact` à 1,5-1,7 m/s) ; les
   quatre passes du navire B ne sont plus fermées à 150 m mais au passage des 300 m, l'IA dérivant
-  jusqu'à environ 420 m du spot avant de revenir se poser. La limite courante de 600 m n'a pas été
-  exercée en direct. `grade-ab .ignore` reste identique (il relit les JSON). Comportement de l'IA
-  DCS : aucun pilote humain n'a exercé ces règles ;
+  jusqu'à environ 420 m du spot avant de revenir se poser ; `20261221-174035`, binaire du commit
+  `d13532e` (600 m, sans le rapprochement), un événement sur huit posés : les cinq posés du navire
+  A sont lus et datés à l'arrivée sur le pont (quatre par le repli, un par événement), les trois
+  passes B qui se sont posées sont fermées en `WO?` au moment où l'IA revient d'un bond vers le
+  pont (59 m/s relatifs en un échantillon, depuis environ 365 m à bâbord). Le binaire courant
+  (rapprochement compris) n'a pas été exercé en direct ; appliquée aux séries JSON des six passes
+  B des deux derniers essais, sa règle ne les ferme jamais. `grade-ab .ignore` reste identique
+  (il relit les JSON). Comportement de l'IA DCS : aucun pilote humain n'a exercé ces règles ;
 - position brute du porte-avions (`datums[].raw_carrier_position`, 218 rapports locaux) : elle
   avance sans palier entre deux échantillons. La position lissée (`filtered_carrier_position`)
   retarde de 1,5 à 3,6 m en source bufferisée et de 5 à 20 m en unary (médianes par rapport).
@@ -888,16 +893,18 @@ track, elle s'arrête 10 s après le début du repos (`VSTOL_SETTLED_POST_CONTAC
 Maintien près du pont V/STOL (`VstolRecorder::holding_near_the_deck`,
 `Track::vstol_holding_near_the_deck`) : la règle de départ commune (distance au point de toucher
 qui regrossit de plus de 150 m, voir « Déclencheur commun touch-and-go/Bolter ») ne s'applique pas
-tant que l'avion, après l'entrée en groove, reste à 10 m/s au plus par rapport au navire (vitesse
-tirée des positions sur 1 s, donc aussi en rejeu), à 60 m au plus au-dessus du pont et à 600 m au
-plus du spot. Elle vaut avant toute issue (pas de `WO?` pour un stationnaire qui dérive), après
+tant que l'avion, après l'entrée en groove, reste à 60 m au plus au-dessus du pont et à 600 m au
+plus du spot, et soit lent (10 m/s au plus par rapport au navire), soit en train de se rapprocher
+du spot, à n'importe quelle vitesse ; vitesse et rapprochement sont tirés des positions sur 1 s,
+donc aussi en rejeu. Elle vaut avant toute issue (pas de `WO?` pour un stationnaire qui dérive), après
 un appel waveoff DCS et après un toucher (pas de touch-and-go pour un avion posé loin du spot).
 Les dernières positions (3 s) sont gardées après le toucher pour ce seul usage. Sans échantillon
 récent ni vitesse mesurable, la règle de départ s'applique comme avant. Seuils `PROJECT-DERIVED`,
 réglés sur l'IA : stationnaire à 15 m au-dessus du pont, 141 m en avant et 73 m à bâbord du spot,
-2 à 3,5 m/s, puis dérive jusqu'à environ 420 m du spot à 7 m au-dessus du pont et 1,5 m/s avant
-de revenir se poser (Tacview serveur du troisième essai) ; un avion qui reste indéfiniment près du
-pont prolonge la passe.
+2 à 3,5 m/s, puis dérive jusqu'à environ 420 m du spot à 7 m au-dessus du pont et 1,5 m/s, puis
+revient vers le pont à 59 m/s atteints en un seul échantillon, se met en stationnaire au-dessus
+du pont et se pose (Tacview serveur des troisième et quatrième essais) ; un avion qui reste
+indéfiniment près du pont prolonge la passe.
 Positions seules, aucun RPC ajouté ; CATOBAR n'a pas de toucher de repli. La bande, plutôt qu'une
 vitesse entre deux échantillons, absorbe les marches de 2 à 14 cm de la hauteur d'un avion posé
 dans les positions DCS. Seuils `PROJECT-DERIVED`, réglés sur la capture IA du 21 décembre 2026,

@@ -417,8 +417,9 @@ l'étape 3, le programme détermine l'issue :
   remis.
 
   Un Harrier peut aussi rester en stationnaire en glissant lentement avec le vent, parfois loin
-  du point de posé prévu. Tant qu'il reste lent, bas et près du navire, le programme ne le compte
-  pas comme une remise de gaz : il attend le posé.
+  du point de posé prévu, puis revenir vite vers le pont. Tant qu'il reste bas et près du navire,
+  et qu'il est lent ou qu'il se rapproche du point de posé, le programme ne le compte pas comme une
+  remise de gaz : il attend le posé.
 - **Bolter** : le train a touché le pont mais l'avion a continué et a redécollé sans s'arrêter
   (aucun brin accroché).
 - **Touch-and-go** : comme un bolter en apparence, mais la crosse était en position "up" par

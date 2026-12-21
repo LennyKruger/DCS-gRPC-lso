@@ -177,9 +177,10 @@ since the `0.2.0` tag are listed under Unreleased.
   (`WO?`) before it landed: the departure rule shared with CATOBAR (distance to the touchdown
   point regrowing by more than 150 m) took a slow hover for a go-around. All four AI passes on the
   crosswind Tarawa of 21 December 2026 were lost that way (hover 15 m above the deck, 141 m
-  forward and 73 m to port of the spot, 2 to 3.5 m/s). The rule is now held back while the
-  aircraft stays within 10 m/s of the ship, 60 m above the deck and 600 m of the spot, speed
-  measured from the latest positions so it also works in replay (`holding_near_the_deck`,
+  forward and 73 m to port of the spot, 2 to 3.5 m/s; later out to 420 m, then back at 59 m/s
+  reached in one sample). The rule is now held back while the aircraft stays within 60 m above
+  the deck and 600 m of the spot and is either within 10 m/s of the ship or getting closer to
+  the spot, both measured from the latest positions so it also works in replay (`holding_near_the_deck`,
   `src/vstol_phases.rs`; `src/track.rs`). This also keeps a V/STOL aircraft landed far from the
   spot from reading as a touch-and-go. New `criteria` `holding_*`.
 - An AI AV-8B that reached the deck fell 44 to 53 m through it and was put back on it 6 to 10 s

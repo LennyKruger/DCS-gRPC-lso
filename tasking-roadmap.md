@@ -449,8 +449,11 @@ notation ne s'en tire. Le corpus étant sous `.ignore/`, il entre désormais dan
   (voir AGENTS.md, « Maintien près du pont V/STOL »). Au troisième essai, avec une limite de
   300 m, les quatre passes B ont tenu au-delà de 150 m puis ont été fermées au passage des 300 m :
   le Tacview du serveur montre l'IA dériver jusqu'à environ 420 m du spot, 7 m au-dessus du pont
-  et 1,5 m/s, avant de revenir se poser. La limite vaut désormais 600 m ; reste à rejouer la
-  mission en direct, puis à confronter les seuils (10 m/s, 60 m, 600 m) à un pilote humain.
+  et 1,5 m/s, avant de revenir se poser. Au quatrième essai, avec 600 m, les trois passes B qui se
+  sont posées ont été fermées quand l'IA est revenue d'un bond vers le pont (59 m/s relatifs en
+  un échantillon depuis environ 365 m à bâbord). Un avion bas et proche qui se rapproche du spot
+  n'est désormais plus lu comme partant, quelle que soit sa vitesse ; reste à rejouer la mission
+  en direct, puis à confronter les seuils (10 m/s, 60 m, 600 m) à un pilote humain.
 - **Nouvel enregistrement d'un avion arrêté sur le pont.** Un AV-8B arrêté à l'avant du pont est
   à plus de 200 m du spot 7.5 : le détecteur ne l'exclut plus et ouvre une tentative fantôme.
 - **Phases ancrées sur le spot 7.5.** L'IA arrive tout droit sur une ligne 27 à 37 m à bâbord du
