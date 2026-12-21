@@ -76,7 +76,7 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 Branche `dev`, 20 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **471 réussis, 0 échec, 1 ignoré** (468 tests du
+- `cargo test --locked --no-fail-fast` : **492 réussis, 0 échec, 1 ignoré** (489 tests du
   binaire + 3 tests de provenance) ;
 - `cargo fmt --check` et `cargo clippy --locked --all-targets -- -D warnings` propres ;
 - `lso.exe --config <essai> grade-ab .ignore` avec `benefit_of_doubt_at_touchdown = false` : sur
@@ -106,8 +106,15 @@ Branche `dev`, 20 décembre 2026 :
   voler dans `Track` une passe Case 1 AV-8B/Tarawa complète, du vent arrière au posé vertical, sur
   un navire en route : passe de référence (roll-out à 0,75 NM, groove à 350 ft) posée sur le spot,
   trois portes valides, `OK` et 5,0 points ; même lecture quels que soient le cap et la vitesse du
-  navire ; second `Land` refusé ; bonus de spot A/B/C/D appliqué de bout en bout. C'est une
-  simulation géométrique : elle ne prouve rien du comportement de DCS.
+  navire ; second `Land` refusé ; bonus de spot A/B/C/D appliqué de bout en bout. Elle montre
+  aussi les phases de `vstol_phases` avec les valeurs volées, des variantes (stationnaire 30 ft
+  trop haut ou errant, dérive pendant la translation, posé dur, nez décalé) lues comme telles sans
+  que la note bouge, la même lecture quels que soient le cap et la vitesse du navire, et un
+  événement de toucher livré avant les derniers échantillons ou 0,6 s après le contact. C'est une
+  simulation géométrique : elle ne prouve rien du comportement de DCS ;
+- position brute du porte-avions (`datums[].raw_carrier_position`, 218 rapports locaux) : elle
+  avance sans palier entre deux échantillons. La position lissée (`filtered_carrier_position`)
+  retarde de 1,5 à 3,6 m en source bufferisée et de 5 à 20 m en unary (médianes par rapport).
 
 Le corpus humain `.ignore/tests-20260908-1-humans`, capturé avec le binaire propre au commit
 `42ebdecd499526ef9cbc42d7e7d139d37c388bd4` et les traces `-vv`, contient 28 rapports F-14B(U) de
@@ -325,6 +332,9 @@ Frontières implémentées (fichiers vérifiés présents) :
   reset après coupure — voir "Contrat de télémétrie" plus bas pour les seuils exacts.
 - [src/grading.rs](src/grading.rs) : score projet CATOBAR et modèle V/STOL expérimental — voir
   "Gates, outcomes et câble" plus bas.
+- [src/vstol_phases.rs](src/vstol_phases.rs) : série V/STOL continue dans le repère du navire,
+  détecteur de phases pur et mesures par phase, diagnostiques seulement — voir "Phases V/STOL"
+  dans "Gates, outcomes et câble".
 - [src/db.rs](src/db.rs) : migrations additives et persistance privée idempotente — voir
   "Persistance et atomicité" plus bas.
 - [src/metrics.rs](src/metrics.rs) : instrumentation RPC/stream/queue/IO/rendu — voir
@@ -846,7 +856,40 @@ supposé en demi-cercle dans le repère du navire, décélération constante dan
   référence est la droite à 3° vers 120 ft, qui passe à 359 ft à cette distance.
 - L'entrée en groove (boîte, plafond 300 ft) se fait vers 0,56 NM, après la porte 3/4 NM.
 - `touchdown_horizontal_speed_mps` est une vitesse dans le repère monde : un posé vertical sur un
-  navire à 15 kt porte 7,7 m/s.
+  navire à 15 kt porte 7,7 m/s. La vitesse relative au navire est dans
+  `vstol_phases.touchdown.relative_horizontal_speed_mps`.
+
+Phases V/STOL ([src/vstol_phases.rs](src/vstol_phases.rs), bloc JSON `vstol_phases`, absent en
+CATOBAR) : **diagnostic, lu par aucune règle de notation**, absent du PNG, de Discord et de SQLite.
+
+- Série (`VstolRecorder`, appelé par `Track::next_sample`) : de l'entrée en groove au toucher, y
+  compris stationnaire, translation, descente et après un `GRADE:WO`. Repère des axes du pont,
+  origine au spot 7.5 ; la position est celle de la référence que `landed()` compare au spot
+  (`AV8B.landing_reference`, avec son décalage latéral), calculée sur la position **brute** du
+  navire. `height_above_deck_m` est la hauteur du plan de contact au sol (zéro sur le pont),
+  `altitude_msl_m` celle de l'origine de l'avion. `relative_velocity` est la différence des deux
+  vitesses fournies par DCS ; la rotation du navire n'en est pas retirée. `trajectory_deviations`
+  est inchangée.
+- Ni position interpolée ni RPC ajouté : échantillons invalides ou extrapolés (skew > 100 ms)
+  écartés et comptés. L'heure de capture décide, pas l'ordre d'arrivée : un échantillon capturé
+  avant le toucher mais livré après l'événement est gardé. Vitesse non fournie (rejeu ACMI) :
+  absente (`relative_velocity_status`), jamais zéro, et les phases qui en dépendent sont absentes.
+- `detect_phases`, après coup et par seuils sérialisés dans `criteria`, tous `PROJECT-DERIVED` et
+  réglés sur la seule simulation : `approach` jusqu'à la phase suivante ; `hover_abeam`, vitesse
+  relative ≤ 2 m/s pendant ≥ 2 s à ±30 m du travers et 10 à 60 m à bâbord du spot, depuis
+  l'échantillon le plus lent de l'arrivée jusqu'à la translation ; `cross`, mouvement vers tribord
+  > 0,5 m/s qui franchit 10 m à bâbord du spot, borné par des pauses ≥ 1 s ou par le début de la
+  descente ; `vertical_descent`, à moins de 10 m du point de toucher et ≤ 5 m/s, depuis le début de
+  l'enfoncement jusqu'au contact ; `touchdown`. Le contact est le premier échantillon posé (≤ 1 m,
+  ≤ 0,3 m/s verticalement) tenu jusqu'à l'événement, sinon l'événement ; `before_contact` donne le
+  taux de descente, la dérive le long et en travers de la tramline et le cap relatif de
+  l'échantillon le plus rapide en descente des 0,5 s précédentes.
+- Une phase indéterminable, ou contenant un trou de capture > 1 s, est absente et nommée dans
+  `absent_phases` avec sa raison. Une translation autorisée avant l'arrêt par le travers n'a pas de
+  `hover_abeam` ; un posé roulé n'a que `approach` et `touchdown`.
+- `manual_references` porte les 120 ft par le travers et les 50 ft au-dessus du pont de NAVAIR
+  00-80T-111 §6.3, pour affichage : ils ne classent rien. Une translation à 120 ft MSL met le plan
+  de contact à 48,3 ft du pont.
 
 Référence de toucher AV-8B (`AV8B.landing_reference`, `src/data.rs`) : `(3,43 ; -1,896 ; 0)` dans
 le repère avion commun (x tribord, y haut, z avant, celui des crosses CATOBAR), soit 3,43 m à
@@ -1227,7 +1270,8 @@ Capacités des buffers bornés en mémoire (`src/track.rs`, `src/tasks/event_hub
 valides séquence/tick/temps utilisées pour la couverture, 72 000
 échantillons chacun (`MAX_TRACK_SAMPLES`), `trajectory_deviations` 4 000 (`MAX_TRAJECTORY_SAMPLES`),
 preuves d'événements 256 (`MAX_EVENT_EVIDENCE`), timeline d'observations source invalides 512,
-observations de hook 2 048 (`MAX_HOOK_EVIDENCE`, ~8,5 min à 4 Hz) ; file du superviseur 16
+observations de hook 2 048 (`MAX_HOOK_EVIDENCE`, ~8,5 min à 4 Hz), série `vstol_phases` 12 000
+(`MAX_VSTOL_SAMPLES`, 10 min à 20 Hz, les plus anciens évincés et comptés) ; file du superviseur 16
 (`queue_high_watermark`, voir "Observabilité runtime") ; journal événementiel de session 512. Les
 timelines hook/source-invalide sont des
 rings/diagnostics explicites avec booléen et compteur de troncature ; le hook évince le plus ancien
@@ -1320,6 +1364,10 @@ JSON porte `schema_version: 9`, évolution additive : aucun champ n'est supprim�
   valoir `hook_transient_arrest_without_dcs_wire` ou `kinematic_arrest_without_wire`.
 - `pattern_rendering` : nombre de branches de circuit, index primaire compté à partir de zéro, motif
   de sélection et nombre de branches atténuées ; décrit le rendu, jamais le grading.
+- `vstol_phases` (V/STOL seulement) : `verdict_effect`, `criteria`, `manual_references`,
+  `relative_velocity_status`, les cinq phases présentes, `absent_phases`, puis `series` et ses
+  compteurs (`series_truncated_samples`, `series_skipped_*`, `series_max_skew_ms`) ; environ 0,5 Mo
+  pour une minute de série à 20 Hz.
 
 Voir "Gates, outcomes et câble" et "Contrat de
 télémétrie" ci-dessus.

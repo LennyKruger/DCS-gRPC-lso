@@ -182,6 +182,11 @@ struct RecoveryReport<'a> {
     events: &'a [crate::track::EventEvidence],
     spot_zone: &'a crate::track::SpotZoneObservation,
     touchdown_horizontal_speed_mps: Option<f64>,
+    /// Ship-relative V/STOL series from groove entry to touchdown, the phases found in it and
+    /// their measurements (`crate::vstol_phases`). Diagnostic only: no grading rule reads it.
+    /// Absent for an arrested recovery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vstol_phases: Option<&'a crate::vstol_phases::VstolPhaseReport>,
     hook_observation: &'a crate::track::HookObservation,
     event_correlation: &'a super::event_correlator::EventCorrelationSummary,
 }
@@ -1872,6 +1877,7 @@ pub async fn record_recovery(
         events: &track.events,
         spot_zone: &track.spot_zone,
         touchdown_horizontal_speed_mps: track.touchdown_horizontal_speed_mps,
+        vstol_phases: track.vstol_phases.as_ref(),
         hook_observation: &track.hook_observation,
         event_correlation: &event_correlation,
     };

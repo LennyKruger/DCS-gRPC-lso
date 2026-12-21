@@ -1,0 +1,1342 @@
+//! Continuous V/STOL recording in the ship's frame, from groove entry to touchdown, with a
+//! phase detector and per-phase measurements.
+//!
+//! Diagnostic only: no grading rule reads anything from this module. It exists to measure what
+//! happens after the last distance gate (deceleration, hover abeam, cross, vertical landing)
+//! before any of it is graded.
+//!
+//! Frame: the ship's deck axes, origin at the calibrated landing spot. The horizontal position
+//! is the one of the aircraft reference that `Track::landed` already measures against the spot
+//! (`AirplaneInfo::landing_reference`), so the last position agrees with `spot_distance_m` and
+//! carries the same calibration. Everything comes from the raw ship position: the smoothed one
+//! used for the approach geometry lags it by several metres on a moving ship.
+//!
+//! Every threshold is `PROJECT-DERIVED`, chosen on a simulated pass only
+//! (`crate::vstol_simulation`) and serialised with the result. They locate phases; none of them
+//! says whether a pass is good.
+
+use std::collections::VecDeque;
+
+use serde::Serialize;
+use ultraviolet::DVec3;
+
+use crate::data::{AirplaneInfo, CarrierInfo, CarrierRecovery};
+use crate::telemetry::{AlignmentMethod, TelemetrySample};
+use crate::transform::Transform;
+use crate::utils::m_to_ft;
+
+/// Upper bound on the recorded series: ten minutes at 20 Hz. The oldest samples are evicted
+/// first, because the hover and the landing are at the end.
+const MAX_VSTOL_SAMPLES: usize = 12_000;
+/// Ship displacement beyond which a ship velocity of exactly zero means "not delivered".
+const SHIP_MOVED_M: f64 = 5.0;
+/// Height of the level cross above the deck in NAVAIR 00-80T-111 section 6.3.
+const MANUAL_CROSS_HEIGHT_ABOVE_DECK_FT: f64 = 50.0;
+
+/// Aircraft velocity minus ship velocity, along the deck axes. The deck landing line (tramline)
+/// runs fore and aft, so `forward_mps` is along it and `starboard_mps` across it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct DeckVelocity {
+    pub forward_mps: f64,
+    pub starboard_mps: f64,
+    /// Positive when climbing relative to the deck.
+    pub up_mps: f64,
+}
+
+impl DeckVelocity {
+    fn horizontal_mps(self) -> f64 {
+        self.forward_mps.hypot(self.starboard_mps)
+    }
+}
+
+/// One observed aircraft/ship pair in the ship's frame. Nothing here is interpolated.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct VstolSample {
+    pub time_dcs: f64,
+    /// Altitude of the aircraft origin above the water, as DCS reports it.
+    pub altitude_msl_m: f64,
+    /// Height of the aircraft's ground-contact plane above the calibrated spot: zero on deck.
+    pub height_above_deck_m: f64,
+    /// Negative astern of the spot.
+    pub forward_of_spot_m: f64,
+    /// Negative to port of the spot.
+    pub starboard_of_spot_m: f64,
+    /// Absent when the source delivered no velocity (`relative_velocity_status`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relative_velocity: Option<DeckVelocity>,
+    /// Aircraft heading minus ship heading, -180 to 180, positive nose to starboard.
+    pub relative_heading_deg: f64,
+}
+
+impl VstolSample {
+    fn observe(
+        carrier: &Transform,
+        plane: &Transform,
+        plane_info: &AirplaneInfo,
+        landing_point: DVec3,
+    ) -> Self {
+        let to_deck = carrier.rotation.reversed();
+        let reference = plane.position + plane_info.landing_reference.rotated_by(plane.rotation);
+        let from_spot = (reference - carrier.position).rotated_by(to_deck) - landing_point;
+        let velocity = (plane.velocity - carrier.velocity).rotated_by(to_deck);
+        Self {
+            time_dcs: plane.time,
+            altitude_msl_m: plane.alt,
+            height_above_deck_m: from_spot.y,
+            forward_of_spot_m: from_spot.z,
+            starboard_of_spot_m: from_spot.x,
+            relative_velocity: Some(DeckVelocity {
+                forward_mps: velocity.z,
+                starboard_mps: velocity.x,
+                up_mps: velocity.y,
+            }),
+            relative_heading_deg: (plane.heading - carrier.heading + 180.0).rem_euclid(360.0)
+                - 180.0,
+        }
+    }
+
+    fn horizontal_mps(&self) -> Option<f64> {
+        self.relative_velocity.map(DeckVelocity::horizontal_mps)
+    }
+
+    fn sink_rate_mps(&self) -> Option<f64> {
+        self.relative_velocity.map(|velocity| -velocity.up_mps)
+    }
+}
+
+/// Detection thresholds, all `PROJECT-DERIVED`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct VstolPhaseCriteria {
+    pub source: &'static str,
+    /// A capture gap longer than this breaks a sustained condition.
+    pub max_sustained_gap_s: f64,
+    /// A phase containing a longer capture gap is not reported.
+    pub max_phase_gap_s: f64,
+    /// "Abeam the spot" is within this distance fore and aft of it...
+    pub abeam_max_fore_aft_m: f64,
+    /// ...and between these two distances to port of it.
+    pub abeam_min_port_m: f64,
+    pub abeam_max_port_m: f64,
+    /// The hover is recognised by a horizontal speed relative to the ship at or below this...
+    pub hover_max_relative_speed_mps: f64,
+    /// ...held this long. It starts at the slowest sample of that first stretch.
+    pub hover_min_duration_s: f64,
+    /// The cross is the movement to starboard faster than this that carries the aircraft
+    /// through `abeam_min_port_m`.
+    pub cross_min_starboard_speed_mps: f64,
+    /// Slower for this long ends the cross, or separates it from the hover before it.
+    pub cross_pause_min_duration_s: f64,
+    /// The vertical descent is flown within this distance of the touchdown point...
+    pub descent_max_distance_m: f64,
+    /// ...at or below this horizontal speed relative to the ship...
+    pub descent_max_relative_speed_mps: f64,
+    /// ...from at least this height above the deck.
+    pub descent_min_height_m: f64,
+    /// It has begun once the aircraft is this far below the highest point flown there. Its
+    /// start is the last earlier sample sinking no faster than `descent_min_sink_rate_mps`.
+    pub descent_height_drop_m: f64,
+    pub descent_min_sink_rate_mps: f64,
+    /// On deck before the touchdown event: at or below this height...
+    pub settled_max_height_m: f64,
+    /// ...with no more vertical speed than this, until the event.
+    pub settled_max_vertical_speed_mps: f64,
+    /// The contact readings come from the fastest-sinking sample of this last stretch.
+    pub contact_window_s: f64,
+}
+
+impl Default for VstolPhaseCriteria {
+    fn default() -> Self {
+        Self {
+            source: "PROJECT-DERIVED",
+            max_sustained_gap_s: 0.3,
+            max_phase_gap_s: 1.0,
+            abeam_max_fore_aft_m: 30.0,
+            abeam_min_port_m: 10.0,
+            abeam_max_port_m: 60.0,
+            hover_max_relative_speed_mps: 2.0,
+            hover_min_duration_s: 2.0,
+            cross_min_starboard_speed_mps: 0.5,
+            cross_pause_min_duration_s: 1.0,
+            descent_max_distance_m: 10.0,
+            descent_max_relative_speed_mps: 5.0,
+            descent_min_height_m: 3.0,
+            descent_height_drop_m: 1.0,
+            descent_min_sink_rate_mps: 0.3,
+            settled_max_height_m: 1.0,
+            settled_max_vertical_speed_mps: 0.3,
+            contact_window_s: 0.5,
+        }
+    }
+}
+
+/// Heights of NAVAIR 00-80T-111 section 6.3, carried beside the measurements for display only.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct VstolManualReferences {
+    pub source: &'static str,
+    pub usage: &'static str,
+    pub hover_altitude_msl_ft: f64,
+    pub cross_height_above_deck_ft: f64,
+}
+
+/// Mean, lowest and highest value over the samples of a phase.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ValueRange {
+    pub mean: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+impl ValueRange {
+    fn of(values: impl Iterator<Item = f64> + Clone) -> Self {
+        Self {
+            mean: values.clone().sum::<f64>() / values.clone().count().max(1) as f64,
+            min: values.clone().fold(f64::INFINITY, f64::min),
+            max: values.fold(f64::NEG_INFINITY, f64::max),
+        }
+    }
+
+    fn extent(self) -> f64 {
+        self.max - self.min
+    }
+}
+
+/// Bounds of a phase. `*_basis` names the rule that placed each bound.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct PhaseInterval {
+    pub start_time_dcs: f64,
+    pub end_time_dcs: f64,
+    pub duration_s: f64,
+    pub start_basis: &'static str,
+    pub end_basis: &'static str,
+    pub sample_count: usize,
+    pub max_sample_gap_s: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct HoverSummary {
+    #[serde(flatten)]
+    pub interval: PhaseInterval,
+    /// To compare with `manual_references.hover_altitude_msl_ft`.
+    pub altitude_msl_ft: ValueRange,
+    pub forward_of_spot_m: ValueRange,
+    pub starboard_of_spot_m: ValueRange,
+    /// Highest minus lowest fore-and-aft position.
+    pub fore_aft_excursion_m: f64,
+    pub lateral_excursion_m: f64,
+    pub max_relative_horizontal_speed_mps: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct CrossSummary {
+    #[serde(flatten)]
+    pub interval: PhaseInterval,
+    /// To compare with `manual_references.cross_height_above_deck_ft`.
+    pub height_above_deck_ft: ValueRange,
+    pub altitude_msl_ft: ValueRange,
+    /// Fore-and-aft position at the end minus at the start, positive forward.
+    pub fore_aft_drift_m: f64,
+    /// Highest minus lowest fore-and-aft position, including drift corrected before the end.
+    pub fore_aft_excursion_m: f64,
+    pub max_relative_horizontal_speed_mps: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct DescentSummary {
+    #[serde(flatten)]
+    pub interval: PhaseInterval,
+    /// Time between the end of the cross and the start of the descent; absent without a cross.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold_before_descent_s: Option<f64>,
+    pub start_height_above_deck_ft: f64,
+    pub mean_sink_rate_mps: f64,
+    pub max_sink_rate_mps: f64,
+    /// Position at the last sample minus at the first.
+    pub fore_aft_drift_m: f64,
+    pub lateral_drift_m: f64,
+}
+
+/// Readings of one real sample just before the wheels took the weight.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ContactReading {
+    pub time_dcs: f64,
+    pub sink_rate_mps: f64,
+    /// Along the tramline, positive forward.
+    pub drift_along_tramline_mps: f64,
+    /// Across the tramline, positive to starboard.
+    pub drift_across_tramline_mps: f64,
+    pub relative_heading_deg: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct TouchdownSummary {
+    /// The pair carried by the first accepted DCS touchdown event.
+    pub event: VstolSample,
+    /// Horizontal speed relative to the ship at that event. `touchdown_horizontal_speed_mps`
+    /// is the same reading in the world frame, where a vertical landing carries the ship's speed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relative_horizontal_speed_mps: Option<f64>,
+    /// First sample settled on deck before the event, or the event itself.
+    pub contact_time_dcs: f64,
+    pub contact_basis: &'static str,
+    /// Absent without a measured sample in the contact window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_contact: Option<ContactReading>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct AbsentPhase {
+    pub phase: &'static str,
+    pub reason: &'static str,
+}
+
+/// Phases found in a series. A phase that cannot be determined is absent and named in
+/// `absent_phases` with the reason.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VstolPhases {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approach: Option<PhaseInterval>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hover_abeam: Option<HoverSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cross: Option<CrossSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vertical_descent: Option<DescentSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub touchdown: Option<TouchdownSummary>,
+    pub absent_phases: Vec<AbsentPhase>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VstolPhaseReport {
+    pub verdict_effect: &'static str,
+    pub criteria: VstolPhaseCriteria,
+    pub manual_references: VstolManualReferences,
+    /// `measured`, or why every `relative_velocity` is absent.
+    pub relative_velocity_status: &'static str,
+    #[serde(flatten)]
+    pub phases: VstolPhases,
+    pub series_capacity: usize,
+    /// Oldest samples evicted because the series was full.
+    pub series_truncated_samples: u64,
+    /// Samples left out because their telemetry was invalid, or because one of their two
+    /// positions had been extrapolated to line the clocks up.
+    pub series_skipped_invalid_samples: u64,
+    pub series_skipped_extrapolated_samples: u64,
+    /// Largest aircraft/ship clock offset inside one recorded sample.
+    pub series_max_skew_ms: f64,
+    pub series: Vec<VstolSample>,
+}
+
+/// Collects the series during a V/STOL recovery. Constant work per sample; the phases are
+/// looked for once, in `finish`.
+#[derive(Debug)]
+pub struct VstolRecorder {
+    plane_info: &'static AirplaneInfo,
+    landing_point: DVec3,
+    hover_altitude_msl_ft: f64,
+    recording: bool,
+    series: VecDeque<VstolSample>,
+    truncated: u64,
+    skipped_invalid: u64,
+    skipped_extrapolated: u64,
+    max_skew_ms: f64,
+    touchdown: Option<VstolSample>,
+    /// The touchdown event carried an aircraft velocity of exactly zero, or a ship one.
+    touchdown_zero_velocity: bool,
+    aircraft_velocity_seen: bool,
+    carrier_velocity_seen: bool,
+    first_carrier_position: Option<DVec3>,
+    ship_moved: bool,
+}
+
+impl VstolRecorder {
+    /// `None` for an arrested recovery.
+    pub fn new(carrier_info: &CarrierInfo, plane_info: &'static AirplaneInfo) -> Option<Self> {
+        let CarrierRecovery::Vstol {
+            landing_point,
+            target_altitude_ft,
+            ..
+        } = &carrier_info.recovery
+        else {
+            return None;
+        };
+        Some(Self {
+            plane_info,
+            landing_point: *landing_point,
+            hover_altitude_msl_ft: *target_altitude_ft,
+            recording: false,
+            series: VecDeque::new(),
+            truncated: 0,
+            skipped_invalid: 0,
+            skipped_extrapolated: 0,
+            max_skew_ms: 0.0,
+            touchdown: None,
+            touchdown_zero_velocity: false,
+            aircraft_velocity_seen: false,
+            carrier_velocity_seen: false,
+            first_carrier_position: None,
+            ship_moved: false,
+        })
+    }
+
+    /// Start the series at groove entry, with the sample that entered it.
+    pub fn enter_groove(&mut self, sample: &TelemetrySample) {
+        self.recording = true;
+        self.observe(sample);
+    }
+
+    /// The buffered source can deliver a sample captured before the touchdown after the event
+    /// itself, so the capture time decides, not the order of arrival.
+    pub fn observe(&mut self, sample: &TelemetrySample) {
+        let after_touchdown = self
+            .touchdown
+            .is_some_and(|touchdown| sample.plane.time > touchdown.time_dcs);
+        if !self.recording || after_touchdown {
+            return;
+        }
+        if !sample.is_valid() {
+            self.skipped_invalid += 1;
+            return;
+        }
+        if sample.method != AlignmentMethod::Direct {
+            self.skipped_extrapolated += 1;
+            return;
+        }
+        if self
+            .series
+            .back()
+            .is_some_and(|last| sample.plane.time <= last.time_dcs)
+        {
+            return;
+        }
+        self.observe_sources(&sample.carrier, &sample.plane);
+        self.max_skew_ms = self.max_skew_ms.max(sample.skew_ms);
+        if self.series.len() == MAX_VSTOL_SAMPLES {
+            self.series.pop_front();
+            self.truncated += 1;
+        }
+        self.series.push_back(VstolSample::observe(
+            &sample.carrier,
+            &sample.plane,
+            self.plane_info,
+            self.landing_point,
+        ));
+    }
+
+    /// Keep the pair of the first accepted touchdown event.
+    pub fn touchdown(&mut self, carrier: &Transform, plane: &Transform) {
+        self.observe_sources(carrier, plane);
+        self.touchdown_zero_velocity =
+            plane.velocity == DVec3::zero() || carrier.velocity == DVec3::zero();
+        self.touchdown = Some(VstolSample::observe(
+            carrier,
+            plane,
+            self.plane_info,
+            self.landing_point,
+        ));
+    }
+
+    fn observe_sources(&mut self, carrier: &Transform, plane: &Transform) {
+        self.aircraft_velocity_seen |= plane.velocity != DVec3::zero();
+        self.carrier_velocity_seen |= carrier.velocity != DVec3::zero();
+        let first = *self.first_carrier_position.get_or_insert(carrier.position);
+        self.ship_moved |= (carrier.position - first).mag() > SHIP_MOVED_M;
+    }
+
+    pub fn finish(self) -> VstolPhaseReport {
+        // An ACMI replay carries no velocity at all. Zero must not be read there as "stopped":
+        // an aircraft flying an approach has a velocity, and so has a ship that moved.
+        let relative_velocity_status = if !self.aircraft_velocity_seen {
+            "unavailable_no_aircraft_velocity"
+        } else if self.ship_moved && !self.carrier_velocity_seen {
+            "unavailable_no_ship_velocity"
+        } else {
+            "measured"
+        };
+        let measured = relative_velocity_status == "measured";
+        let mut touchdown = self.touchdown;
+        if let Some(touchdown) = &mut touchdown {
+            if !measured || (self.ship_moved && self.touchdown_zero_velocity) {
+                touchdown.relative_velocity = None;
+            }
+        }
+        let mut series = Vec::from(self.series);
+        // Samples delivered before a touchdown event that happened earlier.
+        if let Some(touchdown) = &touchdown {
+            series.retain(|sample| sample.time_dcs <= touchdown.time_dcs);
+        }
+        if !measured {
+            for sample in &mut series {
+                sample.relative_velocity = None;
+            }
+        }
+        let criteria = VstolPhaseCriteria::default();
+        let phases = detect_phases(&series, touchdown, self.truncated > 0, &criteria);
+        VstolPhaseReport {
+            verdict_effect: "diagnostic_only_no_grading_change",
+            criteria,
+            manual_references: VstolManualReferences {
+                source: "NAVAIR 00-80T-111 section 6.3",
+                usage: "display_only",
+                hover_altitude_msl_ft: self.hover_altitude_msl_ft,
+                cross_height_above_deck_ft: MANUAL_CROSS_HEIGHT_ABOVE_DECK_FT,
+            },
+            relative_velocity_status,
+            phases,
+            series_capacity: MAX_VSTOL_SAMPLES,
+            series_truncated_samples: self.truncated,
+            series_skipped_invalid_samples: self.skipped_invalid,
+            series_skipped_extrapolated_samples: self.skipped_extrapolated,
+            series_max_skew_ms: self.max_skew_ms,
+            series,
+        }
+    }
+}
+
+/// A phase bound: the first or last sample of the phase and the rule that placed it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bound {
+    index: usize,
+    basis: &'static str,
+}
+
+/// Inclusive sample range of a phase.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Span {
+    start: Bound,
+    end: Bound,
+}
+
+/// Find the phases of one recorded series. Pure and deterministic: the same series always gives
+/// the same phases, and every bound is a recorded sample or the touchdown event.
+///
+/// `series` is in time order and stops at the touchdown event.
+pub fn detect_phases(
+    series: &[VstolSample],
+    touchdown: Option<VstolSample>,
+    series_truncated: bool,
+    criteria: &VstolPhaseCriteria,
+) -> VstolPhases {
+    let mut absent = Vec::new();
+    let mut resolve = |phase: &'static str, found: Result<Span, &'static str>, end_time| {
+        let found = found.and_then(|span| {
+            let interval = interval(series, span, end_time);
+            if interval.max_sample_gap_s > criteria.max_phase_gap_s {
+                Err("capture_gap_inside_the_phase")
+            } else {
+                Ok((span, interval))
+            }
+        });
+        match found {
+            Ok(found) => Some(found),
+            Err(reason) => {
+                absent.push(AbsentPhase { phase, reason });
+                None
+            }
+        }
+    };
+
+    // Samples before this index are airborne; the rest are already settled on deck.
+    let airborne_len = touchdown.map_or(series.len(), |_| airborne_samples(series, criteria));
+    let airborne = &series[..airborne_len];
+    let contact = touchdown.map(|event| match series.get(airborne_len) {
+        Some(settled) => (settled.time_dcs, "settled_on_deck_before_the_event"),
+        None => (event.time_dcs, "touchdown_event"),
+    });
+    let contact_time = contact.map(|(time, _)| time);
+
+    let velocity_measured =
+        !airborne.is_empty() && airborne.iter().all(|s| s.relative_velocity.is_some());
+    let unavailable = if airborne.is_empty() {
+        Some("no_airborne_sample")
+    } else if !velocity_measured {
+        Some("relative_velocity_unavailable")
+    } else {
+        None
+    };
+    let checked = |find: &dyn Fn() -> Result<Span, &'static str>| match unavailable {
+        Some(reason) => Err(reason),
+        None => find(),
+    };
+
+    let descent = resolve(
+        "vertical_descent",
+        checked(&|| find_descent(airborne, touchdown, criteria)),
+        contact_time,
+    );
+    let descent_start = descent.map(|(span, _)| span.start.index);
+    let cross = resolve(
+        "cross",
+        checked(&|| find_cross(airborne, descent_start, touchdown.is_some(), criteria)),
+        None,
+    );
+    let cross_start = cross.map(|(span, _)| span.start.index);
+    let hover = resolve(
+        "hover_abeam",
+        checked(&|| find_hover(airborne, cross_start, criteria)),
+        None,
+    );
+    let approach = resolve(
+        "approach",
+        checked(&|| {
+            let next = [
+                (hover.map(|(span, _)| span.start.index), "hover_start"),
+                (cross_start, "cross_start"),
+                (descent_start, "descent_start"),
+            ]
+            .into_iter()
+            .find_map(|(start, basis)| start.map(|index| Bound { index, basis }));
+            let end = next.unwrap_or(Bound {
+                index: airborne.len() - 1,
+                basis: if touchdown.is_some() {
+                    "touchdown"
+                } else {
+                    "end_of_series"
+                },
+            });
+            if end.index == 0 {
+                return Err("series_starts_in_a_later_phase");
+            }
+            let start = Bound {
+                index: 0,
+                basis: if series_truncated {
+                    "oldest_retained_sample"
+                } else {
+                    "groove_entry"
+                },
+            };
+            Ok(Span { start, end })
+        }),
+        None,
+    );
+    if touchdown.is_none() {
+        absent.push(AbsentPhase {
+            phase: "touchdown",
+            reason: "no_accepted_touchdown_event",
+        });
+    }
+
+    VstolPhases {
+        approach: approach.map(|(_, interval)| interval),
+        hover_abeam: hover.map(|(span, interval)| hover_summary(samples(series, span), interval)),
+        cross: cross.map(|(span, interval)| cross_summary(samples(series, span), interval)),
+        vertical_descent: descent.map(|(span, interval)| {
+            descent_summary(
+                samples(series, span),
+                interval,
+                cross.map(|(_, cross)| cross.end_time_dcs),
+            )
+        }),
+        touchdown: touchdown.zip(contact).map(|(event, (time, basis))| {
+            touchdown_summary(airborne, event, time, basis, criteria)
+        }),
+        absent_phases: absent,
+    }
+}
+
+fn samples(series: &[VstolSample], span: Span) -> &[VstolSample] {
+    &series[span.start.index..=span.end.index]
+}
+
+/// `end_time` replaces the time of the last sample when the phase ends on something else (the
+/// contact); the gap up to it counts like any other.
+fn interval(series: &[VstolSample], span: Span, end_time: Option<f64>) -> PhaseInterval {
+    let samples = samples(series, span);
+    let start_time_dcs = samples[0].time_dcs;
+    let last_time_dcs = samples[samples.len() - 1].time_dcs;
+    let end_time_dcs = end_time.unwrap_or(last_time_dcs);
+    PhaseInterval {
+        start_time_dcs,
+        end_time_dcs,
+        duration_s: end_time_dcs - start_time_dcs,
+        start_basis: span.start.basis,
+        end_basis: span.end.basis,
+        sample_count: samples.len(),
+        max_sample_gap_s: samples
+            .windows(2)
+            .map(|pair| pair[1].time_dcs - pair[0].time_dcs)
+            .fold(end_time_dcs - last_time_dcs, f64::max),
+    }
+}
+
+/// Number of samples before the aircraft sat on the deck for good. DCS can send the touchdown
+/// event after the contact: the samples in between are low and still.
+fn airborne_samples(series: &[VstolSample], criteria: &VstolPhaseCriteria) -> usize {
+    let mut airborne = series.len();
+    while airborne > 0 {
+        let sample = &series[airborne - 1];
+        let settled = sample.height_above_deck_m <= criteria.settled_max_height_m
+            && sample
+                .sink_rate_mps()
+                .is_some_and(|sink| sink.abs() <= criteria.settled_max_vertical_speed_mps);
+        let continuous = series
+            .get(airborne)
+            .is_none_or(|next| next.time_dcs - sample.time_dcs <= criteria.max_sustained_gap_s);
+        if !settled || !continuous {
+            break;
+        }
+        airborne -= 1;
+    }
+    airborne
+}
+
+/// Runs of consecutive samples of `range` that satisfy `condition` without a capture gap, as
+/// inclusive index pairs lasting at least `min_duration_s`.
+fn sustained_runs<'a>(
+    series: &'a [VstolSample],
+    range: std::ops::Range<usize>,
+    min_duration_s: f64,
+    max_gap_s: f64,
+    condition: impl Fn(&VstolSample) -> bool + 'a,
+) -> impl DoubleEndedIterator<Item = (usize, usize)> + 'a {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut open = false;
+    for index in range {
+        let holds = condition(&series[index]);
+        let continuous =
+            index > 0 && series[index].time_dcs - series[index - 1].time_dcs <= max_gap_s;
+        match runs.last_mut() {
+            Some(run) if holds && open && continuous => run.1 = index,
+            _ if holds => runs.push((index, index)),
+            _ => {}
+        }
+        open = holds;
+    }
+    // The tolerance absorbs the rounding of DCS times, which have two decimals.
+    runs.into_iter().filter(move |(start, end)| {
+        series[*end].time_dcs - series[*start].time_dcs >= min_duration_s - 1.0e-6
+    })
+}
+
+/// The last stretch flown slowly near the touchdown point, from where the height starts to go.
+fn find_descent(
+    airborne: &[VstolSample],
+    touchdown: Option<VstolSample>,
+    criteria: &VstolPhaseCriteria,
+) -> Result<Span, &'static str> {
+    let touchdown = touchdown.ok_or("no_accepted_touchdown_event")?;
+    let over_landing_point = |sample: &VstolSample| {
+        (sample.forward_of_spot_m - touchdown.forward_of_spot_m)
+            .hypot(sample.starboard_of_spot_m - touchdown.starboard_of_spot_m)
+            <= criteria.descent_max_distance_m
+            && sample
+                .horizontal_mps()
+                .is_some_and(|speed| speed <= criteria.descent_max_relative_speed_mps)
+    };
+    let last = airborne.len() - 1;
+    let first = (0..airborne.len())
+        .rev()
+        .take_while(|index| over_landing_point(&airborne[*index]))
+        .last()
+        .ok_or("not_slow_over_the_touchdown_point")?;
+    let highest = airborne[first..]
+        .iter()
+        .map(|sample| sample.height_above_deck_m)
+        .fold(f64::NEG_INFINITY, f64::max);
+    if highest < criteria.descent_min_height_m {
+        return Err("no_height_over_the_touchdown_point");
+    }
+    let leaves_height = (first..=last)
+        .rev()
+        .find(|index| {
+            airborne[*index].height_above_deck_m >= highest - criteria.descent_height_drop_m
+        })
+        .unwrap_or(first);
+    let start = (first..=leaves_height)
+        .rev()
+        .find(|index| {
+            airborne[*index]
+                .sink_rate_mps()
+                .is_some_and(|sink| sink <= criteria.descent_min_sink_rate_mps)
+        })
+        .map_or(
+            Bound {
+                index: first,
+                basis: "already_sinking_on_arrival_over_the_touchdown_point",
+            },
+            |index| Bound {
+                index,
+                basis: "sink_start",
+            },
+        );
+    Ok(Span {
+        start,
+        end: Bound {
+            index: last,
+            basis: "contact",
+        },
+    })
+}
+
+/// The movement to starboard that takes the aircraft from abeam the spot to over the deck.
+fn find_cross(
+    airborne: &[VstolSample],
+    descent_start: Option<usize>,
+    landed: bool,
+    criteria: &VstolPhaseCriteria,
+) -> Result<Span, &'static str> {
+    let to_port = |index: usize| airborne[index].starboard_of_spot_m < -criteria.abeam_min_port_m;
+    let near_station =
+        |index: usize| airborne[index].forward_of_spot_m.abs() <= criteria.abeam_max_fore_aft_m;
+    let boundary = (1..airborne.len())
+        .rev()
+        .find(|index| to_port(index - 1) && !to_port(*index) && near_station(*index))
+        .ok_or("no_movement_from_abeam_to_over_the_deck")?;
+    let port_run_start = (0..boundary)
+        .rev()
+        .take_while(|index| to_port(*index) && near_station(*index))
+        .last()
+        .ok_or("no_movement_from_abeam_to_over_the_deck")?;
+    let pauses = |range| {
+        sustained_runs(
+            airborne,
+            range,
+            criteria.cross_pause_min_duration_s,
+            criteria.max_sustained_gap_s,
+            |sample| {
+                sample.relative_velocity.is_some_and(|velocity| {
+                    velocity.starboard_mps <= criteria.cross_min_starboard_speed_mps
+                })
+            },
+        )
+    };
+    let start = pauses(port_run_start..boundary).next_back().map_or(
+        Bound {
+            index: port_run_start,
+            basis: "already_crossing_on_arrival_abeam",
+        },
+        |(_, index)| Bound {
+            index,
+            basis: "lateral_movement_start",
+        },
+    );
+    let pause = pauses(boundary..airborne.len())
+        .next()
+        .map(|(index, _)| Bound {
+            index,
+            basis: "lateral_movement_end",
+        });
+    let descent = descent_start.map(|index| Bound {
+        index,
+        basis: "descent_start",
+    });
+    let end = match (pause, descent) {
+        (Some(pause), Some(descent)) if descent.index < pause.index => descent,
+        (Some(pause), _) => pause,
+        (None, Some(descent)) => descent,
+        (None, None) if landed => Bound {
+            index: airborne.len() - 1,
+            basis: "contact",
+        },
+        (None, None) => return Err("cross_not_completed"),
+    };
+    if end.index <= start.index {
+        return Err("descent_started_before_the_cross");
+    }
+    Ok(Span { start, end })
+}
+
+/// The first sustained slow stretch abeam the spot, up to the cross or, without a cross, to the
+/// last slow stretch there.
+fn find_hover(
+    airborne: &[VstolSample],
+    cross_start: Option<usize>,
+    criteria: &VstolPhaseCriteria,
+) -> Result<Span, &'static str> {
+    let limit = cross_start.map_or(airborne.len(), |index| index + 1);
+    // Nothing flown over the deck before the last time the aircraft was to port belongs here.
+    let from = cross_start.map_or(0, |cross| {
+        (0..=cross)
+            .rev()
+            .take_while(|index| airborne[*index].starboard_of_spot_m < -criteria.abeam_min_port_m)
+            .last()
+            .unwrap_or(cross)
+    });
+    let mut slow_runs = sustained_runs(
+        airborne,
+        from..limit,
+        criteria.hover_min_duration_s,
+        criteria.max_sustained_gap_s,
+        |sample| {
+            sample.forward_of_spot_m.abs() <= criteria.abeam_max_fore_aft_m
+                && sample.starboard_of_spot_m < -criteria.abeam_min_port_m
+                && sample.starboard_of_spot_m >= -criteria.abeam_max_port_m
+                && sample
+                    .horizontal_mps()
+                    .is_some_and(|speed| speed <= criteria.hover_max_relative_speed_mps)
+        },
+    );
+    let (first, first_end) = slow_runs.next().ok_or("never_held_slow_abeam_the_spot")?;
+    let last_end = slow_runs.next_back().map_or(first_end, |(_, end)| end);
+    // The run opens while the aircraft is still decelerating. The slowest sample of its first
+    // stretch is the arrival, so the deceleration does not count as an excursion of the hover.
+    let start = (first..=first_end)
+        .take_while(|index| {
+            airborne[*index].time_dcs - airborne[first].time_dcs <= criteria.hover_min_duration_s
+        })
+        .min_by(|left, right| {
+            let speed = |index: usize| airborne[index].horizontal_mps().unwrap_or(f64::INFINITY);
+            speed(*left).total_cmp(&speed(*right))
+        })
+        .unwrap_or(first);
+    Ok(Span {
+        start: Bound {
+            index: start,
+            basis: "slowest_sample_on_arrival_abeam",
+        },
+        end: cross_start.map_or(
+            Bound {
+                index: last_end,
+                basis: "last_slow_sample_abeam",
+            },
+            |index| Bound {
+                index,
+                basis: "cross_start",
+            },
+        ),
+    })
+}
+
+fn max_horizontal_mps(samples: &[VstolSample]) -> f64 {
+    samples
+        .iter()
+        .filter_map(VstolSample::horizontal_mps)
+        .fold(0.0, f64::max)
+}
+
+fn hover_summary(samples: &[VstolSample], interval: PhaseInterval) -> HoverSummary {
+    let forward_of_spot_m = ValueRange::of(samples.iter().map(|s| s.forward_of_spot_m));
+    let starboard_of_spot_m = ValueRange::of(samples.iter().map(|s| s.starboard_of_spot_m));
+    HoverSummary {
+        interval,
+        altitude_msl_ft: ValueRange::of(samples.iter().map(|s| m_to_ft(s.altitude_msl_m))),
+        forward_of_spot_m,
+        starboard_of_spot_m,
+        fore_aft_excursion_m: forward_of_spot_m.extent(),
+        lateral_excursion_m: starboard_of_spot_m.extent(),
+        max_relative_horizontal_speed_mps: max_horizontal_mps(samples),
+    }
+}
+
+fn cross_summary(samples: &[VstolSample], interval: PhaseInterval) -> CrossSummary {
+    CrossSummary {
+        interval,
+        height_above_deck_ft: ValueRange::of(
+            samples.iter().map(|s| m_to_ft(s.height_above_deck_m)),
+        ),
+        altitude_msl_ft: ValueRange::of(samples.iter().map(|s| m_to_ft(s.altitude_msl_m))),
+        fore_aft_drift_m: samples[samples.len() - 1].forward_of_spot_m
+            - samples[0].forward_of_spot_m,
+        fore_aft_excursion_m: ValueRange::of(samples.iter().map(|s| s.forward_of_spot_m)).extent(),
+        max_relative_horizontal_speed_mps: max_horizontal_mps(samples),
+    }
+}
+
+fn descent_summary(
+    samples: &[VstolSample],
+    interval: PhaseInterval,
+    cross_end_time_dcs: Option<f64>,
+) -> DescentSummary {
+    let (first, last) = (&samples[0], &samples[samples.len() - 1]);
+    let sink_rate = ValueRange::of(samples.iter().filter_map(VstolSample::sink_rate_mps));
+    DescentSummary {
+        interval,
+        hold_before_descent_s: cross_end_time_dcs.map(|end| interval.start_time_dcs - end),
+        start_height_above_deck_ft: m_to_ft(first.height_above_deck_m),
+        mean_sink_rate_mps: sink_rate.mean,
+        max_sink_rate_mps: sink_rate.max,
+        fore_aft_drift_m: last.forward_of_spot_m - first.forward_of_spot_m,
+        lateral_drift_m: last.starboard_of_spot_m - first.starboard_of_spot_m,
+    }
+}
+
+fn touchdown_summary(
+    airborne: &[VstolSample],
+    event: VstolSample,
+    contact_time_dcs: f64,
+    contact_basis: &'static str,
+    criteria: &VstolPhaseCriteria,
+) -> TouchdownSummary {
+    // The landing gear slows the descent for a few samples before the aircraft is settled: the
+    // fastest-sinking sample of the window is the one that still reads the arrival.
+    let before_contact = airborne
+        .iter()
+        .rev()
+        .take_while(|sample| contact_time_dcs - sample.time_dcs <= criteria.contact_window_s)
+        .filter_map(|sample| sample.relative_velocity.map(|velocity| (sample, velocity)))
+        .min_by(|(_, left), (_, right)| left.up_mps.total_cmp(&right.up_mps))
+        .map(|(sample, velocity)| ContactReading {
+            time_dcs: sample.time_dcs,
+            sink_rate_mps: -velocity.up_mps,
+            drift_along_tramline_mps: velocity.forward_mps,
+            drift_across_tramline_mps: velocity.starboard_mps,
+            relative_heading_deg: sample.relative_heading_deg,
+        });
+    TouchdownSummary {
+        event,
+        relative_horizontal_speed_mps: event.horizontal_mps(),
+        contact_time_dcs,
+        contact_basis,
+        before_contact,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STEP_S: f64 = 0.05;
+
+    /// Builds a series from legs flown at constant velocity in the deck frame.
+    struct Flight {
+        samples: Vec<VstolSample>,
+        time: f64,
+        forward: f64,
+        starboard: f64,
+        height: f64,
+    }
+
+    impl Flight {
+        fn from(forward: f64, starboard: f64, height: f64) -> Self {
+            Self {
+                samples: Vec::new(),
+                time: 100.0,
+                forward,
+                starboard,
+                height,
+            }
+        }
+
+        /// Forward, starboard and up speeds held for `seconds`.
+        fn leg(mut self, seconds: f64, forward: f64, starboard: f64, up: f64) -> Self {
+            for _ in 0..(seconds / STEP_S).round() as usize {
+                self.time += STEP_S;
+                self.forward += forward * STEP_S;
+                self.starboard += starboard * STEP_S;
+                self.height += up * STEP_S;
+                self.samples.push(VstolSample {
+                    time_dcs: self.time,
+                    altitude_msl_m: self.height + 21.85,
+                    height_above_deck_m: self.height,
+                    forward_of_spot_m: self.forward,
+                    starboard_of_spot_m: self.starboard,
+                    relative_velocity: Some(DeckVelocity {
+                        forward_mps: forward,
+                        starboard_mps: starboard,
+                        up_mps: up,
+                    }),
+                    relative_heading_deg: 0.0,
+                });
+            }
+            self
+        }
+
+        fn without_samples_between(mut self, from: f64, to: f64) -> Self {
+            self.samples
+                .retain(|sample| sample.time_dcs <= from || sample.time_dcs >= to);
+            self
+        }
+
+        fn lands(&self) -> VstolPhases {
+            detect(&self.samples, self.samples.last().copied())
+        }
+    }
+
+    fn detect(series: &[VstolSample], touchdown: Option<VstolSample>) -> VstolPhases {
+        detect_phases(series, touchdown, false, &VstolPhaseCriteria::default())
+    }
+
+    fn reason(phases: &VstolPhases, phase: &str) -> Option<&'static str> {
+        phases
+            .absent_phases
+            .iter()
+            .find(|absent| absent.phase == phase)
+            .map(|absent| absent.reason)
+    }
+
+    /// 10 s of approach, 5 s of hover, 10 s of cross, 2 s of hold, 10 s of descent.
+    fn nominal() -> Flight {
+        Flight::from(-100.0, -20.0, 15.0)
+            .leg(10.0, 10.0, 0.0, 0.0)
+            .leg(5.0, 0.0, 0.0, 0.0)
+            .leg(10.0, 0.0, 2.0, 0.0)
+            .leg(2.0, 0.0, 0.0, 0.0)
+            .leg(10.0, 0.0, 0.0, -1.5)
+    }
+
+    #[test]
+    fn the_phases_of_a_nominal_landing_follow_each_other() {
+        let phases = nominal().lands();
+        assert!(phases.absent_phases.is_empty(), "{phases:?}");
+        let approach = phases.approach.unwrap();
+        let hover = phases.hover_abeam.unwrap();
+        let cross = phases.cross.unwrap();
+        let descent = phases.vertical_descent.unwrap();
+        assert_eq!(approach.start_basis, "groove_entry");
+        assert_eq!(approach.end_time_dcs, hover.interval.start_time_dcs);
+        assert_eq!(hover.interval.end_time_dcs, cross.interval.start_time_dcs);
+        assert!((approach.duration_s - 10.0).abs() < 2.0 * STEP_S);
+        assert!((hover.interval.duration_s - 5.0).abs() < 2.0 * STEP_S);
+        assert!((cross.interval.duration_s - 10.0).abs() < 2.0 * STEP_S);
+        assert!((descent.hold_before_descent_s.unwrap() - 2.0).abs() < 2.0 * STEP_S);
+        assert!((descent.interval.duration_s - 10.0).abs() < 2.0 * STEP_S);
+        assert!((descent.max_sink_rate_mps - 1.5).abs() < 1e-9);
+        assert_eq!(descent.interval.end_basis, "contact");
+    }
+
+    #[test]
+    fn a_cross_flown_without_stopping_abeam_has_no_hover() {
+        // The manual lets the LSO clear the cross early, from a 45 degree position.
+        let phases = Flight::from(-120.0, -22.0, 15.0)
+            .leg(10.0, 10.0, 0.0, 0.0)
+            .leg(8.0, 2.5, 2.75, 0.0)
+            .leg(10.0, 0.0, 0.0, -1.5)
+            .lands();
+        assert_eq!(
+            reason(&phases, "hover_abeam"),
+            Some("never_held_slow_abeam_the_spot")
+        );
+        let cross = phases.cross.unwrap();
+        assert!(phases.vertical_descent.is_some());
+        assert_eq!(
+            phases.approach.unwrap().end_time_dcs,
+            cross.interval.start_time_dcs
+        );
+        assert!((cross.fore_aft_drift_m - 20.0).abs() < 0.5, "{cross:?}");
+    }
+
+    #[test]
+    fn a_descent_begun_during_the_cross_ends_the_cross() {
+        let phases = Flight::from(-50.0, -20.0, 15.0)
+            .leg(5.0, 10.0, 0.0, 0.0)
+            .leg(4.0, 0.0, 0.0, 0.0)
+            .leg(10.0, 0.0, 2.0, -1.5)
+            .lands();
+        let cross = phases.cross.unwrap();
+        let descent = phases.vertical_descent.unwrap();
+        assert_eq!(cross.interval.end_basis, "descent_start");
+        assert_eq!(cross.interval.end_time_dcs, descent.interval.start_time_dcs);
+        assert_eq!(
+            descent.interval.start_basis,
+            "already_sinking_on_arrival_over_the_touchdown_point"
+        );
+        assert_eq!(descent.hold_before_descent_s, Some(0.0));
+        // The height already lost on the way over shows in the cross.
+        assert!(cross.height_above_deck_ft.max - cross.height_above_deck_ft.min > 10.0);
+    }
+
+    #[test]
+    fn a_rolling_landing_over_the_stern_has_only_an_approach_and_a_touchdown() {
+        let phases = Flight::from(-400.0, 0.0, 20.0)
+            .leg(20.0, 20.0, 0.0, -1.0)
+            .lands();
+        assert_eq!(phases.approach.unwrap().end_basis, "touchdown");
+        for phase in ["hover_abeam", "cross", "vertical_descent"] {
+            assert!(reason(&phases, phase).is_some(), "{phase}: {phases:?}");
+        }
+        let touchdown = phases.touchdown.unwrap();
+        assert_eq!(touchdown.relative_horizontal_speed_mps, Some(20.0));
+        let contact = touchdown.before_contact.unwrap();
+        assert_eq!(contact.drift_along_tramline_mps, 20.0);
+        assert_eq!(contact.drift_across_tramline_mps, 0.0);
+    }
+
+    #[test]
+    fn a_hover_followed_by_a_departure_is_reported_without_a_landing() {
+        let flight = Flight::from(-50.0, -20.0, 15.0)
+            .leg(5.0, 10.0, 0.0, 0.0)
+            .leg(6.0, 0.0, 0.0, 0.0)
+            .leg(5.0, 20.0, 3.0, 2.0);
+        let phases = detect(&flight.samples, None);
+        let hover = phases.hover_abeam.unwrap();
+        assert_eq!(hover.interval.end_basis, "last_slow_sample_abeam");
+        assert!((hover.interval.duration_s - 6.0).abs() < 2.0 * STEP_S);
+        assert_eq!(
+            reason(&phases, "touchdown"),
+            Some("no_accepted_touchdown_event")
+        );
+        assert_eq!(
+            reason(&phases, "cross"),
+            Some("no_movement_from_abeam_to_over_the_deck")
+        );
+        assert!(phases.vertical_descent.is_none());
+    }
+
+    #[test]
+    fn a_phase_with_a_capture_gap_is_absent_and_not_bridged() {
+        // Two seconds without a sample in the middle of the cross.
+        let phases = nominal().without_samples_between(119.0, 121.0).lands();
+        assert_eq!(
+            reason(&phases, "cross"),
+            Some("capture_gap_inside_the_phase")
+        );
+        assert!(phases.cross.is_none());
+        assert!(phases.vertical_descent.is_some());
+    }
+
+    #[test]
+    fn the_contact_is_read_before_a_late_touchdown_event() {
+        // The wheels stop the aircraft over 0.2 s, then the event comes 0.8 s later.
+        let phases = Flight::from(0.0, 0.0, 15.2)
+            .leg(5.0, 0.0, 0.0, -3.0)
+            .leg(0.2, 0.0, 0.0, -1.0)
+            .leg(0.8, 0.0, 0.0, 0.0)
+            .lands();
+        let touchdown = phases.touchdown.unwrap();
+        assert_eq!(touchdown.contact_basis, "settled_on_deck_before_the_event");
+        assert!((touchdown.event.time_dcs - touchdown.contact_time_dcs - 0.75).abs() < 1e-6);
+        // The event itself reads an aircraft at rest; the arrival was at 3 m/s.
+        assert_eq!(touchdown.event.sink_rate_mps(), Some(0.0));
+        assert_eq!(touchdown.before_contact.unwrap().sink_rate_mps, 3.0);
+        assert_eq!(phases.vertical_descent.unwrap().max_sink_rate_mps, 3.0);
+    }
+
+    #[test]
+    fn a_series_without_velocity_keeps_only_the_touchdown() {
+        let mut flight = nominal();
+        for sample in &mut flight.samples {
+            sample.relative_velocity = None;
+        }
+        let phases = flight.lands();
+        for phase in ["approach", "hover_abeam", "cross", "vertical_descent"] {
+            assert_eq!(
+                reason(&phases, phase),
+                Some("relative_velocity_unavailable")
+            );
+        }
+        let touchdown = phases.touchdown.unwrap();
+        assert_eq!(touchdown.relative_horizontal_speed_mps, None);
+        assert_eq!(touchdown.before_contact, None);
+    }
+
+    #[test]
+    fn an_empty_series_reports_nothing_but_reasons() {
+        let phases = detect(&[], None);
+        assert_eq!(phases.absent_phases.len(), 5);
+    }
+
+    fn recorder() -> VstolRecorder {
+        VstolRecorder::new(
+            CarrierInfo::by_type("LHA_Tarawa").unwrap(),
+            AirplaneInfo::by_type("AV8BNA").unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn pair(time: f64, ship_speed: f64) -> (Transform, Transform) {
+        let velocity = DVec3::new(0.0, 0.0, ship_speed);
+        let at = |position| Transform {
+            time,
+            position: position + velocity * time,
+            velocity,
+            ..Transform::default()
+        };
+        (
+            at(DVec3::zero()),
+            at(DVec3::new(-20.0, 40.0, -400.0 + time * 0.1)),
+        )
+    }
+
+    fn sample(time: f64, ship_speed: f64) -> TelemetrySample {
+        let (carrier, plane) = pair(time, ship_speed);
+        TelemetrySample::from_replay(carrier, plane, None)
+    }
+
+    #[test]
+    fn an_arrested_recovery_has_no_recorder() {
+        assert!(VstolRecorder::new(
+            CarrierInfo::by_type("CVN_71").unwrap(),
+            AirplaneInfo::by_type("FA-18C_hornet").unwrap(),
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn the_series_is_bounded_and_keeps_the_newest_samples() {
+        let mut recorder = recorder();
+        recorder.enter_groove(&sample(0.0, 8.0));
+        for index in 1..MAX_VSTOL_SAMPLES + 5 {
+            recorder.observe(&sample(index as f64 * STEP_S, 8.0));
+        }
+        let report = recorder.finish();
+        assert_eq!(report.series.len(), MAX_VSTOL_SAMPLES);
+        assert_eq!(report.series_truncated_samples, 5);
+        assert!((report.series[0].time_dcs - 5.0 * STEP_S).abs() < 1e-9);
+        let approach = report.phases.approach.unwrap();
+        assert_eq!(approach.start_basis, "oldest_retained_sample");
+    }
+
+    #[test]
+    fn only_samples_captured_up_to_the_touchdown_are_kept_whatever_their_arrival_order() {
+        let mut recorder = recorder();
+        recorder.enter_groove(&sample(10.0, 8.0));
+        recorder.observe(&sample(10.1, 8.0));
+        recorder.observe(&sample(10.4, 8.0));
+        let (carrier, plane) = pair(10.3, 8.0);
+        recorder.touchdown(&carrier, &plane);
+        assert_eq!(recorder.finish().series.len(), 2);
+
+        // The event arrives before the buffered samples that precede it.
+        let mut recorder = self::recorder();
+        recorder.enter_groove(&sample(10.0, 8.0));
+        recorder.touchdown(&carrier, &plane);
+        recorder.observe(&sample(10.2, 8.0));
+        recorder.observe(&sample(10.4, 8.0));
+        let times: Vec<f64> = recorder
+            .finish()
+            .series
+            .iter()
+            .map(|sample| sample.time_dcs)
+            .collect();
+        assert_eq!(times, [10.0, 10.2]);
+    }
+
+    #[test]
+    fn invalid_and_extrapolated_samples_are_counted_and_left_out() {
+        let mut recorder = recorder();
+        recorder.enter_groove(&sample(10.0, 8.0));
+        let mut invalid = sample(10.1, 8.0);
+        invalid.invalid_reason = Some(crate::telemetry::TelemetryInvalidReason::ExcessiveSkew);
+        recorder.observe(&invalid);
+        let mut extrapolated = sample(10.2, 8.0);
+        extrapolated.method = AlignmentMethod::ExtrapolatedCarrier;
+        recorder.observe(&extrapolated);
+        let report = recorder.finish();
+        assert_eq!(report.series.len(), 1);
+        assert_eq!(report.series_skipped_invalid_samples, 1);
+        assert_eq!(report.series_skipped_extrapolated_samples, 1);
+    }
+
+    #[test]
+    fn a_source_without_velocity_never_reads_as_a_speed_of_zero() {
+        let strip = |mut sample: TelemetrySample, aircraft: bool, ship: bool| {
+            if aircraft {
+                sample.plane.velocity = DVec3::zero();
+            }
+            if ship {
+                sample.carrier.velocity = DVec3::zero();
+            }
+            sample
+        };
+        for (aircraft, ship, status) in [
+            (false, false, "measured"),
+            (true, true, "unavailable_no_aircraft_velocity"),
+            (false, true, "unavailable_no_ship_velocity"),
+        ] {
+            let mut recorder = recorder();
+            recorder.enter_groove(&strip(sample(10.0, 8.0), aircraft, ship));
+            recorder.observe(&strip(sample(10.9, 8.0), aircraft, ship));
+            let event = strip(sample(11.0, 8.0), aircraft, ship);
+            recorder.touchdown(&event.carrier, &event.plane);
+            let report = recorder.finish();
+            assert_eq!(report.relative_velocity_status, status);
+            let measured = status == "measured";
+            assert!(report
+                .series
+                .iter()
+                .all(|sample| sample.relative_velocity.is_some() == measured));
+            let touchdown = report.phases.touchdown.unwrap();
+            assert_eq!(touchdown.relative_horizontal_speed_mps.is_some(), measured);
+        }
+    }
+}

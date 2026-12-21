@@ -57,6 +57,19 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- Continuous V/STOL recording in the ship's frame, with phases (`src/vstol_phases.rs`): the
+  existing `trajectory_deviations` stops when the aircraft stops closing, exactly where a V/STOL
+  hover begins. A separate bounded series now runs from groove entry to touchdown (height, position
+  against the spot, velocity relative to the ship, relative heading), and a pure detector finds the
+  approach, the hover abeam, the cross, the vertical descent and the touchdown, with measurements
+  for each and the speed relative to the ship at first contact
+  (`touchdown_horizontal_speed_mps` is a world-frame speed and keeps its meaning). Additive JSON
+  block `vstol_phases`, absent for CATOBAR, `schema_version` stays 9. Diagnostic only: no grade, no
+  points, no PNG, Discord or SQLite change (`lso grade-ab` output identical on the local reports).
+  Thresholds are `PROJECT-DERIVED` and set on the simulated pass only; never flown in DCS.
+  `src/vstol_simulation.rs` covers the textbook values, a high or wandering hover, drift in the
+  cross, a hard landing, any ship heading and speed, and a touchdown event that arrives early or
+  late.
 - Simulated AV-8B/Tarawa Case 1 pass (`src/vstol_simulation.rs`, tests only): a pattern built
   from the NAVAIR 00-80T-111 section 6.3 numbers is flown through the real `Track` from the
   downwind leg to the vertical landing, on a moving ship. It gives V/STOL its first end-to-end

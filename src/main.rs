@@ -21,6 +21,7 @@ mod tests;
 mod track;
 mod transform;
 mod utils;
+mod vstol_phases;
 #[cfg(test)]
 mod vstol_simulation;
 

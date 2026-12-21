@@ -15,6 +15,7 @@ use crate::telemetry::{
 };
 use crate::transform::Transform;
 use crate::utils::{m_to_ft, m_to_nm};
+use crate::vstol_phases::{VstolPhaseReport, VstolRecorder};
 
 // ---------------------------------------------------------------------------
 // LSO grading gates
@@ -937,6 +938,9 @@ pub struct Track {
     events: Vec<EventEvidence>,
     spot_zone: SpotZoneObservation,
     touchdown_horizontal_speed_mps: Option<f64>,
+    /// Ship-relative series from groove entry to touchdown, V/STOL only. Diagnostic: nothing in
+    /// the outcome or the grade reads it.
+    vstol_recorder: Option<VstolRecorder>,
     health_red_announced: bool,
     previous_wire_plane: [Option<(f64, f64)>; 4],
     wire_crossings: Vec<WireCrossingEvidence>,
@@ -1955,6 +1959,9 @@ pub struct TrackResult {
     /// Raw horizontal speed at the first accepted touchdown evidence. No
     /// VL/RVL threshold is applied before the live corpus is validated.
     pub touchdown_horizontal_speed_mps: Option<f64>,
+    /// Ship-relative series, phases and per-phase measurements of a V/STOL recovery
+    /// (`crate::vstol_phases`), diagnostic only. `None` for an arrested recovery.
+    pub vstol_phases: Option<VstolPhaseReport>,
     pub hook_observation: HookObservation,
     pub wire_estimation: WireEstimateEvidence,
     pub arrest_confirmation: ArrestConfirmationEvidence,
@@ -2059,6 +2066,7 @@ impl Track {
             events: Vec::new(),
             spot_zone: SpotZoneObservation::default(),
             touchdown_horizontal_speed_mps: None,
+            vstol_recorder: VstolRecorder::new(carrier_info, plane_info),
             health_red_announced: false,
             previous_wire_plane: [None; 4],
             wire_crossings: Vec::new(),
@@ -2378,6 +2386,11 @@ impl Track {
         let distance = ray_from_plane_to_carrier.mag();
         if sample.is_valid() {
             self.observe_vstol_spot_zone(carrier, plane);
+        }
+        // Before the outcome checks below: the series must go on after a DCS waveoff call, and
+        // take the samples captured before a touchdown whose event arrived first.
+        if let Some(recorder) = &mut self.vstol_recorder {
+            recorder.observe(sample);
         }
         let is_arrested_recovery = matches!(&self.carrier_info.recovery, CarrierRecovery::Arrested);
         if is_arrested_recovery && sample_valid {
@@ -2767,6 +2780,9 @@ impl Track {
             {
                 if !self.entered_groove {
                     self.mark_fresh_groove_entry(plane.time);
+                    if let Some(recorder) = &mut self.vstol_recorder {
+                        recorder.enter_groove(sample);
+                    }
                 }
                 self.entered_groove = true;
             }
@@ -3073,6 +3089,9 @@ impl Track {
             cable_estimated: None,
         });
         self.landing_time = Some(plane.time);
+        if let Some(recorder) = &mut self.vstol_recorder {
+            recorder.touchdown(carrier, plane);
+        }
         self.touchdown_horizontal_speed_mps = Some(
             (plane.velocity.x * plane.velocity.x + plane.velocity.z * plane.velocity.z).sqrt(),
         );
@@ -3491,6 +3510,7 @@ impl Track {
             events: self.events,
             spot_zone: self.spot_zone,
             touchdown_horizontal_speed_mps: self.touchdown_horizontal_speed_mps,
+            vstol_phases: self.vstol_recorder.map(VstolRecorder::finish),
             hook_observation: self.hook_observation,
             wire_estimation,
             arrest_confirmation,

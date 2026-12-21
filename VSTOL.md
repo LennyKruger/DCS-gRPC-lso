@@ -40,6 +40,24 @@ Spot 7.5 bonus:
 
 Final V/STOL points = averaged approach points + spot bonus, capped at 5.0.
 
+## Phases after the last gate (diagnostic)
+
+The JSON report of a V/STOL pass carries a `vstol_phases` block (`src/vstol_phases.rs`). It does not
+change the grade, the points, the PNG or Discord.
+
+| Phase | What is measured |
+|---|---|
+| `approach` | from groove entry to the next phase: duration only, glide slope and lineup stay in `trajectory_deviations` |
+| `hover_abeam` | duration, altitude above the water, position against the spot, fore-and-aft and lateral excursions, highest speed relative to the ship |
+| `cross` | duration, height above the deck, fore-and-aft drift and excursion |
+| `vertical_descent` | hold over the landing point, start height, mean and highest sink rate, drift |
+| `touchdown` | speed relative to the ship, then sink rate, drift along and across the tramline and relative heading just before the contact |
+
+A phase that cannot be determined is left out and named in `absent_phases` with the reason. The
+detection thresholds are in `criteria`; they are `PROJECT-DERIVED` and were set on a simulated pass.
+The manual's 120 ft abeam and 50 ft above the deck (NAVAIR 00-80T-111 section 6.3) are in
+`manual_references` for comparison only. `series` holds the samples the measurements come from.
+
 ## Rendering
 
 V/STOL uses its own two-panel renderer and Tarawa assets:
