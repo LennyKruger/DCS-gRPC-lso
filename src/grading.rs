@@ -107,6 +107,50 @@ pub enum GradingAxis {
     Glideslope,
     Lineup,
     Aoa,
+    /// V/STOL, after the groove (`crate::vstol_grading`): height of the hover abeam the spot
+    /// against the hover altitude, in metres.
+    HoverHeight,
+    /// V/STOL: fore-and-aft position of the hover against abeam the spot, in metres.
+    HoverForeAft,
+    /// V/STOL: lateral position of the hover against the approach axis, in metres.
+    HoverLateral,
+    /// V/STOL: height of the cross against the cross height above the deck, in metres.
+    CrossHeight,
+    /// V/STOL: fore-and-aft position during the cross against the spot, in metres.
+    CrossForeAft,
+    /// V/STOL: horizontal distance from the spot during the vertical descent, in metres.
+    DescentDrift,
+}
+
+impl GradingAxis {
+    /// Short label for tables (`lso grade-ab`) and the DCS-against-LSO comparison.
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::Glideslope => "GS",
+            Self::Lineup => "LU",
+            Self::Aoa => "AoA",
+            Self::HoverHeight => "hover height",
+            Self::HoverForeAft => "hover fore-aft",
+            Self::HoverLateral => "hover lateral",
+            Self::CrossHeight => "cross height",
+            Self::CrossForeAft => "cross fore-aft",
+            Self::DescentDrift => "descent drift",
+        }
+    }
+
+    /// Whether the axis belongs to the V/STOL phases after the groove (in metres) rather than
+    /// to the groove itself (in degrees).
+    pub const fn is_vstol_phase(self) -> bool {
+        matches!(
+            self,
+            Self::HoverHeight
+                | Self::HoverForeAft
+                | Self::HoverLateral
+                | Self::CrossHeight
+                | Self::CrossForeAft
+                | Self::DescentDrift
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -145,6 +189,12 @@ pub enum ApproachZone {
     Middle,
     InClose,
     Ramp,
+    /// V/STOL, after the groove (`crate::vstol_grading`): the hover abeam the spot.
+    Hover,
+    /// V/STOL: the cross from abeam the spot to over it.
+    Cross,
+    /// V/STOL: the vertical descent onto the spot.
+    Descent,
 }
 
 impl ApproachZone {
@@ -152,8 +202,8 @@ impl ApproachZone {
         match self {
             Self::Start => 1.0,
             Self::Middle => 1.2,
-            Self::InClose => 1.5,
-            Self::Ramp => 2.0,
+            Self::InClose | Self::Hover | Self::Cross => 1.5,
+            Self::Ramp | Self::Descent => 2.0,
         }
     }
 
@@ -163,6 +213,32 @@ impl ApproachZone {
             Self::Middle => "MIDDLE",
             Self::InClose => "IN CLOSE",
             Self::Ramp => "RAMP",
+            Self::Hover => "HOVER",
+            Self::Cross => "CROSS",
+            Self::Descent => "DESCENT",
+        }
+    }
+
+    /// The right-hand column of the convention table (`convention_effective_severity`): little
+    /// time left to correct. The V/STOL hover and cross are early: the pilot holds them, and the
+    /// LSO corrects them with "Check" calls (NAVAIR 00-80T-111 §6.3), before the landing.
+    /// PROJECT-DERIVED.
+    const fn is_late(self) -> bool {
+        matches!(self, Self::InClose | Self::Ramp | Self::Descent)
+    }
+
+    /// Tenth added inside a convention band so that, between two episodes of the same band, the
+    /// later one is reported as the deciding episode. Stays under 0.5, so that it never reaches
+    /// the next band (`grade_from_episode_set` reads `OK` below 1.5).
+    const fn convention_step(self) -> f64 {
+        match self {
+            Self::Start => 0.0,
+            Self::Middle => 0.1,
+            Self::InClose => 0.2,
+            Self::Ramp => 0.3,
+            Self::Hover => 0.35,
+            Self::Cross => 0.4,
+            Self::Descent => 0.45,
         }
     }
 }
@@ -185,11 +261,13 @@ impl CorrectionDeadlines {
         ramp: 0.75,
     };
 
+    /// The V/STOL hover and cross take the `start` deadline and the descent the `in_close` one:
+    /// `crate::vstol_grading` gives its phase policy its own values for both.
     const fn for_zone(&self, zone: ApproachZone) -> f64 {
         match zone {
-            ApproachZone::Start => self.start,
+            ApproachZone::Start | ApproachZone::Hover | ApproachZone::Cross => self.start,
             ApproachZone::Middle => self.middle,
-            ApproachZone::InClose => self.in_close,
+            ApproachZone::InClose | ApproachZone::Descent => self.in_close,
             ApproachZone::Ramp => self.ramp,
         }
     }
@@ -323,7 +401,7 @@ impl DeviationSizes {
         gross: 3.0,
     };
 
-    fn severity(&self, value: f64) -> EpisodeSeverity {
+    pub(crate) fn severity(&self, value: f64) -> EpisodeSeverity {
         match value.abs() {
             v if v < self.small => EpisodeSeverity::None,
             v if v < self.moderate => EpisodeSeverity::Small,
@@ -424,6 +502,10 @@ pub struct CatobarGradingPolicy {
     /// Minimum swing (degrees) for a leg of a glideslope or lineup oscillation to count, see
     /// `OSCILLATION_MIN_SWING_DEG`; `aoa_oscillation_min_swing_deg` is its AoA counterpart.
     pub oscillation_min_swing_deg: f64,
+    /// Distance to the end of the series (metres) inside which a peak lies in the `RAMP` zone
+    /// (`LATE_WINDOW_DISTANCE_M` in every CATOBAR policy). `0.0` removes the zone: the V/STOL
+    /// groove ends abeam the spot, where there is no ramp (`crate::vstol_grading`).
+    pub ramp_distance_m: f64,
 }
 
 impl CatobarGradingPolicy {
@@ -489,6 +571,7 @@ impl CatobarGradingPolicy {
         cut: CutLimits::COMPILED,
         perfect: PerfectLimits::COMPILED,
         oscillation_min_swing_deg: OSCILLATION_MIN_SWING_DEG,
+        ramp_distance_m: LATE_WINDOW_DISTANCE_M,
     };
     pub const PROTOTYPE: Self = Self {
         touchdown_ends_correction_assessment: true,
@@ -507,6 +590,7 @@ impl CatobarGradingPolicy {
         cut: CutLimits::COMPILED,
         perfect: PerfectLimits::COMPILED,
         oscillation_min_swing_deg: OSCILLATION_MIN_SWING_DEG,
+        ramp_distance_m: LATE_WINDOW_DISTANCE_M,
     };
     /// `PROTOTYPE` plus the LSO convention table, the gross-AoA tier at 2 degrees outside the
     /// band (PROJECT-DERIVED: about two indexer units on the F-14, two and a half on the T-45,
@@ -531,6 +615,7 @@ impl CatobarGradingPolicy {
         cut: CutLimits::COMPILED,
         perfect: PerfectLimits::COMPILED,
         oscillation_min_swing_deg: OSCILLATION_MIN_SWING_DEG,
+        ramp_distance_m: LATE_WINDOW_DISTANCE_M,
     };
 }
 
@@ -569,7 +654,7 @@ fn convention_effective_severity(
         CorrectionQuality::Good if !returned_to_none => CorrectionQuality::Average,
         other => other,
     };
-    let late = matches!(zone, ApproachZone::InClose | ApproachZone::Ramp);
+    let late = zone.is_late();
     let band = match (severity, correction) {
         (EpisodeSeverity::None, _) => return 0.0,
         (EpisodeSeverity::Small, CorrectionQuality::Good) => OK,
@@ -599,13 +684,7 @@ fn convention_effective_severity(
         }
         (EpisodeSeverity::Large, _) => NO_GRADE,
     };
-    let zone_step = match zone {
-        ApproachZone::Start => 0.0,
-        ApproachZone::Middle => 0.1,
-        ApproachZone::InClose => 0.2,
-        ApproachZone::Ramp => 0.3,
-    };
-    band + zone_step
+    band + zone.convention_step()
 }
 
 /// The policy every production entry point uses (`compute_pass_grade_with_reason`,
@@ -1274,22 +1353,26 @@ fn grade_gate_values(gs_deviation_deg: f64, lineup_deg: f64, quarter_nm: bool) -
     }
 }
 
+/// One sample of one graded axis. `zone` is where the sample lies: from the distance in the
+/// groove (`approach_zone`), or the V/STOL phase it belongs to.
 #[derive(Debug, Clone, Copy)]
-struct AxisObservation {
-    time: f64,
-    distance_m: f64,
-    value: f64,
-    normalized_error: f64,
-    severity: EpisodeSeverity,
-    classification: &'static str,
+pub(crate) struct AxisObservation {
+    pub(crate) time: f64,
+    pub(crate) zone: ApproachZone,
+    pub(crate) value: f64,
+    pub(crate) normalized_error: f64,
+    pub(crate) severity: EpisodeSeverity,
+    pub(crate) classification: &'static str,
 }
 
-fn approach_zone(distance_m: f64) -> ApproachZone {
+/// Zone of a groove sample `distance_m` from the end of the series. `ramp_distance_m` is
+/// `CatobarGradingPolicy::ramp_distance_m`.
+pub(crate) fn approach_zone(distance_m: f64, ramp_distance_m: f64) -> ApproachZone {
     if distance_m > crate::track::GATE_HALF_NM {
         ApproachZone::Start
     } else if distance_m > crate::track::GATE_QUARTER_NM {
         ApproachZone::Middle
-    } else if distance_m > LATE_WINDOW_DISTANCE_M {
+    } else if distance_m > ramp_distance_m {
         ApproachZone::InClose
     } else {
         ApproachZone::Ramp
@@ -1438,7 +1521,7 @@ fn near_deck_equivalent_deg(
     (offset_m / reference_m).atan().to_degrees()
 }
 
-fn build_axis_episodes(
+pub(crate) fn build_axis_episodes(
     axis: GradingAxis,
     observations: &[AxisObservation],
     affects_grade: bool,
@@ -1496,7 +1579,7 @@ fn build_axis_episodes(
                 })
                 .unwrap_or((0, &slice[0]));
             let peak_value = peak.value;
-            let peak_zone = approach_zone(peak.distance_m);
+            let peak_zone = peak.zone;
             let post_peak = &slice[peak_index..];
             let min_swing_deg =
                 if axis == GradingAxis::Aoa && policy.aoa_oscillation_min_swing_deg > 0.0 {
@@ -1699,7 +1782,7 @@ fn build_axis_episodes(
     episodes
 }
 
-fn classify_catobar_episodes(
+pub(crate) fn classify_catobar_episodes(
     trajectory: &[TrajectoryDeviation],
     datums: &[Datum],
     plane_info: Option<&AirplaneInfo>,
@@ -1737,7 +1820,7 @@ fn classify_catobar_episodes(
             let error = near_deck(sample.gs_deviation_deg, sample.distance_m);
             AxisObservation {
                 time: sample.timestamp_dcs,
-                distance_m: sample.distance_m,
+                zone: approach_zone(sample.distance_m, policy.ramp_distance_m),
                 value: sample.gs_deviation_deg,
                 normalized_error: error,
                 severity: policy.glideslope_sizes.severity(error),
@@ -1759,7 +1842,7 @@ fn classify_catobar_episodes(
             let error = sample.lineup_deg;
             AxisObservation {
                 time: sample.timestamp_dcs,
-                distance_m: sample.distance_m,
+                zone: approach_zone(sample.distance_m, policy.ramp_distance_m),
                 value: sample.lineup_deg,
                 normalized_error: error,
                 severity: policy.lineup_sizes.severity(error),
@@ -1817,7 +1900,7 @@ fn classify_catobar_episodes(
                 };
                 Some(AxisObservation {
                     time: sample.time,
-                    distance_m: sample.x,
+                    zone: approach_zone(sample.x, policy.ramp_distance_m),
                     value: sample.aoa,
                     normalized_error,
                     severity,
@@ -1964,7 +2047,7 @@ pub(crate) fn grade_from_gates_with_reason_and_policy(
 /// measured exactly at the gate. A sustained excessive sink rate or bank angle in that same zone
 /// (`dangerous_sink_rate_or_bank_reason`) is graded the same way; see its doc comment for why
 /// those thresholds carry no NATOPS-numeric backing, unlike `GS_CUT_LOW_DEG`.
-fn danger_cut_reason(
+pub(crate) fn danger_cut_reason(
     gates: &GateDeviations,
     trajectory: &[TrajectoryDeviation],
     cut: &CutLimits,
@@ -2069,7 +2152,7 @@ fn legacy_gate_only_grade(
     }
 }
 
-fn grade_from_episode_set(episodes: &[GradingEpisode]) -> (PassGrade, String) {
+pub(crate) fn grade_from_episode_set(episodes: &[GradingEpisode]) -> (PassGrade, String) {
     let Some(worst) = episodes
         .iter()
         .filter(|episode| episode.affects_grade)
@@ -2094,7 +2177,10 @@ fn grade_from_episode_set(episodes: &[GradingEpisode]) -> (PassGrade, String) {
     (grade, episode_reason(grade, worst))
 }
 
-fn episode_reason(grade: PassGrade, episode: &GradingEpisode) -> String {
+pub(crate) fn episode_reason(grade: PassGrade, episode: &GradingEpisode) -> String {
+    if episode.axis.is_vstol_phase() {
+        return vstol_phase_episode_reason(grade, episode);
+    }
     let axis = match episode.axis {
         GradingAxis::Glideslope => "écart de pente".to_string(),
         GradingAxis::Lineup => "lineup".to_string(),
@@ -2106,13 +2192,9 @@ fn episode_reason(grade: PassGrade, episode: &GradingEpisode) -> String {
                 _ => "hors vitesse",
             }
         ),
+        _ => unreachable!("V/STOL phase axes are worded by vstol_phase_episode_reason"),
     };
-    let severity = match episode.maximum_severity {
-        EpisodeSeverity::None => "nul",
-        EpisodeSeverity::Small => "léger",
-        EpisodeSeverity::Medium => "moyen",
-        EpisodeSeverity::Large => "gros",
-    };
+    let severity = severity_word(episode.maximum_severity);
     let correction = match episode.correction {
         CorrectionQuality::Good => "corrigé rapidement après le pic et stabilisé",
         // The series ended (touchdown, or the last sample of a pass with no known outcome)
@@ -2135,6 +2217,55 @@ fn episode_reason(grade: PassGrade, episode: &GradingEpisode) -> String {
     )
 }
 
+pub(crate) const fn severity_word(severity: EpisodeSeverity) -> &'static str {
+    match severity {
+        EpisodeSeverity::None => "nul",
+        EpisodeSeverity::Small => "léger",
+        EpisodeSeverity::Medium => "moyen",
+        EpisodeSeverity::Large => "gros",
+    }
+}
+
+/// Pilot reason of an episode of the V/STOL phases after the groove: the phase and the direction
+/// are in the axis words, and an episode still open at the end of its phase had no time left
+/// for a correction inside it.
+fn vstol_phase_episode_reason(grade: PassGrade, episode: &GradingEpisode) -> String {
+    let positive = matches!(
+        episode.peak_classification,
+        "high" | "forward" | "wide" | "off_spot"
+    );
+    let axis = match (episode.axis, positive) {
+        (GradingAxis::HoverHeight, true) => "stationnaire trop haut",
+        (GradingAxis::HoverHeight, false) => "stationnaire trop bas",
+        (GradingAxis::HoverForeAft, true) => "stationnaire en avant du travers du spot",
+        (GradingAxis::HoverForeAft, false) => "stationnaire en arrière du travers du spot",
+        (GradingAxis::HoverLateral, true) => "stationnaire trop écarté du navire",
+        (GradingAxis::HoverLateral, false) => "stationnaire trop près du navire",
+        (GradingAxis::CrossHeight, true) => "translation trop haute",
+        (GradingAxis::CrossHeight, false) => "translation trop basse",
+        (GradingAxis::CrossForeAft, true) => "translation en avant du spot",
+        (GradingAxis::CrossForeAft, false) => "translation en arrière du spot",
+        _ => "descente verticale décalée du spot",
+    };
+    let correction = match episode.correction {
+        CorrectionQuality::Good => "corrigé rapidement et stabilisé",
+        CorrectionQuality::Average
+            if episode.correction_reason
+                == "trajectory_ended_before_correction_could_be_assessed" =>
+        {
+            "encore présent à la fin de la phase"
+        }
+        CorrectionQuality::Average => "correction réelle, mais tardive ou incomplète",
+        CorrectionQuality::Poor => "sans retour stable vers la cible",
+        CorrectionQuality::NotAssessed => "conservé à titre diagnostique",
+    };
+    format!(
+        "{}: {axis}, écart {}, {correction}.",
+        grade.label(),
+        severity_word(episode.maximum_severity)
+    )
+}
+
 /// Whether every gate and every continuous-trajectory sample stayed inside the `_OK_` tolerance
 /// band (`OK_PERFECT_GS_HIGH_DEG`/`OK_PERFECT_GS_LOW_DEG`/`OK_PERFECT_LU_ABS_DEG`). Gates are
 /// already bracket/skew-validated single points of trusted evidence, so each one is checked
@@ -2142,7 +2273,7 @@ fn episode_reason(grade: PassGrade, episode: &GradingEpisode) -> String {
 /// noise-pardon as everywhere else in this module (`PERSISTENCE_MIN_CONSECUTIVE_SAMPLES`): one
 /// isolated, non-repeating frame outside the band does not by itself deny `_OK_`, since a real
 /// perfect pass should not be punished for a single unrelated telemetry hiccup.
-fn is_amplitude_perfect(
+pub(crate) fn is_amplitude_perfect(
     gates: &GateDeviations,
     trajectory: &[TrajectoryDeviation],
     limits: &PerfectLimits,
@@ -2186,7 +2317,9 @@ fn is_amplitude_perfect(
 /// than inventing a signal.
 /// used to build a plain-language reason (see `grade_from_gates_with_reason`). Checks GS before
 /// lineup, matching the order the original boolean OR evaluated them in.
-fn trend_worsening_detail(trajectory: &[TrajectoryDeviation]) -> Option<(&'static str, f64)> {
+pub(crate) fn trend_worsening_detail(
+    trajectory: &[TrajectoryDeviation],
+) -> Option<(&'static str, f64)> {
     let reference_time = trajectory.last()?.timestamp_dcs;
     let window: Vec<&TrajectoryDeviation> = trajectory
         .iter()
@@ -2300,7 +2433,7 @@ fn dangerous_sink_rate_or_bank_reason(
 /// Returns which axis oscillated and how many reversals it made, if any -- used to build a
 /// plain-language reason (see `grade_from_gates_with_reason`). Checks GS before lineup, matching
 /// the order the original boolean OR evaluated them in.
-fn oscillation_detail(
+pub(crate) fn oscillation_detail(
     trajectory: &[TrajectoryDeviation],
     min_swing_deg: f64,
 ) -> Option<(&'static str, usize)> {
@@ -3978,7 +4111,7 @@ mod tests {
             .iter()
             .map(|&(time, distance_m, value)| AxisObservation {
                 time,
-                distance_m,
+                zone: approach_zone(distance_m, LATE_WINDOW_DISTANCE_M),
                 value,
                 normalized_error: value,
                 severity: severity(value),

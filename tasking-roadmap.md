@@ -380,12 +380,39 @@ translation, régularité, taux de descente, dérive au toucher, distance au spo
    (`height_above_deck_m` proche de 0) ; heure de l'événement `Land` contre `contact_time_dcs` ;
    `series_skipped_*` et `max_sample_gap_s` ; taille du JSON. Les seuils de `criteria` ne sont
    réglés que sur la simulation : les corriger sur ces vols avant l'étape 3.
-3. **Fixer les seuils sur ces vols, puis basculer la note** de la moyenne des trois portes vers les
-   épisodes. C'est à cette étape seulement que se décident : l'entrée en groove V/STOL sur roll-out
-   (détecteur distinct de celui du Case I), les tailles d'écart propres au V/STOL (constantes
-   distinctes), `_OK_` V/STOL, le devenir du bonus de spot et la correction de la référence de
-   toucher avec recalibration du spot. Le stationnaire reste un élément noté ou un diagnostic,
-   jamais un `C` automatique.
+3. **Notation par épisodes : règles décidées le 21 décembre 2026, calculée en parallèle, pas en
+   production.** Le bloc JSON `vstol_assessment` et le second tableau de `grade-ab` la donnent à
+   côté de la note de production (voir AGENTS.md, « Notation V/STOL par épisodes »). Exercée sur
+   la simulation et sur les 41 rapports IA, jamais sur un vol humain. Reste, avec les vols de
+   l'étape 2 : régler les seuils en comparant les deux notes dans `grade-ab` (tailles des phases
+   en mètres, lectures du toucher, Cut à 5 m/s, délais des phases, critères de `vstol_phases`),
+   puis basculer d'un coup : `GRADING_VERSION` v8, note et points de production, Discord, PNG et
+   SQLite, retrait du bonus de spot (lettre conservée), section V/STOL de `lso.toml` et de la page
+   de réglages, notice pilote V/STOL. La correction de la référence de toucher et la recalibration
+   du spot restent hors de ce chantier.
+
+Points ouverts de la notation par épisodes, à trancher avant la bascule :
+
+- **Groove au-dessus de 500 ft.** Un groove volé en entier au-dessus de 500 ft MSL n'a aucun
+  échantillon noté et sort `NC`, sans points, au lieu d'un `--` : la garde de 500 ft de la
+  trajectoire V/STOL a été gardée telle quelle.
+- **Observation source invalide dans le bracket d'une porte.** Elle reste bloquante en V/STOL
+  (`invalid_telemetry`), donc aussi pour la notation par épisodes, alors que les portes n'y sont
+  plus que des mesures ; à aligner sur la règle CATOBAR à la bascule.
+- **Échantillons de circuit espacés.** Avant la zone notée de production (3/4 NM et 500 ft), un
+  `datum` sur quatre est gardé : 0,2 s à 20 Hz en source bufferisée, mais 0,4 s en unary à
+  10 Hz, où un roll-out au-delà de 3/4 NM ne serait ni confirmé ni couvert.
+- **Pente près du travers.** Sous 100 m, un écart de pente est mesuré en hauteur à 100 m : 0,87 m
+  suffit pour un petit écart, ce qui peut être serré pour un avion qui ralentit vers le
+  stationnaire.
+- **Stationnaire non reconnu.** Un stationnaire trop agité pour les critères de `hover_abeam`
+  n'est pas noté du tout (simulation : 15 m d'aller-retour en 8 s).
+- **Distance au spot et référence de toucher.** Sur la simulation, un nez décalé de 20° lit 1,2 m
+  du spot à cause du décalage latéral de `AV8B.landing_reference` (point plus bas) : cette passe
+  perd `_OK_`.
+- **Anciens rapports IA.** Les cinq posés de la capture `20261221-150734` sortent `C` : leur
+  lecture de contact, faite par un binaire antérieur au datage à l'arrivée sur le pont, mesure la
+  traversée du pont (13 m/s).
 
 Garde CATOBAR à chaque étape : tests complets verts et `grade-ab` sans aucune note changée sur les
 rapports CATOBAR locaux.
@@ -393,18 +420,13 @@ rapports CATOBAR locaux.
 Constats de la simulation Case 1 du 20 décembre 2026 (`src/vstol_simulation.rs`, géométrie
 supposée, à confronter à un vol réel avant toute décision) :
 
-- **Porte 3/4 NM lue dans le virage — à arbitrer.** Le manuel donne un groove de 1/2 à 3/4 NM ;
-  pour un roll-out à 0,6 NM ou moins, la porte 3/4 NM porte le lineup du virage (2° à 6°) et coûte
-  une note à une approche volée sur l'axe ; pour un roll-out à 0,4 NM elle est invalide et la passe
-  posée n'est pas notée (encore valide à 0,45 NM, avec 9° de lineup). C'est le défaut déjà traité
-  en CATOBAR par l'entrée en groove confirmée. Décider d'une entrée en groove V/STOL (roll-out) ou
-  d'un autre jeu de mesures.
-- **Référence de pente à 3/4 NM — à arbitrer.** Un groove tenu à 300 ft, bas de la plage du
-  manuel, se lit 0,74° bas à 3/4 NM, parce que la référence est une droite à 3° sans palier.
-- **Seuils d'étiquette — à arbitrer.** L'approche passe à `OK` dès 3,5 de moyenne, la note finale à
-  4,0 seulement : une approche `OK` à 3,67 posée à plus de 5 m du spot devient `(OK)`. `_OK_`
-  n'existe pas en V/STOL alors que 5,0 points sont atteignables et que NAVAIR 00-80T-111 §16.7
-  donne 5,0 à l'`OK` souligné. `grade_reason` nomme la note d'approche, pas la note finale.
+- **Porte 3/4 NM lue dans le virage, référence sans palier, seuils d'étiquette — tranchés le
+  21 décembre 2026, en production seulement à la bascule.** Pour un roll-out à 0,6 NM, la porte
+  3/4 NM porte le lineup du virage et coûte une note (4,33 points) ; à 0,4 NM la passe n'est pas
+  notée ; un groove à 300 ft se lit 0,74° bas à 3/4 NM (4,67 points) ; l'approche passe à `OK`
+  dès 3,5 de moyenne et la note finale à 4,0 ; `_OK_` n'existe pas. La notation par épisodes
+  règle les quatre (roll-out, palier de 300 ft, points selon la note, `_OK_` V/STOL) : ces passes
+  y sont `_OK_`. La note de production garde ces défauts jusqu'à la bascule.
 - **Référence de toucher AV-8B — bug probable, à vérifier.** `AV8B.landing_reference` porte ses
   3,43 m sur l'axe latéral du repère avion (z est l'axe avant), alors qu'elle vise le poste
   pilote. Si le spot 7.5 a été calibré avec ce même décalage, un posé aligné sur le navire se lit
@@ -503,10 +525,10 @@ trouvés viennent du script MOOSE `Ops.Airboss`, qui est un précédent logiciel
 - **Ce que cela éclaire.** La pente à 3° coupe 350 ft à 0,72 NM et 300 ft à 0,57 NM : à 3/4 NM un
   avion en palier dans la plage du manuel est sous la droite par construction. La lecture « basse »
   de la porte 3/4 NM et sa lecture en virage relèvent donc du même défaut de mesure, pas du
-  pilotage. Les bandes V/STOL actuelles sont les constantes compilées CATOBAR
-  (`GS_SLIGHT_*`, `GS_SIGNIFICANT`, `LU_SLIGHT`, `LU_MEDIUM`, `src/grading.rs`) : toute bande propre
-  au V/STOL doit passer par des constantes distinctes, ces constantes étant aussi les valeurs par
-  défaut CATOBAR.
+  pilotage. Les bandes de la note de production V/STOL sont les constantes compilées CATOBAR
+  (`GS_SLIGHT_*`, `GS_SIGNIFICANT`, `LU_SLIGHT`, `LU_MEDIUM`, `src/grading.rs`) ; celles de la
+  notation par épisodes sont des constantes distinctes (`GROOVE_POLICY` et tailles des phases,
+  `src/vstol_grading.rs`), égales aux valeurs CATOBAR pour le groove.
 
 ## Détection du cas de recovery (Case I / II / III)
 

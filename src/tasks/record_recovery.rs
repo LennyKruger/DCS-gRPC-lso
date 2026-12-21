@@ -186,6 +186,11 @@ struct RecoveryReport<'a> {
     /// event and the aircraft was seen resting on the deck. Absent without a touchdown.
     #[serde(skip_serializing_if = "Option::is_none")]
     touchdown_basis: Option<&'static str>,
+    /// V/STOL grading by episodes (`crate::vstol_grading`), computed beside the production grade
+    /// and written here as information only: the grade, points, Discord, PNG and SQLite are the
+    /// production ones. Absent for an arrested recovery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vstol_assessment: Option<&'a crate::vstol_grading::VstolAssessment>,
     /// Ship-relative V/STOL series from groove entry to touchdown, the phases found in it and
     /// their measurements (`crate::vstol_phases`). Diagnostic only: no grading rule reads it.
     /// Absent for an arrested recovery.
@@ -1893,6 +1898,7 @@ pub async fn record_recovery(
         spot_zone: &track.spot_zone,
         touchdown_horizontal_speed_mps: track.touchdown_horizontal_speed_mps,
         touchdown_basis: track.touchdown_basis,
+        vstol_assessment: track.vstol_assessment.as_ref(),
         vstol_phases: track.vstol_phases.as_ref(),
         final_coverage: track.final_coverage,
         hook_observation: &track.hook_observation,

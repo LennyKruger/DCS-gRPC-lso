@@ -61,7 +61,7 @@ landings, and not yet flown by a human pilot.
 ## Phases after the last gate (diagnostic)
 
 The JSON report of a V/STOL pass carries a `vstol_phases` block (`src/vstol_phases.rs`). It does not
-change the grade or the points. Discord and the approach PNG show it as one line per phase, with no
+change the grade or the points; the grading by episodes below, information only, reads it. Discord and the approach PNG show it as one line per phase, with no
 grade symbol, and the PNG adds a top view of the track in the ship's frame, from the arrival in
 slow flight by the ship to the contact, coloured by phase. Nothing of it goes to SQLite.
 
@@ -77,6 +77,42 @@ A phase that cannot be determined is left out and named in `absent_phases` with 
 detection thresholds are in `criteria`; they are `PROJECT-DERIVED` and were set on a simulated pass.
 The manual's 120 ft abeam and 50 ft above the deck (NAVAIR 00-80T-111 section 6.3) are in
 `manual_references` for comparison only. `series` holds the samples the measurements come from.
+
+## Grading by episodes (information only)
+
+The JSON report also carries `vstol_assessment` (`src/vstol_grading.rs`, policy
+`vstol-episodes-v1`): a second grade, computed beside the one above and changing nothing else. The
+grade, the points, Discord, the PNG and SQLite are those of the gates and the spot bonus until
+human flights have been compared with it. `lso grade-ab` prints it for every V/STOL report, in a
+table of its own, next to the recorded grade.
+
+- **Groove**: from the roll-out (Case I detector) or a straight-in arrival (Case III detector) to
+  abeam spot 7.5, or to the start of the hover, the cross or the descent if one comes first. If
+  the aircraft passed abeam the spot before (the AI flies over the ship at 800 ft before its
+  pattern), the later groove is the one graded. Graded like CATOBAR on glideslope and lineup,
+  without AoA and without a `RAMP` zone: `START` beyond 926 m, `MIDDLE` to 463 m, `IN CLOSE` in the
+  last 463 m. The reference is the 3° slope to 120 ft abeam the spot; above it the aircraft is
+  high, and in level flight between 300 ft and that slope it is on reference. The samples must
+  come inside 463 m with no interval over 300 ms; the three gates are measures only.
+- **Hover** (`hover_abeam`): height against 120 ft above the water (3/6/12 m), position fore and
+  aft of abeam the spot (5/10/20 m), distance from the approach axis (5/10/15 m).
+- **Cross**: height against 50 ft above the deck (3/6/12 m), position fore and aft of the spot
+  (5/10/20 m).
+- **Vertical descent**: horizontal drift from the touchdown point (2/4/8 m).
+- **Touchdown**, three single readings sized like a deviation left at the end of the pass (small
+  `OK`, moderate `(OK)`, gross `--`): sink rate at the contact (2/3/4 m/s), drift at the contact
+  (0.5/1/2 m/s, only after a vertical descent) and distance from spot 7.5 (1/3/5 m).
+
+Each phase is graded by the CATOBAR episode engine on its samples: a deviation still there when
+the pilot leaves the hover or the cross was not corrected; one still there at the contact had no
+time left. A phase that was not recognised is not graded; a phase hidden by a capture gap, or
+holding one over 300 ms, takes the points away. The worst of the groove, the phases and the
+readings decides. Points follow the grade as in CATOBAR (`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2,
+`C` 0); the spot letter stays shown, without bonus. `C`: the CATOBAR Cuts in the last 463 m of the
+groove, or a contact at 5 m/s of sink rate or more; never for the hover. `_OK_`: no deviation
+anywhere, the groove inside the `_OK_` band, every reading under its small size (so on the spot
+within 1 m); no groove time. Every value is `PROJECT-DERIVED` (user decisions of 21 December
+2026); the heights of NAVAIR 00-80T-111 section 6.3 are references, not tolerances.
 
 ## Rendering
 

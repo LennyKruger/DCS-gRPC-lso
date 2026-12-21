@@ -72,6 +72,22 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- V/STOL grading by episodes, computed beside the production grade and written in the JSON
+  report as information only (`vstol_assessment`, policy `vstol-episodes-v1`;
+  `src/vstol_grading.rs`, `replay_vstol_groove` in `src/track.rs`). The groove, from a Case I
+  roll-out or a Case III straight-in to abeam spot 7.5 (or the start of the hover), is graded by
+  the CATOBAR episode engine without AoA and without a `RAMP` zone, against a reference whose
+  level segment down to 300 ft reads no deviation; continuous coverage replaces the three gates.
+  The hover, the cross and the vertical descent are graded by the same engine on their own
+  measures in metres, the touchdown by three readings (sink rate, drift, spot distance); the
+  worst decides, points follow the grade, a contact at 5 m/s or more is a Cut, `_OK_` exists.
+  Grade, points, Discord, PNG and SQLite stay the production ones (gates and spot bonus).
+  `lso grade-ab` now prints the V/STOL reports in a second table, recorded grade against this
+  one. User decisions of 21 December 2026; every value is `PROJECT-DERIVED`, waiting for human
+  flights before any switch. The engine itself gained zones and axes for the phases
+  (`GradingAxis`, `ApproachZone`, `CatobarGradingPolicy::ramp_distance_m`, `src/grading.rs`)
+  without changing any CATOBAR grade: `grade-ab .ignore`, the `tests/recordings` replays and
+  their PNGs are identical.
 - V/STOL phases shown on Discord and on the approach PNG, still without any grade
   (`VstolPhaseReport::display_lines`, `src/vstol_phases.rs`; `draw_vstol_phases`,
   `src/draw.rs`; `src/tasks/record_recovery.rs`): one line per phase (hover against 120 ft, cross

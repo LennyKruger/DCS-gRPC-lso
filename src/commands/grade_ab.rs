@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::data::{AirplaneInfo, CarrierInfo, CarrierRecovery};
 use crate::grading::{
     compute_catobar_assessment_with_policy, CatobarAssessment, CatobarEvidence,
-    CatobarGradingPolicy, GradingAxis,
+    CatobarGradingPolicy,
 };
 use crate::track::{
     replay_gate_trajectory_and_groove, Datum, GateCaptureMethod, GateDatum, GateDeviations,
@@ -58,6 +58,21 @@ struct ReportInput {
     #[serde(default)]
     trajectory_deviations: Vec<TrajectoryInput>,
     datums: Vec<DatumInput>,
+    /// V/STOL only, for the grading by episodes (`crate::vstol_grading`).
+    #[serde(default)]
+    grade_points: Option<f64>,
+    #[serde(default)]
+    spot_distance_m: Option<f64>,
+    #[serde(default)]
+    vstol_phases: Option<crate::vstol_grading::PhaseInput>,
+    #[serde(default)]
+    telemetry_quality: Option<TelemetryCausesInput>,
+}
+
+#[derive(serde::Deserialize)]
+struct TelemetryCausesInput {
+    #[serde(default)]
+    unavailability_causes: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -345,9 +360,11 @@ pub fn execute(opts: Opts) -> Result<(), crate::error::Error> {
     );
     let mut graded = 0usize;
     let mut changes = std::collections::BTreeMap::<(String, String), usize>::new();
+    let mut vstol_rows = Vec::new();
     for path in files {
         match analyze(&path, opts.episodes, configured.as_ref()) {
-            Ok(Some(row)) => {
+            Ok(Some(Analysis::Vstol(line))) => vstol_rows.push(line),
+            Ok(Some(Analysis::Catobar(row))) => {
                 println!("{}", row.line);
                 if let Some((default_grade, configured_grade)) = row.configured {
                     graded += 1;
@@ -365,7 +382,24 @@ pub fn execute(opts: Opts) -> Result<(), crate::error::Error> {
     if let Some((label, _)) = &configured {
         println!("\n{}", change_summary(label, graded, &changes));
     }
+    // V/STOL reports in their own table, after the CATOBAR one, which they leave unchanged.
+    if !vstol_rows.is_empty() {
+        println!("\n{}", vstol_table_header());
+        for line in vstol_rows {
+            println!("{line}");
+        }
+    }
     Ok(())
+}
+
+/// Header of the V/STOL table: the recorded production grade (mean of the three gates plus the
+/// spot bonus) against the grading by episodes of `crate::vstol_grading`, which the report
+/// carries as information only.
+fn vstol_table_header() -> String {
+    format!(
+        "| report | outcome | DCS LSO | recorded | {} | cause | groove entry | groove end | phases graded | deciding |\n|---|---|---|---|---|---|---|---|---|---|",
+        crate::vstol_grading::VSTOL_GRADING_POLICY
+    )
 }
 
 /// Closing lines of a run with a non-default configuration: how many reports it re-grades
@@ -472,17 +506,19 @@ fn policy_cell(assessment: &CatobarAssessment) -> String {
         let detail = worst.map_or(String::new(), |episode| {
             format!(
                 " ({} {} {:.1})",
-                match episode.axis {
-                    GradingAxis::Glideslope => "GS",
-                    GradingAxis::Lineup => "LU",
-                    GradingAxis::Aoa => "AoA",
-                },
+                episode.axis.short_label(),
                 episode.most_severe_zone.label().to_lowercase(),
                 episode.effective_severity
             )
         });
         format!(" `{}`{detail} |", assessment.grade.label())
     }
+}
+
+/// What one report gave: a CATOBAR row, or a V/STOL row of the second table.
+enum Analysis {
+    Catobar(Row),
+    Vstol(String),
 }
 
 /// One table row, plus the grades under the compiled defaults and under the active
@@ -496,7 +532,7 @@ fn analyze(
     path: &Path,
     list_episodes: bool,
     configured: Option<&(String, CatobarGradingPolicy)>,
-) -> Result<Option<Row>, crate::error::Error> {
+) -> Result<Option<Analysis>, crate::error::Error> {
     let bytes = std::fs::read(path).map_err(|source| crate::error::Error::file_at(path, source))?;
     let mut input: ReportInput = serde_json::from_slice(&bytes)
         .map_err(|source| crate::error::Error::json_at(path, source))?;
@@ -507,7 +543,13 @@ fn analyze(
         return Ok(None);
     };
     if carrier.is_vstol() {
-        return Ok(None);
+        return Ok(Some(Analysis::Vstol(vstol_row(
+            path,
+            input,
+            plane,
+            carrier,
+            list_episodes,
+        ))));
     }
     let ideal_base_alt = match carrier.recovery {
         CarrierRecovery::Arrested => 0.0,
@@ -633,14 +675,7 @@ fn analyze(
         (None, _) => "no DCS comment".to_string(),
         (Some(_), None) => String::new(),
     };
-    let report = if input.recording_started_at.is_empty() {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("unknown")
-            .to_string()
-    } else {
-        input.recording_started_at.clone()
-    };
+    let report = report_name(path, &input);
     let dcs = input
         .dcs_grading
         .as_deref()
@@ -654,7 +689,7 @@ fn analyze(
         input.outcome,
         normalized_recorded_grade(&input.pass_grade),
     );
-    Ok(Some(Row {
+    Ok(Some(Analysis::Catobar(Row {
         line,
         configured: configured.zip(convention).map(|(configured, convention)| {
             (
@@ -662,7 +697,131 @@ fn analyze(
                 configured.grade.label().to_string(),
             )
         }),
-    }))
+    })))
+}
+
+fn report_name(path: &Path, input: &ReportInput) -> String {
+    if input.recording_started_at.is_empty() {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("unknown")
+            .to_string()
+    } else {
+        input.recording_started_at.clone()
+    }
+}
+
+fn points_label(points: Option<f64>) -> String {
+    points.map_or("no points".to_string(), |points| format!("{points:.2}"))
+}
+
+/// One row of the V/STOL table: the grading by episodes recomputed from the report's `datums`
+/// and `vstol_phases`, exactly as `Track::finish` computes it live.
+fn vstol_row(
+    path: &Path,
+    input: ReportInput,
+    plane: &'static AirplaneInfo,
+    carrier: &'static CarrierInfo,
+    list_episodes: bool,
+) -> String {
+    let report = report_name(path, &input);
+    let grading = parse_grading(&input.grading);
+    let blocking_cause = input.telemetry_quality.as_ref().and_then(|quality| {
+        quality
+            .unavailability_causes
+            .iter()
+            .find_map(|cause| match cause.as_str() {
+                "telemetry_gap" => Some("telemetry_gap"),
+                "invalid_telemetry" => Some("invalid_telemetry"),
+                "buffer_limit" => Some("buffer_limit"),
+                _ => None,
+            })
+    });
+    let assessment =
+        crate::vstol_grading::VstolReference::for_pass(carrier, plane).map(|reference| {
+            crate::vstol_grading::assess(crate::vstol_grading::VstolGradingInput {
+                grading: &grading,
+                dcs_grading: input.dcs_grading.as_deref(),
+                samples: input
+                    .datums
+                    .iter()
+                    .map(|datum| ReplaySample {
+                        time: datum.time,
+                        x: datum.x,
+                        y: datum.y,
+                        alt: datum.alt,
+                        valid: datum.telemetry_valid,
+                        skew_ms: datum.skew_ms,
+                        roll_deg: datum.roll_deg,
+                    })
+                    .collect(),
+                reference,
+                phases: input.vstol_phases.clone(),
+                spot_distance_m: input.spot_distance_m,
+                blocking_cause,
+            })
+        });
+    let dcs = input
+        .dcs_grading
+        .as_deref()
+        .and_then(|comment| crate::lso_notation::parse(comment).grade)
+        .unwrap_or("none");
+    let recorded = format!(
+        "`{}` {}",
+        normalized_recorded_grade(&input.pass_grade),
+        points_label(input.grade_points)
+    );
+    let Some(assessment) = assessment else {
+        return format!(
+            "| {report} | {} | {dcs} | {recorded} | not a V/STOL carrier | | | | | |",
+            input.outcome
+        );
+    };
+    let entry = assessment
+        .groove
+        .entry
+        .as_ref()
+        .map_or("none".to_string(), |entry| {
+            format!("{} @ {:.0} m", entry.trigger, entry.distance_m)
+        });
+    let mut line = format!(
+        "| {report} | {} | {dcs} | {recorded} | `{}` {} | {} | {entry} | {} ({} samples) | {} | {} |",
+        input.outcome,
+        assessment.grade,
+        points_label(assessment.points),
+        assessment.cause,
+        assessment.groove.end_basis,
+        assessment.groove.sample_count,
+        if assessment.graded_phases.is_empty() {
+            "none".to_string()
+        } else {
+            assessment.graded_phases.join(", ")
+        },
+        assessment.reason,
+    );
+    if list_episodes {
+        for episode in &assessment.episodes {
+            line.push_str(&format!(
+                "\n      {:?} {} max={:?} corr={:?} ({}) eff={:.2} dur={:.2}s peak={:.2}@{:.2}",
+                episode.axis,
+                episode.most_severe_zone.label(),
+                episode.maximum_severity,
+                episode.correction,
+                episode.correction_reason,
+                episode.effective_severity,
+                episode.duration_s,
+                episode.peak_value,
+                episode.peak_at_dcs,
+            ));
+        }
+        for reading in &assessment.touchdown_readings {
+            line.push_str(&format!(
+                "\n      {} {:.2} {} size={:?}",
+                reading.measure, reading.value, reading.unit, reading.size
+            ));
+        }
+    }
+    line
 }
 
 #[cfg(test)]

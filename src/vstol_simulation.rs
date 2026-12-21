@@ -18,7 +18,9 @@ use std::f64::consts::PI;
 use ultraviolet::{DRotor3, DVec3};
 
 use crate::data::{AirplaneInfo, CarrierInfo, CarrierRecovery};
-use crate::grading::{PassGrade, SpotGrade};
+use crate::grading::{
+    ApproachZone, CorrectionQuality, EpisodeSeverity, GradingAxis, PassGrade, SpotGrade,
+};
 use crate::track::{Completeness, GateStatus, Grading, Track, TrackResult};
 use crate::transform::Transform;
 use crate::vstol_phases::VstolPhaseReport;
@@ -1321,4 +1323,228 @@ fn the_png_of_a_vstol_pass_shows_its_phases_under_the_two_views() {
         height > height_without + 500,
         "{height} vs {height_without}"
     );
+}
+
+fn assessment(flown: &Flown) -> &crate::vstol_grading::VstolAssessment {
+    flown
+        .result
+        .vstol_assessment
+        .as_ref()
+        .expect("a V/STOL pass carries the grading by episodes")
+}
+
+fn deciding_axes(flown: &Flown) -> Vec<(GradingAxis, ApproachZone)> {
+    assessment(flown)
+        .episodes
+        .iter()
+        .map(|episode| (episode.axis, episode.peak_zone))
+        .collect()
+}
+
+#[test]
+fn the_episode_grading_reads_the_textbook_pass_as_perfect_beside_the_production_grade() {
+    let flown = fly(CaseOnePass::textbook());
+    let assessment = assessment(&flown);
+    assert_eq!(assessment.policy, "vstol-episodes-v1");
+    assert_eq!(
+        assessment.verdict_effect,
+        "diagnostic_only_not_the_production_grade"
+    );
+    assert_eq!(assessment.grade, "_OK_", "{}", assessment.reason);
+    assert_eq!(assessment.points, Some(5.0));
+    assert!(assessment.points_eligible);
+    assert_eq!(assessment.cause, "graded");
+    // Rolled out on the axis at 3/4 NM, confirmed 0.75 s later.
+    let entry = assessment.groove.entry.as_ref().expect("groove entry");
+    assert_eq!(entry.trigger, crate::track::CASE_I_GROOVE_TRIGGER);
+    assert!(
+        entry.distance_m > 1_300.0 && entry.distance_m < 1_389.0,
+        "{}",
+        entry.distance_m
+    );
+    assert_eq!(assessment.groove.end_basis, "abeam_the_spot");
+    assert!(assessment.groove.coverage.unwrap().covered);
+    assert_eq!(
+        assessment.graded_phases,
+        ["hover_abeam", "cross", "vertical_descent"]
+    );
+    assert!(assessment.episodes.is_empty());
+    assert_eq!(assessment.touchdown_readings.len(), 3);
+    assert!(assessment
+        .touchdown_readings
+        .iter()
+        .all(|reading| reading.size == EpisodeSeverity::None));
+    // Information only: the production grade is the gates and the spot bonus.
+    assert_eq!(flown.result.pass_grade, PassGrade::Ok);
+    assert_close(points(&flown), 5.0, "production points");
+    let json = serde_json::to_value(assessment).unwrap();
+    assert_eq!(json["grade"], "_OK_");
+    assert!(json["groove"]["entry"]["distance_m"].is_number());
+}
+
+#[test]
+fn the_episode_grading_does_not_depend_on_the_ship_or_on_how_the_landing_was_seen() {
+    let ship = [(135.0, 15.0), (270.0, 25.0), (42.0, 0.0)].map(|(heading, kt)| {
+        (
+            format!("heading {heading}, {kt} kt"),
+            CaseOnePass {
+                ship_heading_deg: heading,
+                ship_speed_mps: kt * NM / 3_600.0,
+                ..CaseOnePass::textbook()
+            },
+        )
+    });
+    let landing = [
+        (
+            "no DCS event".to_string(),
+            CaseOnePass {
+                touchdown_event: false,
+                on_deck_s: 12.0,
+                ..CaseOnePass::textbook()
+            },
+        ),
+        (
+            "fall through the deck".to_string(),
+            CaseOnePass {
+                touchdown_event: false,
+                fall_through_s: Some(8.0),
+                on_deck_s: 12.0,
+                ..CaseOnePass::textbook()
+            },
+        ),
+        (
+            "DCS waveoff call, landed anyway".to_string(),
+            CaseOnePass {
+                waveoff_call_before_contact_s: Some(5.0),
+                ..CaseOnePass::textbook()
+            },
+        ),
+    ];
+    for (case, pass) in ship.into_iter().chain(landing) {
+        let flown = fly(pass);
+        let assessment = assessment(&flown);
+        assert_eq!(assessment.grade, "_OK_", "{case}: {}", assessment.reason);
+        assert_eq!(assessment.points, Some(5.0), "{case}");
+    }
+}
+
+#[test]
+fn the_groove_is_graded_from_its_roll_out_and_its_level_segment_is_on_reference() {
+    // 300 ft is the bottom of the manual's groove: level there is not low.
+    let level_300_ft = fly(CaseOnePass {
+        groove_altitude_ft: 300.0,
+        ..CaseOnePass::textbook()
+    });
+    assert_eq!(assessment(&level_300_ft).grade, "_OK_");
+    assert!(points(&level_300_ft) < 5.0, "the gates read it low");
+
+    // A roll-out inside 3/4 NM: the 3/4 NM gate taken in the turn no longer counts.
+    for (groove_length_nm, closest_entry_m, farthest_entry_m) in
+        [(0.6, 926.0, 1_111.0), (0.4, 463.0, 741.0)]
+    {
+        let flown = fly(CaseOnePass {
+            groove_length_nm,
+            ..CaseOnePass::textbook()
+        });
+        let assessment = assessment(&flown);
+        let entry = assessment.groove.entry.as_ref().unwrap().distance_m;
+        assert!(
+            entry > closest_entry_m && entry < farthest_entry_m,
+            "{groove_length_nm} NM: entry at {entry}"
+        );
+        assert_eq!(assessment.grade, "_OK_", "{groove_length_nm} NM");
+    }
+    let roll_out_at_04_nm = fly(CaseOnePass {
+        groove_length_nm: 0.4,
+        ..CaseOnePass::textbook()
+    });
+    assert_eq!(roll_out_at_04_nm.result.pass_grade, PassGrade::Incomplete);
+}
+
+#[test]
+fn each_deviation_is_graded_in_the_phase_where_it_happens() {
+    // Production grade: OK in every case; the episode grading reads the deviation.
+    let ballooned = fly(CaseOnePass {
+        ballooned_ft: 30.0,
+        ..CaseOnePass::textbook()
+    });
+    assert_eq!(assessment(&ballooned).grade, "--");
+    assert_eq!(
+        deciding_axes(&ballooned),
+        [
+            (GradingAxis::Glideslope, ApproachZone::InClose),
+            (GradingAxis::HoverHeight, ApproachZone::Hover),
+            (GradingAxis::CrossHeight, ApproachZone::Cross),
+        ]
+    );
+
+    let hover_ahead = fly(CaseOnePass {
+        hover_ahead_m: 30.0,
+        ..CaseOnePass::textbook()
+    });
+    assert_eq!(assessment(&hover_ahead).grade, "--");
+    assert!(assessment(&hover_ahead)
+        .reason
+        .contains("stationnaire en avant du travers du spot, écart gros"));
+
+    // A forward drift of 12 m in the middle of the cross, corrected before its end.
+    let bulge = fly(CaseOnePass {
+        cross_bulge_m: 12.0,
+        ..CaseOnePass::textbook()
+    });
+    assert_eq!(assessment(&bulge).grade, "OK");
+    assert_eq!(
+        deciding_axes(&bulge),
+        [(GradingAxis::CrossForeAft, ApproachZone::Cross)]
+    );
+    assert_eq!(
+        assessment(&bulge).episodes[0].correction,
+        CorrectionQuality::Good
+    );
+
+    // The spot distance is a touchdown reading; the letter stays the production one.
+    for (past_spot_m, grade, points_new) in [(2.0, "OK", 4.0), (4.0, "(OK)", 3.0), (8.0, "--", 2.0)]
+    {
+        let flown = fly(CaseOnePass {
+            touchdown_past_spot_m: past_spot_m,
+            ..CaseOnePass::textbook()
+        });
+        assert_eq!(
+            assessment(&flown).grade,
+            grade,
+            "{past_spot_m} m past the spot"
+        );
+        assert_eq!(assessment(&flown).points, Some(points_new));
+    }
+
+    // Ten seconds of vertical descent read 1.5 m/s at the contact; three read 4.9 m/s, gross;
+    // two and a half, 5.9 m/s: a hard landing, cut.
+    let firm = fly(CaseOnePass {
+        descent_s: 3.0,
+        ..CaseOnePass::textbook()
+    });
+    assert_eq!(assessment(&firm).grade, "--");
+    let hard = fly(CaseOnePass {
+        descent_s: 2.5,
+        ..CaseOnePass::textbook()
+    });
+    assert_eq!(assessment(&hard).grade, "C");
+    assert_eq!(assessment(&hard).points, Some(0.0));
+    assert!(assessment(&hard).cut_reason.is_some());
+    for flown in [&ballooned, &hover_ahead, &bulge, &firm, &hard] {
+        assert_eq!(flown.result.pass_grade, PassGrade::Ok);
+    }
+}
+
+#[test]
+fn a_phase_that_is_not_recognised_is_not_graded() {
+    // A hover that wanders 15 m fore and aft is too fast to be recognised as a hover.
+    let flown = fly(CaseOnePass {
+        hover_wander_m: 15.0,
+        hover_s: 8.0,
+        ..CaseOnePass::textbook()
+    });
+    let assessment = assessment(&flown);
+    assert_eq!(assessment.graded_phases, ["cross", "vertical_descent"]);
+    assert_eq!(assessment.grade, "_OK_");
 }
