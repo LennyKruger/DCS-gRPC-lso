@@ -430,7 +430,7 @@ notation ne s'en tire. Le corpus étant sous `.ignore/`, il entre désormais dan
   les quatre passes du navire B restent fermées en `WO?` avant le posé (point plus bas). Reste à
   vérifier avec un pilote humain, dont les événements et la hauteur au repos peuvent différer :
   bande de 0,2 m, 2 s et 1 m sont réglés sur l'IA seule.
-- **Contact d'un posé IA daté à l'arrivée sur le pont — corrigé, non revalidé en direct.** Dans
+- **Contact d'un posé IA daté à l'arrivée sur le pont — corrigé, revalidé avec l'IA seulement.** Dans
   les posés avec événement, l'origine descend à 3-5 m/s sous le pont dans la dernière seconde ;
   dans les posés sans événement, elle traverse le pont et tombe 44 à 53 m dessous en 6 à 10 s,
   puis l'avion est replacé sur le pont, toutes vitesses relatives et cap relatif exactement nuls.
@@ -440,9 +440,11 @@ notation ne s'en tire. Le corpus étant sous `.ignore/`, il entre désormais dan
   huit posés du navire A sont datés 6 à 10 s avant la remise sur le pont ; en direct au troisième
   essai (`captures/20261221-162649/`, commit `1589ddf`), les cinq posés du navire A le sont aussi,
   deux sans événement (8 s avant la remise sur le pont) et trois avec un événement reçu sous le
-  pont (3 à 5 s avant lui). Un pilote humain ne devrait pas traverser le pont.
-- **Clôture en remise de gaz pendant un stationnaire loin du spot — corrigé, non revalidé en
-  direct.** Avec le vent par le travers, l'IA, nez au vent (jusqu'à 57° de cap relatif), dérive
+  pont (3 à 5 s avant lui) ; au cinquième essai (`captures/20261221-184019/`, commit `f5483cf`),
+  les huit posés des deux navires le sont aussi. Un pilote humain ne devrait pas traverser le
+  pont.
+- **Clôture en remise de gaz pendant un stationnaire loin du spot — corrigé, revalidé avec l'IA
+  seulement.** Avec le vent par le travers, l'IA, nez au vent (jusqu'à 57° de cap relatif), dérive
   vers l'avant et à bâbord à ~15 m au-dessus du pont, à 2-3,5 m/s ; à plus de 150 m du point de
   toucher, la track se fermait en `WO?` avant le posé (quatre passes sur quatre au second essai).
   La règle de départ est désormais suspendue tant que l'avion reste lent, bas et près du spot
@@ -452,8 +454,12 @@ notation ne s'en tire. Le corpus étant sous `.ignore/`, il entre désormais dan
   et 1,5 m/s, avant de revenir se poser. Au quatrième essai, avec 600 m, les trois passes B qui se
   sont posées ont été fermées quand l'IA est revenue d'un bond vers le pont (59 m/s relatifs en
   un échantillon depuis environ 365 m à bâbord). Un avion bas et proche qui se rapproche du spot
-  n'est désormais plus lu comme partant, quelle que soit sa vitesse ; reste à rejouer la mission
-  en direct, puis à confronter les seuils (10 m/s, 60 m, 600 m) à un pilote humain.
+  n'est désormais plus lu comme partant, quelle que soit sa vitesse. Au cinquième essai
+  (`captures/20261221-184019/`, commit `f5483cf`), les trois passes B qui se sont posées sont
+  `Recovered` (`--`, 2,0 points, spot D à 141 m), et une quatrième, encore en stationnaire au-dessus
+  du pont à la fin de la mission, restait suivie. Reste à confronter les seuils (10 m/s, 60 m,
+  600 m) à un pilote humain, et à voir combien de temps un stationnaire prolongé garde la passe
+  ouverte.
 - **Nouvel enregistrement d'un avion arrêté sur le pont.** Un AV-8B arrêté à l'avant du pont est
   à plus de 200 m du spot 7.5 : le détecteur ne l'exclut plus et ouvre une tentative fantôme.
 - **Phases ancrées sur le spot 7.5.** L'IA arrive tout droit sur une ligne 27 à 37 m à bâbord du

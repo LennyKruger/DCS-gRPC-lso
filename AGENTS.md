@@ -135,10 +135,13 @@ Branche `dev`, 21 décembre 2026 :
   `d13532e` (600 m, sans le rapprochement), un événement sur huit posés : les cinq posés du navire
   A sont lus et datés à l'arrivée sur le pont (quatre par le repli, un par événement), les trois
   passes B qui se sont posées sont fermées en `WO?` au moment où l'IA revient d'un bond vers le
-  pont (59 m/s relatifs en un échantillon, depuis environ 365 m à bâbord). Le binaire courant
-  (rapprochement compris) n'a pas été exercé en direct ; appliquée aux séries JSON des six passes
-  B des deux derniers essais, sa règle ne les ferme jamais. `grade-ab .ignore` reste identique
-  (il relit les JSON). Comportement de l'IA DCS : aucun pilote humain n'a exercé ces règles ;
+  pont (59 m/s relatifs en un échantillon, depuis environ 365 m à bâbord) ; `20261221-184019`,
+  binaire du commit `f5483cf` (rapprochement compris), deux événements sur huit posés : les huit
+  posés, cinq sur le navire A et trois sur le navire B, sont `Recovered` (`--`, 2,0 points, spot D
+  à 119-156 m) et datés à l'arrivée sur le pont (six par le repli, 7,6 à 8,2 s avant la remise
+  sur le pont ; deux par événement, 2,8 et 5,3 s avant lui) ; B4 est resté en attente à 914 m sans
+  approcher, B5 était encore en stationnaire à 33 m au-dessus du pont, suivi, à la fin de la
+  mission, sans rapport. `grade-ab .ignore` reste identique (il relit les JSON). Comportement de l'IA DCS : aucun pilote humain n'a exercé ces règles ;
 - position brute du porte-avions (`datums[].raw_carrier_position`, 218 rapports locaux) : elle
   avance sans palier entre deux échantillons. La position lissée (`filtered_carrier_position`)
   retarde de 1,5 à 3,6 m en source bufferisée et de 5 à 20 m en unary (médianes par rapport).
