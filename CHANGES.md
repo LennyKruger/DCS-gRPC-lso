@@ -8,6 +8,11 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- V/STOL: a single invalid source reading inside a gate bracket is judged like any other short
+  hole, as in CATOBAR: diagnostic when the two valid readings around it are at most 300 ms apart.
+  Why: since `project-derived-v8` the V/STOL grade reads continuous series, not the gates.
+  `assess_invalid_source_observation_coverage` (`src/track.rs`) no longer takes the gates; the
+  test of the former gate rule is removed, the V/STOL one now expects `diagnostic_covered_short_gap`.
 - V/STOL graded by episodes in production, `GRADING_VERSION` `project-derived-v8` (user decision,
   21 December 2026, before any human flight). `Track::finish` (`src/track.rs`) takes grade, points
   and reason from `vstol_assessment` (`src/vstol_grading.rs`, `verdict_effect =

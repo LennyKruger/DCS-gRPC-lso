@@ -407,9 +407,6 @@ Points ouverts de la notation par épisodes, passée en production sans les tran
 - **Groove au-dessus de 500 ft.** Un groove volé en entier au-dessus de 500 ft MSL n'a aucun
   échantillon noté et sort `NC`, sans points, au lieu d'un `--` : la garde de 500 ft de la
   trajectoire V/STOL a été gardée telle quelle.
-- **Observation source invalide dans le bracket d'une porte.** Elle reste bloquante en V/STOL
-  (`invalid_telemetry`), donc aussi pour la notation par épisodes, alors que les portes n'y sont
-  plus que des mesures ; à aligner sur la règle CATOBAR.
 - **Échantillons de circuit espacés.** Avant la zone notée de production (3/4 NM et 500 ft), un
   `datum` sur quatre est gardé : 0,2 s à 20 Hz en source bufferisée, mais 0,4 s en unary à
   10 Hz, où un roll-out au-delà de 3/4 NM ne serait ni confirmé ni couvert.

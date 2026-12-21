@@ -4949,9 +4949,6 @@ impl Track {
             &self.source_capture_anchors,
             self.groove_entry_time,
             self.landing_time,
-            self.carrier_info
-                .is_vstol()
-                .then_some(&self.gate_deviations),
         );
         self.telemetry_quality.pattern_invalid_samples = self
             .telemetry_quality
@@ -5124,16 +5121,14 @@ struct InvalidSourceCoverageSummary {
 /// Decide whether retained source-side errors materially remove coverage from the final scored
 /// segment. This function classifies evidence only: it never interpolates a transform or adds a
 /// trajectory sample. A non-blocking hole must be exactly one missing source sequence, bounded by
-/// the immediately adjacent valid source sequences/ticks, and span at most 300 ms. `gates` is
-/// given only when the grade is read from the point gates (V/STOL): the hole must then also stay
-/// out of the real bracket of a gate. A CATOBAR grade is read from the continuous trajectory
-/// (`catobar_final_coverage`), on which a gate bracket is no different from any other interval.
+/// the immediately adjacent valid source sequences/ticks, and span at most 300 ms. CATOBAR and
+/// V/STOL alike: both grades are read from continuous series (`catobar_final_coverage`,
+/// `crate::vstol_grading`), on which a gate bracket is no different from any other interval.
 fn assess_invalid_source_observation_coverage(
     observations: &mut [InvalidSourceObservation],
     anchors: &[SourceCaptureAnchor],
     groove_entry_time: Option<f64>,
     touchdown_time: Option<f64>,
-    gates: Option<&GateDeviations>,
 ) -> InvalidSourceCoverageSummary {
     let mut summary = InvalidSourceCoverageSummary::default();
     let mut invalid_sequences = observations
@@ -5149,14 +5144,6 @@ fn assess_invalid_source_observation_coverage(
         .filter(|anchor| anchor.capture_time_dcs.is_finite())
         .collect::<Vec<_>>();
     sorted_anchors.sort_by_key(|anchor| anchor.sequence);
-
-    let gate_brackets = gates.map_or_else(Vec::new, |gates| {
-        vec![
-            &gates.three_quarter_quality,
-            &gates.half_quality,
-            &gates.quarter_quality,
-        ]
-    });
 
     for observation in observations {
         let anchor_index =
@@ -5228,26 +5215,12 @@ fn assess_invalid_source_observation_coverage(
         let short_real_gap = isolated_sequence
             && exact_time_inside_bounds
             && coverage_gap_ms.is_some_and(|gap_ms| gap_ms <= SAMPLE_GAP_WARNING_MS + 1.0e-6);
-        let touches_gate = match observation.capture_time_dcs {
-            Some(time) => gate_brackets
-                .iter()
-                .any(|quality| gate_contains_time(quality, time)),
-            None => ordered_bounds.is_some_and(|(previous, next)| {
-                gate_brackets.iter().any(|quality| {
-                    gate_intersects_interval(
-                        quality,
-                        previous.capture_time_dcs,
-                        next.capture_time_dcs,
-                    )
-                })
-            }),
-        };
 
         let verdict_effect = match attribution {
             ScoringSegmentAttribution::BeforeGroove | ScoringSegmentAttribution::AfterTouchdown => {
                 InvalidSourceVerdictEffect::DiagnosticOutsideScoredSegment
             }
-            ScoringSegmentAttribution::InScoredSegment if short_real_gap && !touches_gate => {
+            ScoringSegmentAttribution::InScoredSegment if short_real_gap => {
                 InvalidSourceVerdictEffect::DiagnosticCoveredShortGap
             }
             ScoringSegmentAttribution::InScoredSegment => {
@@ -5331,22 +5304,6 @@ fn classify_source_time_bounds(
     } else {
         ScoringSegmentAttribution::IndeterminateMissingSourceTime
     }
-}
-
-fn gate_contains_time(quality: &GateQuality, time: f64) -> bool {
-    quality.status == GateStatus::Valid
-        && quality
-            .bracket_start_time_dcs
-            .zip(quality.bracket_end_time_dcs)
-            .is_some_and(|(start, end)| start <= time && time <= end)
-}
-
-fn gate_intersects_interval(quality: &GateQuality, lower: f64, upper: f64) -> bool {
-    quality.status == GateStatus::Valid
-        && quality
-            .bracket_start_time_dcs
-            .zip(quality.bracket_end_time_dcs)
-            .is_some_and(|(start, end)| lower <= end && start <= upper)
 }
 
 fn capture_gate_from_window(
@@ -6268,19 +6225,12 @@ mod tests {
         }
     }
 
-    /// The rule for a grade read from the point gates (V/STOL).
+    /// The rule for a scored segment from 10 to 20 s.
     fn assess_source_errors(
         observations: &mut [InvalidSourceObservation],
         anchors: &[SourceCaptureAnchor],
-        gates: &GateDeviations,
     ) -> InvalidSourceCoverageSummary {
-        assess_invalid_source_observation_coverage(
-            observations,
-            anchors,
-            Some(10.0),
-            Some(20.0),
-            Some(gates),
-        )
+        assess_invalid_source_observation_coverage(observations, anchors, Some(10.0), Some(20.0))
     }
 
     #[test]
@@ -6295,7 +6245,6 @@ mod tests {
         let summary = assess_source_errors(
             &mut observations,
             &[source_anchor(9, 9, 15.0), source_anchor(11, 11, 15.2)],
-            &GateDeviations::default(),
         );
 
         assert_eq!(summary.covered_short_gap, 1);
@@ -6322,7 +6271,6 @@ mod tests {
         let summary = assess_source_errors(
             &mut observations,
             &[source_anchor(9, 9, 15.0), source_anchor(11, 11, 15.3)],
-            &GateDeviations::default(),
         );
         assert_eq!(summary.covered_short_gap, 1);
         assert_eq!(summary.blocking, 0);
@@ -6340,7 +6288,6 @@ mod tests {
         let summary = assess_source_errors(
             &mut observations,
             &[source_anchor(9, 9, 15.0), source_anchor(11, 11, 15.301)],
-            &GateDeviations::default(),
         );
         assert_eq!(summary.covered_short_gap, 0);
         assert_eq!(summary.blocking, 1);
@@ -6371,7 +6318,6 @@ mod tests {
         let summary = assess_source_errors(
             &mut observations,
             &[source_anchor(9, 9, 15.0), source_anchor(12, 12, 15.2)],
-            &GateDeviations::default(),
         );
         assert_eq!(summary.blocking, 2);
         assert!(observations
@@ -6397,7 +6343,7 @@ mod tests {
                 0,
             ),
         ];
-        let summary = assess_source_errors(&mut observations, &[], &GateDeviations::default());
+        let summary = assess_source_errors(&mut observations, &[]);
         assert_eq!(summary.outside_segment, 2);
         assert_eq!(summary.blocking, 0);
         assert_eq!(
@@ -6411,38 +6357,6 @@ mod tests {
         assert!(observations.iter().all(|observation| {
             observation.verdict_effect == InvalidSourceVerdictEffect::DiagnosticOutsideScoredSegment
         }));
-    }
-
-    #[test]
-    fn source_error_inside_a_valid_gate_bracket_remains_blocking_when_the_gates_grade() {
-        let mut observations = vec![invalid_source_observation(
-            10,
-            Some(15.1),
-            SourceObservationEntity::Aircraft,
-            "read_error",
-            0,
-        )];
-        let gates = GateDeviations {
-            half_quality: GateQuality {
-                status: GateStatus::Valid,
-                reason: None,
-                bracket_gap_ms: Some(200.0),
-                bracket_start_time_dcs: Some(15.0),
-                bracket_end_time_dcs: Some(15.2),
-                coverage_source: None,
-            },
-            ..GateDeviations::default()
-        };
-        let summary = assess_source_errors(
-            &mut observations,
-            &[source_anchor(9, 9, 15.0), source_anchor(11, 11, 15.2)],
-            &gates,
-        );
-        assert_eq!(summary.blocking, 1);
-        assert_eq!(
-            observations[0].verdict_effect,
-            InvalidSourceVerdictEffect::BlockingCoverageGap
-        );
     }
 
     /// A track with a 10 Hz final from 1 400 m to 100 m (times 1.1 to 3.7 s), a valid 1/2 NM
@@ -6501,30 +6415,12 @@ mod tests {
             InvalidSourceVerdictEffect::DiagnosticCoveredShortGap
         );
         assert_eq!(result.pass_grade, PassGrade::Ok, "{}", result.grade_reason);
-
-        // Without the gate rule the same hole, measured directly, is covered.
-        let mut observations = vec![invalid_source_observation(
-            10,
-            Some(15.1),
-            SourceObservationEntity::Aircraft,
-            "read_error",
-            0,
-        )];
-        let summary = assess_invalid_source_observation_coverage(
-            &mut observations,
-            &[source_anchor(9, 9, 15.0), source_anchor(11, 11, 15.2)],
-            Some(10.0),
-            Some(20.0),
-            None,
-        );
-        assert_eq!(summary.covered_short_gap, 1);
-        assert_eq!(summary.blocking, 0);
     }
 
     #[test]
-    fn a_vstol_source_error_on_a_gate_still_blocks_its_grade() {
-        // The V/STOL grade is the average of its gate readings: a hole inside a gate bracket
-        // still blocks it.
+    fn a_vstol_source_error_on_a_gate_is_judged_like_any_other_short_hole() {
+        // The V/STOL grade by episodes reads continuous series, not the gates: the same short
+        // hole inside the 1/2 NM bracket stays diagnostic, as in CATOBAR.
         let carrier = CarrierInfo::by_type("LHA_Tarawa").unwrap();
         let plane = AirplaneInfo::by_type("AV8BNA").unwrap();
         let mut track = track_with_a_source_error_inside_the_half_nm_gate(carrier, plane);
@@ -6532,9 +6428,9 @@ mod tests {
         let result = track.finish();
         assert_eq!(
             result.telemetry_quality.invalid_source_observations[0].verdict_effect,
-            InvalidSourceVerdictEffect::BlockingCoverageGap
+            InvalidSourceVerdictEffect::DiagnosticCoveredShortGap
         );
-        assert!(result
+        assert!(!result
             .telemetry_quality
             .unavailability_causes
             .contains(&Completeness::InvalidTelemetry));
@@ -6554,7 +6450,6 @@ mod tests {
         let summary = assess_source_errors(
             &mut observations,
             &[source_anchor(9, 99, 15.0), source_anchor(11, 101, 15.2)],
-            &GateDeviations::default(),
         );
         assert_eq!(summary.covered_short_gap, 1);
         assert_eq!(
@@ -6579,11 +6474,7 @@ mod tests {
             "invalid_data",
             123_456,
         )];
-        let summary = assess_source_errors(
-            &mut observations,
-            &[source_anchor(9, 99, 15.0)],
-            &GateDeviations::default(),
-        );
+        let summary = assess_source_errors(&mut observations, &[source_anchor(9, 99, 15.0)]);
         assert_eq!(summary.indeterminate, 1);
         assert_eq!(summary.blocking, 1);
         assert_eq!(
