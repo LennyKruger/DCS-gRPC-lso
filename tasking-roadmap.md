@@ -419,15 +419,22 @@ de l'IA apparus en vol, huit rapports. Fichiers dans `.ignore/vstol-ia/` : missi
 rapports et Tacview complet du serveur. Comportement de l'IA DCS, pas d'un pilote : aucun seuil de
 notation ne s'en tire. Le corpus étant sous `.ignore/`, il entre désormais dans `grade-ab .ignore`.
 
-- **Toucher V/STOL fondé sur le seul événement DCS — bug confirmé.** Sur huit posés constatés,
+- **Toucher V/STOL sans événement DCS — corrigé, non revalidé en vol.** Sur huit posés constatés,
   deux seulement ont émis `Land`/`RunwayTouch`, et dans ces deux cas l'avion était passé 7 à 8 m
-  sous le pont (origine à 13,8 m MSL, contre 21,9 m pour un AV-8B posé). Les six autres se sont
-  posés sans événement : la passe finit en `ApproachOnly`/`telemetry_gap` quand l'avion disparaît,
-  ou en `WO?`. Un toucher géométrique de repli (hauteur ≈ 0 et vitesse relative nulle, tenues)
-  reste à décider ; à revérifier avec un pilote humain, dont les événements peuvent différer.
-- **Fin de série d'un posé IA inutilisable.** Dans la dernière seconde, l'origine descend à 3-5
-  m/s sous le pont, puis l'avion est replacé sur le pont, toutes vitesses relatives et cap relatif
-  exactement nuls. Taux de descente et dérive « au contact » n'y mesurent rien.
+  sous le pont (origine à 13,8 m MSL, contre 21,9 m pour un AV-8B posé). Un toucher de repli lit
+  désormais le posé sur le pont (voir AGENTS.md, « Toucher V/STOL ») ; rejoué sur les ACMI de cette
+  capture, il relit trois des six posés sans événement (`--`, 2,0 points, 109 à 144 m en avant du
+  spot 7.5). Les trois autres restent fermés en `WO?` avant le posé (point plus bas). Reste à
+  rejouer la mission `.ignore/vstol-ia/` avec le binaire courant, puis à vérifier avec un pilote
+  humain, dont les événements et la hauteur au repos peuvent différer : bande de 0,2 m, 2 s et
+  1 m sont réglés sur l'IA seule.
+- **Fin de série d'un posé IA inutilisable.** Dans les posés avec événement, l'origine descend à
+  3-5 m/s sous le pont dans la dernière seconde ; dans les posés sans événement, elle traverse le
+  pont et tombe 40 à 51 m dessous en une dizaine de secondes, puis l'avion est replacé sur le
+  pont, toutes vitesses relatives et cap relatif exactement nuls. Taux de descente et dérive « au
+  contact » n'y mesurent rien, et le toucher de repli, qui attend le repos sur le pont, date le
+  contact au replacement, une dizaine de secondes après le passage réel du pont. Dater le contact
+  au franchissement du pont reste à décider ; un pilote humain ne devrait pas traverser le pont.
 - **Clôture en remise de gaz pendant un stationnaire en avant — bug confirmé.** Avec le vent par
   le travers, l'IA, nez au vent (jusqu'à 57° de cap relatif), dérive vers l'avant et à bâbord à
   ~15 m au-dessus du pont ; à plus de 150 m du point de toucher (spot 7.5) la track se ferme en

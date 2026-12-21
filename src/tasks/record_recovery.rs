@@ -182,6 +182,10 @@ struct RecoveryReport<'a> {
     events: &'a [crate::track::EventEvidence],
     spot_zone: &'a crate::track::SpotZoneObservation,
     touchdown_horizontal_speed_mps: Option<f64>,
+    /// V/STOL only: `dcs_event`, or `settled_on_deck_without_dcs_event` when DCS sent no touchdown
+    /// event and the aircraft was seen resting on the deck. Absent without a touchdown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    touchdown_basis: Option<&'static str>,
     /// Ship-relative V/STOL series from groove entry to touchdown, the phases found in it and
     /// their measurements (`crate::vstol_phases`). Diagnostic only: no grading rule reads it.
     /// Absent for an arrested recovery.
@@ -1611,6 +1615,11 @@ pub async fn record_recovery(
             Grading::Recovered { .. } => match track.arrest_evidence {
                 "hook_transient" => "hook_transient_arrest_without_dcs_wire",
                 "kinematic" => "kinematic_arrest_without_wire",
+                _ if track.touchdown_basis
+                    == Some(crate::vstol_phases::TOUCHDOWN_SOURCE_SETTLED) =>
+                {
+                    "settled_on_deck_without_dcs_event"
+                }
                 _ => "correlated_touchdown",
             },
             Grading::Unknown => "unknown",
@@ -1877,6 +1886,7 @@ pub async fn record_recovery(
         events: &track.events,
         spot_zone: &track.spot_zone,
         touchdown_horizontal_speed_mps: track.touchdown_horizontal_speed_mps,
+        touchdown_basis: track.touchdown_basis,
         vstol_phases: track.vstol_phases.as_ref(),
         hook_observation: &track.hook_observation,
         event_correlation: &event_correlation,

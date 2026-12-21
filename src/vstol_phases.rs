@@ -32,6 +32,10 @@ const MAX_VSTOL_SAMPLES: usize = 12_000;
 const SHIP_MOVED_M: f64 = 5.0;
 /// Height of the level cross above the deck in NAVAIR 00-80T-111 section 6.3.
 const MANUAL_CROSS_HEIGHT_ABOVE_DECK_FT: f64 = 50.0;
+/// Touchdown established by the first accepted DCS `Land`/`RunwayTouch` event.
+pub const TOUCHDOWN_SOURCE_DCS_EVENT: &str = "dcs_event";
+/// Touchdown read from the series: DCS sent no event (`VstolRecorder::settled_contact`).
+pub const TOUCHDOWN_SOURCE_SETTLED: &str = "settled_on_deck_without_dcs_event";
 
 /// Aircraft velocity minus ship velocity, along the deck axes. The deck landing line (tramline)
 /// runs fore and aft, so `forward_mps` is along it and `starboard_mps` across it.
@@ -66,6 +70,10 @@ pub struct VstolSample {
     pub relative_velocity: Option<DeckVelocity>,
     /// Aircraft heading minus ship heading, -180 to 180, positive nose to starboard.
     pub relative_heading_deg: f64,
+    /// Horizontal speed of the aircraft in the world frame, for `touchdown_horizontal_speed_mps`
+    /// when the touchdown is read from the series. Not serialized: the series is ship-relative.
+    #[serde(skip)]
+    pub world_horizontal_speed_mps: f64,
 }
 
 impl VstolSample {
@@ -92,6 +100,7 @@ impl VstolSample {
             }),
             relative_heading_deg: (plane.heading - carrier.heading + 180.0).rem_euclid(360.0)
                 - 180.0,
+            world_horizontal_speed_mps: plane.velocity.x.hypot(plane.velocity.z),
         }
     }
 
@@ -140,6 +149,16 @@ pub struct VstolPhaseCriteria {
     pub settled_max_height_m: f64,
     /// ...with no more vertical speed than this, until the event.
     pub settled_max_vertical_speed_mps: f64,
+    /// Without a DCS touchdown event, the aircraft has landed once its ground-contact plane has
+    /// stayed within `settled_max_height_m` of the deck (above or below), inside a height band
+    /// this high, `settled_min_duration_s` long, over the deck: no farther from the ship's
+    /// centerline than `deck_max_lateral_from_centerline_m`. The band, not a rate between two
+    /// samples, absorbs the 2 to 14 cm steps of an aircraft at rest in DCS positions (AI
+    /// landings, 21 December 2026); a descent ending at `v` m/s dates the contact up to
+    /// `band / v` early.
+    pub settled_height_band_m: f64,
+    pub settled_min_duration_s: f64,
+    pub deck_max_lateral_from_centerline_m: f64,
     /// The contact readings come from the fastest-sinking sample of this last stretch.
     pub contact_window_s: f64,
 }
@@ -164,6 +183,10 @@ impl Default for VstolPhaseCriteria {
             descent_min_sink_rate_mps: 0.3,
             settled_max_height_m: 1.0,
             settled_max_vertical_speed_mps: 0.3,
+            settled_height_band_m: 0.2,
+            settled_min_duration_s: 2.0,
+            // DCS Tarawa landing strip: 36 m wide (see `CarrierRecovery::Vstol`).
+            deck_max_lateral_from_centerline_m: 18.0,
             contact_window_s: 0.5,
         }
     }
@@ -313,6 +336,11 @@ pub struct VstolPhaseReport {
     pub manual_references: VstolManualReferences,
     /// `measured`, or why every `relative_velocity` is absent.
     pub relative_velocity_status: &'static str,
+    /// What established the touchdown: `dcs_event`, or `settled_on_deck_without_dcs_event` when
+    /// DCS sent no touchdown event and the series showed the aircraft resting on the deck.
+    /// Absent without a touchdown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub touchdown_source: Option<&'static str>,
     #[serde(flatten)]
     pub phases: VstolPhases,
     pub series_capacity: usize,
@@ -341,6 +369,7 @@ pub struct VstolRecorder {
     skipped_extrapolated: u64,
     max_skew_ms: f64,
     touchdown: Option<VstolSample>,
+    touchdown_source: Option<&'static str>,
     /// The touchdown event carried an aircraft velocity of exactly zero, or a ship one.
     touchdown_zero_velocity: bool,
     aircraft_velocity_seen: bool,
@@ -371,6 +400,7 @@ impl VstolRecorder {
             skipped_extrapolated: 0,
             max_skew_ms: 0.0,
             touchdown: None,
+            touchdown_source: None,
             touchdown_zero_velocity: false,
             aircraft_velocity_seen: false,
             carrier_velocity_seen: false,
@@ -425,6 +455,7 @@ impl VstolRecorder {
 
     /// Keep the pair of the first accepted touchdown event.
     pub fn touchdown(&mut self, carrier: &Transform, plane: &Transform) {
+        self.touchdown_source = Some(TOUCHDOWN_SOURCE_DCS_EVENT);
         self.observe_sources(carrier, plane);
         self.touchdown_zero_velocity =
             plane.velocity == DVec3::zero() || carrier.velocity == DVec3::zero();
@@ -434,6 +465,57 @@ impl VstolRecorder {
             self.plane_info,
             self.landing_point,
         ));
+    }
+
+    /// The first sample of the stretch, ending with the newest sample, during which the aircraft
+    /// has rested on the deck for `settled_min_duration_s`: the contact of a landing DCS did not
+    /// report. `None` before the series starts, after a touchdown, or while that is not shown.
+    /// Reads positions only, so it also works without velocities. Each sample of the stretch
+    /// follows the one before it within `max_sustained_gap_s`.
+    pub fn settled_contact(&self) -> Option<VstolSample> {
+        if !self.recording || self.touchdown.is_some() {
+            return None;
+        }
+        let criteria = VstolPhaseCriteria::default();
+        let on_deck = |sample: &VstolSample| {
+            sample.height_above_deck_m.abs() <= criteria.settled_max_height_m
+                && (sample.starboard_of_spot_m + self.landing_point.x).abs()
+                    <= criteria.deck_max_lateral_from_centerline_m
+        };
+        let mut samples = self.series.iter().rev();
+        let newest = samples.next().filter(|sample| on_deck(sample))?;
+        let (mut first, mut lowest, mut highest) = (
+            newest,
+            newest.height_above_deck_m,
+            newest.height_above_deck_m,
+        );
+        for sample in samples {
+            let gap_s = first.time_dcs - sample.time_dcs;
+            let height = sample.height_above_deck_m;
+            if !on_deck(sample)
+                || gap_s <= 0.0
+                || gap_s > criteria.max_sustained_gap_s
+                || highest.max(height) - lowest.min(height) > criteria.settled_height_band_m
+            {
+                break;
+            }
+            (first, lowest, highest) = (sample, lowest.min(height), highest.max(height));
+        }
+        // The tolerance absorbs the rounding of DCS times, which have two decimals.
+        (newest.time_dcs - first.time_dcs >= criteria.settled_min_duration_s - 1.0e-6)
+            .then_some(*first)
+    }
+
+    /// Take `contact`, from `settled_contact`, as the touchdown.
+    pub fn settle_without_event(&mut self, contact: VstolSample) {
+        self.touchdown = Some(contact);
+        self.touchdown_source = Some(TOUCHDOWN_SOURCE_SETTLED);
+        self.touchdown_zero_velocity = false;
+    }
+
+    /// Whether the source has delivered an aircraft velocity yet: an ACMI replay never does.
+    pub fn aircraft_velocity_seen(&self) -> bool {
+        self.aircraft_velocity_seen
     }
 
     fn observe_sources(&mut self, carrier: &Transform, plane: &Transform) {
@@ -471,7 +553,14 @@ impl VstolRecorder {
             }
         }
         let criteria = VstolPhaseCriteria::default();
-        let phases = detect_phases(&series, touchdown, self.truncated > 0, &criteria);
+        let mut phases = detect_phases(&series, touchdown, self.truncated > 0, &criteria);
+        // Read from the series, the contact is the touchdown sample itself.
+        if self.touchdown_source == Some(TOUCHDOWN_SOURCE_SETTLED) {
+            if let Some(summary) = &mut phases.touchdown {
+                summary.contact_time_dcs = summary.event.time_dcs;
+                summary.contact_basis = TOUCHDOWN_SOURCE_SETTLED;
+            }
+        }
         VstolPhaseReport {
             verdict_effect: "diagnostic_only_no_grading_change",
             criteria,
@@ -482,6 +571,7 @@ impl VstolRecorder {
                 cross_height_above_deck_ft: MANUAL_CROSS_HEIGHT_ABOVE_DECK_FT,
             },
             relative_velocity_status,
+            touchdown_source: self.touchdown_source,
             phases,
             series_capacity: MAX_VSTOL_SAMPLES,
             series_truncated_samples: self.truncated,
@@ -1026,6 +1116,7 @@ mod tests {
                         up_mps: up,
                     }),
                     relative_heading_deg: 0.0,
+                    world_horizontal_speed_mps: 0.0,
                 });
             }
             self
@@ -1240,6 +1331,94 @@ mod tests {
     fn sample(time: f64, ship_speed: f64) -> TelemetrySample {
         let (carrier, plane) = pair(time, ship_speed);
         TelemetrySample::from_replay(carrier, plane, None)
+    }
+
+    /// A recorder in the groove whose series is `flight`, as `observe` would have kept it.
+    fn recording(flight: &Flight) -> VstolRecorder {
+        let mut recorder = recorder();
+        recorder.recording = true;
+        recorder.series = flight.samples.iter().copied().collect();
+        recorder
+    }
+
+    /// A vertical descent onto the deck, then `seconds` resting on it.
+    fn descent_then_rest(seconds: f64) -> Flight {
+        Flight::from(0.0, 0.0, 10.0)
+            .leg(5.0, 0.0, 0.0, -2.0)
+            .leg(seconds, 0.0, 0.0, 0.0)
+    }
+
+    #[test]
+    fn a_rest_on_the_deck_reads_as_the_contact_after_two_seconds() {
+        assert_eq!(recording(&descent_then_rest(1.8)).settled_contact(), None);
+        let flight = descent_then_rest(2.05);
+        let contact = recording(&flight)
+            .settled_contact()
+            .expect("two seconds at rest on the deck");
+        // The last 0.1 s of a 2 m/s descent lie within the 0.2 m band: the contact is dated up
+        // to 0.1 s early.
+        let wheels_on_deck = 100.0 + 5.0;
+        assert!((wheels_on_deck - 0.1 - 1e-6..=wheels_on_deck).contains(&contact.time_dcs));
+        assert!(contact.height_above_deck_m <= 0.2 + 1e-6);
+    }
+
+    #[test]
+    fn a_rest_off_the_deck_or_under_it_is_no_contact() {
+        // Hovering 8 m under the deck plane, as the AI does before DCS puts it back on the deck.
+        let under = Flight::from(0.0, 0.0, 0.0)
+            .leg(4.0, 0.0, 0.0, -2.0)
+            .leg(3.0, 0.0, 0.0, 0.0);
+        assert_eq!(recording(&under).settled_contact(), None);
+        // Level with the deck plane, but beyond the deck edge.
+        let beside = Flight::from(0.0, -30.0, 0.0).leg(3.0, 0.0, 0.0, 0.0);
+        assert_eq!(recording(&beside).settled_contact(), None);
+        // Within the deck edge (spot 7.5 is 3.1 m to port of the centerline).
+        let edge = Flight::from(0.0, -14.0, 0.0).leg(3.0, 0.0, 0.0, 0.0);
+        assert!(recording(&edge).settled_contact().is_some());
+    }
+
+    #[test]
+    fn a_sinking_aircraft_or_a_capture_gap_restarts_the_rest() {
+        // Sinking 0.2 m/s within 1 m of the deck is not a rest.
+        let sinking = Flight::from(0.0, 0.0, 0.9).leg(4.0, 0.0, 0.0, -0.2);
+        assert_eq!(recording(&sinking).settled_contact(), None);
+        // Steps of a few centimetres, as DCS gives for an aircraft at rest, are one.
+        let mut steps = descent_then_rest(3.0);
+        for (index, sample) in steps.samples.iter_mut().rev().take(60).enumerate() {
+            sample.height_above_deck_m = [0.04, 0.06, 0.15, 0.06][index / 3 % 4];
+        }
+        assert!(recording(&steps).settled_contact().is_some());
+        // A capture gap longer than 300 ms restarts the two seconds.
+        let gap = descent_then_rest(3.0).without_samples_between(106.0, 106.4);
+        assert_eq!(recording(&gap).settled_contact(), None);
+        let gap = descent_then_rest(4.5).without_samples_between(106.0, 106.4);
+        let after_gap: Vec<f64> = gap
+            .samples
+            .iter()
+            .map(|sample| sample.time_dcs)
+            .filter(|time| *time > 106.2)
+            .collect();
+        // The rest starts again at the first sample after the gap.
+        let contact = recording(&gap).settled_contact().unwrap();
+        assert_eq!(contact.time_dcs, after_gap[0]);
+    }
+
+    #[test]
+    fn a_touchdown_already_established_or_no_groove_reads_no_contact() {
+        let flight = descent_then_rest(3.0);
+        let mut recorder = recording(&flight);
+        let contact = recorder.settled_contact().unwrap();
+        recorder.settle_without_event(contact);
+        assert_eq!(recorder.settled_contact(), None);
+        let report = recorder.finish();
+        assert_eq!(report.touchdown_source, Some(TOUCHDOWN_SOURCE_SETTLED));
+        let touchdown = report.phases.touchdown.unwrap();
+        assert_eq!(touchdown.contact_basis, TOUCHDOWN_SOURCE_SETTLED);
+        assert!((touchdown.contact_time_dcs - contact.time_dcs).abs() < 1e-9);
+
+        let mut recorder = recording(&flight);
+        recorder.recording = false;
+        assert_eq!(recorder.settled_contact(), None);
     }
 
     #[test]

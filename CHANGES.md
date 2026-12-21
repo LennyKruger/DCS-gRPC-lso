@@ -173,6 +173,22 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Fixed
 
+- A V/STOL landing that DCS did not report was never recorded as a landing. In the AI capture of
+  21 December 2026 only two of eight AV-8B landings on the Tarawa emitted `Land`/`RunwayTouch`;
+  the others ended as `ApproachOnly`/`telemetry_gap` or `WO?`. When no event comes, the landing is
+  now read from the aircraft resting on the deck: ground-contact plane within 1 m of the deck,
+  inside a 0.2 m height band, within 18 m of the centerline, for 2 s without a capture gap over
+  300 ms (`VstolRecorder::settled_contact`, `src/vstol_phases.rs`; `Track::settled_on_deck`,
+  `src/track.rs`). The contact is the first sample of that rest; it gets the same 200 m admission,
+  `Recovered` outcome, spot reading and points as an event, and the track stops 10 s later. New
+  additive JSON fields `touchdown_basis` (`dcs_event` or `settled_on_deck_without_dcs_event`, also
+  the `cause`) and `vstol_phases.touchdown_source`, new `criteria`
+  `settled_height_band_m`/`settled_min_duration_s`/`deck_max_lateral_from_centerline_m`. A height
+  band rather than a rate between samples because DCS positions step 2 to 14 cm on an aircraft at
+  rest. `lso file` no longer restarts a track that already holds a recovery without an event (an
+  eventless arrest or this landing) and so keeps its chart (`src/commands/file.rs`). CATOBAR is
+  unchanged; replayed, three of the six eventless AI landings are now read (the other three are
+  closed as `WO?` before they land).
 - A recovered V/STOL pass lost the fraction of its points whenever the spot bonus moved it to
   another grade than its approach grade: an approach averaging 3.33 landed on the spot earned
   4.0 instead of 4.33, while 3.67 plus 0.75 kept its 4.42. The comparison that gives a `WO`/`OWO`

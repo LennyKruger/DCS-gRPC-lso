@@ -60,6 +60,11 @@ struct CaseOnePass {
     event_lead_s: f64,
     /// DCS calls a waveoff this long before the contact; the pilot lands anyway.
     waveoff_call_before_contact_s: Option<f64>,
+    /// DCS sends a touchdown event (and its duplicate); without one, the tracker must read the
+    /// landing from the aircraft resting on the deck.
+    touchdown_event: bool,
+    /// Time the aircraft is still recorded on the deck after the contact.
+    on_deck_s: f64,
 }
 
 impl CaseOnePass {
@@ -80,6 +85,8 @@ impl CaseOnePass {
             event_delay_s: 0.0,
             event_lead_s: 0.0,
             waveoff_call_before_contact_s: None,
+            touchdown_event: true,
+            on_deck_s: 3.0,
         }
     }
 }
@@ -240,7 +247,7 @@ fn ship_relative_path(
             step == steps(pass.descent_s),
         ));
     }
-    for _ in 0..steps(3.0) {
+    for _ in 0..steps(pass.on_deck_s) {
         path.push(hovering(
             touchdown_forward_m,
             touchdown_starboard_m,
@@ -256,6 +263,10 @@ fn ship_relative_path(
 struct Flown {
     result: TrackResult,
     duplicate_land_accepted: bool,
+    /// Time of the contact sample.
+    contact_time_s: f64,
+    /// Time of the sample after which the tracker stopped, if it did.
+    ended_at_s: Option<f64>,
 }
 
 fn fly(pass: CaseOnePass) -> Flown {
@@ -334,6 +345,7 @@ fn fly(pass: CaseOnePass) -> Flown {
 
     let mut track = Track::new("pilot", carrier_info, plane_info);
     let mut duplicate_land_accepted = false;
+    let mut ended_at_s = None;
     for index in 0..path.len() {
         let time = index as f64 * SAMPLE_PERIOD_S;
         let carrier = ship_at(time);
@@ -344,23 +356,30 @@ fn fly(pass: CaseOnePass) -> Flown {
         if waveoff_call == Some(index) {
             assert!(track.set_dcs_grading("LSO: GRADE:WO WO(AFU)IC".to_string()));
         }
-        if pass.event_lead_s > 0.0 && index == event_arrival {
+        if pass.touchdown_event && pass.event_lead_s > 0.0 && index == event_arrival {
             assert!(land(&mut track, event), "touchdown event refused");
         }
-        assert!(
-            track.next(&carrier, &plane, None),
-            "the track ended at {time:.2} s, before the pass was over"
-        );
-        if pass.event_lead_s == 0.0 && index == event_arrival {
+        if !track.next(&carrier, &plane, None) {
+            // Only a landing read from the deck ends the recording on its own, after a while.
+            assert!(
+                !pass.touchdown_event && index > contact,
+                "the track ended at {time:.2} s, before the pass was over"
+            );
+            ended_at_s = Some(time);
+            break;
+        }
+        if pass.touchdown_event && pass.event_lead_s == 0.0 && index == event_arrival {
             assert!(land(&mut track, event), "touchdown event refused");
         }
-        if index == duplicate_event {
+        if pass.touchdown_event && index == duplicate_event {
             duplicate_land_accepted = land(&mut track, event);
         }
     }
     Flown {
         result: track.finish(),
         duplicate_land_accepted,
+        contact_time_s: contact as f64 * SAMPLE_PERIOD_S,
+        ended_at_s,
     }
 }
 
@@ -1049,4 +1068,91 @@ fn the_json_block_is_additive_and_names_what_is_missing() {
         assert!(json[phase].is_object(), "{phase}");
     }
     assert!(json["series"][0]["relative_velocity"]["up_mps"].is_number());
+}
+
+#[test]
+fn a_landing_without_a_dcs_event_is_read_from_the_aircraft_resting_on_the_deck() {
+    let with_event = fly(CaseOnePass::textbook());
+    assert_eq!(with_event.result.touchdown_basis, Some("dcs_event"));
+    assert_eq!(phases(&with_event).touchdown_source, Some("dcs_event"));
+
+    // DCS sent no touchdown event for six of eight AI landings on the Tarawa (21 December 2026).
+    let without_event = fly(CaseOnePass {
+        touchdown_event: false,
+        on_deck_s: 15.0,
+        ..CaseOnePass::textbook()
+    });
+    let result = &without_event.result;
+    assert!(matches!(result.grading, Grading::Recovered { .. }));
+    assert_eq!(
+        result.touchdown_basis,
+        Some("settled_on_deck_without_dcs_event")
+    );
+    assert_eq!(
+        result.telemetry_quality.completeness,
+        Completeness::Complete
+    );
+    // The same grade, points and spot reading as with the event.
+    assert_eq!(result.pass_grade, with_event.result.pass_grade);
+    assert_close(points(&without_event), points(&with_event), "points");
+    assert_eq!(result.spot_grade, with_event.result.spot_grade);
+    assert_eq!(result.actual_nearest_spot, Some("7.5"));
+    assert_near(
+        result.spot_distance_m.unwrap(),
+        with_event.result.spot_distance_m.unwrap(),
+        1e-6,
+        "spot distance",
+    );
+    // The contact is the first sample of the rest, which the 0.2 m height band can date a few
+    // samples before the wheels reach the deck at the end of the descent.
+    let contact_time = result.touchdown_time_dcs.unwrap();
+    assert!(
+        (without_event.contact_time_s - 0.2..=without_event.contact_time_s).contains(&contact_time),
+        "contact read at {contact_time} s, wheels on the deck at {} s",
+        without_event.contact_time_s
+    );
+    assert_near(
+        result.touchdown_horizontal_speed_mps.unwrap(),
+        with_event.result.touchdown_horizontal_speed_mps.unwrap(),
+        1e-6,
+        "world horizontal speed at the contact",
+    );
+    // Nothing else ends a landing without an event: the recording stops 10 s after the contact.
+    assert_near(
+        without_event
+            .ended_at_s
+            .expect("the recording stops on its own"),
+        contact_time + 10.0,
+        1e-6,
+        "end of the recording",
+    );
+
+    let report = phases(&without_event);
+    assert_eq!(
+        report.touchdown_source,
+        Some("settled_on_deck_without_dcs_event")
+    );
+    let touchdown = report.phases.touchdown.unwrap();
+    assert_eq!(touchdown.contact_basis, "settled_on_deck_without_dcs_event");
+    assert_near(
+        touchdown.contact_time_dcs,
+        contact_time,
+        1e-6,
+        "phase contact",
+    );
+    // The phases before the contact read as they do with the event.
+    let reference = phases(&with_event);
+    assert_eq!(report.phases.hover_abeam, reference.phases.hover_abeam);
+    assert_eq!(report.phases.cross, reference.phases.cross);
+}
+
+#[test]
+fn a_late_dcs_event_still_establishes_the_touchdown() {
+    // Within the 2 s the deck reading needs, the event comes first.
+    let flown = fly(CaseOnePass {
+        event_delay_s: 1.5,
+        ..CaseOnePass::textbook()
+    });
+    assert_eq!(flown.result.touchdown_basis, Some("dcs_event"));
+    assert!(flown.ended_at_s.is_none());
 }

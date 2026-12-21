@@ -40,6 +40,18 @@ Spot 7.5 bonus:
 
 Final V/STOL points = averaged approach points + spot bonus, capped at 5.0.
 
+## Touchdown
+
+The touchdown is the correlated DCS `Land`/`RunwayTouch` event, accepted within 200 m of the nearest
+active spot (`touchdown_basis = "dcs_event"`). DCS does not always send it: in an AI capture on
+21 December 2026 only two of eight landings did. Without it, the landing is read from the aircraft
+resting on the deck after groove entry: the ground-contact plane stays within 1 m of the deck,
+inside a 0.2 m height band, within 18 m of the ship's centerline, for 2 s with no capture gap over
+300 ms. The contact is the first sample of that rest (`touchdown_basis` and `cause` =
+`settled_on_deck_without_dcs_event`). It gets the same admission, spot reading and points as an
+event, and the recording stops 10 s later. These thresholds are `PROJECT-DERIVED`, set on AI
+landings, and not yet flown by a human pilot.
+
 ## Phases after the last gate (diagnostic)
 
 The JSON report of a V/STOL pass carries a `vstol_phases` block (`src/vstol_phases.rs`). It does not

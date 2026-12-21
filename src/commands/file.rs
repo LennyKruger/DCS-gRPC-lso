@@ -445,7 +445,9 @@ impl CarrierPlanePair {
                 should_continue = false;
             }
             if !should_continue {
-                if self.landed_at.is_some() {
+                // A recovery established without a touchdown event (eventless arrest, V/STOL
+                // landing read from the deck) ends the attempt like one with an event.
+                if self.landed_at.is_some() || self.datums.is_recovered() {
                     self.is_done = true;
                 } else {
                     // No touchdown: this attempt is over (waveoff, go-around, low pass) but

@@ -405,6 +405,13 @@ l'étape 3, le programme détermine l'issue :
   près de zéro, absence de rebond). Elle n'existe qu'en direct (le rejeu ACMI n'a pas de vitesse)
   et reste volontairement diagnostique : c'est `arrest_confirmation.deck_kinematics`, la mesure par
   déplacement décrite au point 3, qui confirme.
+
+  Pour l'AV-8B sur le Tarawa, il n'y a ni crosse ni brin : le posé lui-même est le verdict. DCS
+  ne signale pas toujours ce posé (lors d'un essai avec des Harrier pilotés par l'IA, six posés
+  sur huit n'ont envoyé aucun signal). Quand le signal manque, le programme constate le posé
+  lui-même : l'avion reste deux secondes au niveau du pont, immobile verticalement, au-dessus du
+  pont. La passe est alors notée et reçoit ses points exactement comme si DCS avait signalé le
+  posé.
 - **Bolter** : le train a touché le pont mais l'avion a continué et a redécollé sans s'arrêter
   (aucun brin accroché).
 - **Touch-and-go** : comme un bolter en apparence, mais la crosse était en position "up" par
