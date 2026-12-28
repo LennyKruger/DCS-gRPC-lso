@@ -748,7 +748,7 @@ fn header_notes(track: &TrackResult) -> Vec<(String, RGBColor)> {
                 CYAN,
             ));
         }
-        if track.graded_axis_offset_m() != 0.0 {
+        if track.graded_over_the_stern() {
             notes.push(("Axis: tramline (over the stern)".to_string(), CYAN));
         }
     } else {
@@ -1260,25 +1260,48 @@ fn draw_side_view(
         // glide slope.  The +/-0.5 and +/-1.0 degree boundaries deliberately
         // match the CATOBAR-derived grading thresholds used for GS deviations.
         // The +/-0.25 green lines are visual inner references only.
-        let lines = [
-            (track.plane_info.glide_slope - 1.0, THEME_GUIDE_RED),
-            (track.plane_info.glide_slope - 0.5, THEME_GUIDE_YELLOW),
-            (track.plane_info.glide_slope - 0.25, THEME_GUIDE_GREEN),
-            (track.plane_info.glide_slope, THEME_GUIDE_AXIS),
-            (track.plane_info.glide_slope + 0.25, THEME_GUIDE_GREEN),
-            (track.plane_info.glide_slope + 0.5, THEME_GUIDE_YELLOW),
-            (track.plane_info.glide_slope + 1.0, THEME_GUIDE_RED),
+        // Over the stern the fan converges on the ramp instead, the pilot's eye 50 ft above the
+        // deck, around the two published slopes, and the path is level from there to the spot.
+        let (foot_nm, foot_ft, lowest_deg, highest_deg) = match track.over_the_stern_slope() {
+            Some(slope) => (
+                m_to_nm(slope.foot_astern_of_spot_m),
+                m_to_ft(slope.foot_altitude_m),
+                slope.lowest_deg,
+                slope.highest_deg,
+            ),
+            None => (
+                0.0,
+                *target_altitude_ft,
+                track.plane_info.glide_slope,
+                track.plane_info.glide_slope,
+            ),
+        };
+        let mut lines = vec![
+            (lowest_deg - 1.0, THEME_GUIDE_RED),
+            (lowest_deg - 0.5, THEME_GUIDE_YELLOW),
+            (lowest_deg - 0.25, THEME_GUIDE_GREEN),
+            (lowest_deg, THEME_GUIDE_AXIS),
+            (highest_deg + 0.25, THEME_GUIDE_GREEN),
+            (highest_deg + 0.5, THEME_GUIDE_YELLOW),
+            (highest_deg + 1.0, THEME_GUIDE_RED),
         ];
+        if foot_nm > 0.0 {
+            lines.push((highest_deg, THEME_GUIDE_AXIS));
+            chart.draw_series(LineSeries::new(
+                [(0.0, foot_ft), (foot_nm, foot_ft)],
+                THEME_GUIDE_AXIS.mix(0.35),
+            ))?;
+        }
 
         for (deg, color) in lines {
             let mut x = chart_range_x.end;
-            let mut y = *target_altitude_ft + nm_to_ft(deg.to_radians().tan() * chart_range_x.end);
+            let mut y = foot_ft + nm_to_ft(deg.to_radians().tan() * (chart_range_x.end - foot_nm));
             if y > side_range.end {
-                x = ft_to_nm(side_range.end - *target_altitude_ft) / deg.to_radians().tan();
+                x = foot_nm + ft_to_nm(side_range.end - foot_ft) / deg.to_radians().tan();
                 y = side_range.end;
             }
             chart.draw_series(LineSeries::new(
-                [(0.0, *target_altitude_ft), (x, y)],
+                [(foot_nm, foot_ft), (x, y)],
                 color.mix(0.35),
             ))?;
         }
@@ -1456,7 +1479,8 @@ fn draw_vstol_phases(
         "measured",
         (margin + title_width + 14, 18),
     )?;
-    let lines = phases.display_lines();
+    let over_the_stern = track.graded_over_the_stern();
+    let lines = phases.display_lines(over_the_stern);
     // One size for the four lines, set by the longest.
     let room = WIDTH as i32 - 2 * margin;
     let size = lines.iter().fold(21.0, |size, line| {
@@ -1474,7 +1498,7 @@ fn draw_vstol_phases(
     }
 
     let (_, plot_area) = area.split_vertically(VSTOL_PHASES_TEXT_HEIGHT);
-    let terminal = phases.terminal_series();
+    let terminal = phases.terminal_series(over_the_stern);
     // Ship frame seen from above, bow to the left as in the views above: x is aft of the spot.
     let centreline = match &track.carrier_info.recovery {
         CarrierRecovery::Vstol { landing_point, .. } => -landing_point.x,
@@ -1537,9 +1561,9 @@ fn draw_vstol_phases(
     }
 
     // The track, one colour per phase, broken at capture gaps longer than a phase allows.
-    let colour = |time: f64| match phases.phase_at(time) {
-        Some("hover_abeam") => THEME_PHASE_HOVER,
-        Some("cross") => THEME_GUIDE_YELLOW,
+    let colour = |time: f64| match phases.phase_at(time, over_the_stern) {
+        Some("hover_abeam" | "hover_over_spot") => THEME_PHASE_HOVER,
+        Some("cross" | "level_over_deck") => THEME_GUIDE_YELLOW,
         Some("vertical_descent") => THEME_GUIDE_GREEN,
         _ => TEXT_SOFT,
     };
@@ -1574,29 +1598,42 @@ fn draw_vstol_phases(
         THEME_GUIDE_RED.filled(),
     )))?;
     // A hover or a vertical descent hardly moves seen from above: mark where each phase starts.
-    let starts = [
-        (
-            phases
-                .phases
-                .hover_abeam
-                .map(|phase| phase.interval.start_time_dcs),
-            THEME_PHASE_HOVER,
-        ),
-        (
-            phases
-                .phases
-                .cross
-                .map(|phase| phase.interval.start_time_dcs),
-            THEME_GUIDE_YELLOW,
-        ),
-        (
-            phases
-                .phases
-                .vertical_descent
-                .map(|phase| phase.interval.start_time_dcs),
-            THEME_GUIDE_GREEN,
-        ),
-    ];
+    let found = &phases.phases;
+    let descent = (
+        found
+            .vertical_descent
+            .map(|phase| phase.interval.start_time_dcs),
+        THEME_GUIDE_GREEN,
+    );
+    let starts = if over_the_stern {
+        [
+            (
+                found
+                    .level_over_deck
+                    .map(|phase| phase.interval.start_time_dcs),
+                THEME_GUIDE_YELLOW,
+            ),
+            (
+                found
+                    .hover_over_spot
+                    .map(|phase| phase.interval.start_time_dcs),
+                THEME_PHASE_HOVER,
+            ),
+            descent,
+        ]
+    } else {
+        [
+            (
+                found.hover_abeam.map(|phase| phase.interval.start_time_dcs),
+                THEME_PHASE_HOVER,
+            ),
+            (
+                found.cross.map(|phase| phase.interval.start_time_dcs),
+                THEME_GUIDE_YELLOW,
+            ),
+            descent,
+        ]
+    };
     // Phases that start where the previous one did stay visible as rings around it.
     for ((start, colour), radius) in starts.into_iter().zip([8, 6, 4]) {
         if let Some(sample) =
@@ -1628,10 +1665,22 @@ fn draw_vstol_phases(
     }
 
     // Legend, one row between the text lines and the plot.
+    let [first, second] = if over_the_stern {
+        [
+            // Short, to hold the row in the panel: the lines above name both in full.
+            ("level", THEME_GUIDE_YELLOW),
+            ("hover", THEME_PHASE_HOVER),
+        ]
+    } else {
+        [
+            ("hover abeam", THEME_PHASE_HOVER),
+            ("cross", THEME_GUIDE_YELLOW),
+        ]
+    };
     let legend = [
         ("approach / other", TEXT_SOFT),
-        ("hover abeam", THEME_PHASE_HOVER),
-        ("cross", THEME_GUIDE_YELLOW),
+        first,
+        second,
         ("vertical descent", THEME_GUIDE_GREEN),
         ("contact", TEXT_MAIN),
         ("deck centreline and edges", CYAN),

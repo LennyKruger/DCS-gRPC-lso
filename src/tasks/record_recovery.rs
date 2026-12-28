@@ -261,7 +261,9 @@ struct ReportCauses<'a> {
 // v7: CASE I CATOBAR evaluates correction from the episode peak with zone-specific deadlines.
 // v8: V/STOL graded by episodes, CATOBAR unchanged.
 // v9: the V/STOL groove lineup is measured from the axis flown, port or tramline.
-const GRADING_VERSION: &str = "project-derived-v9";
+// v10: V/STOL over the stern has its own slope, to the pilot's eye 50 ft above the deck at the
+// ramp, and its own phases, level flight over the deck and hover over the spot.
+const GRADING_VERSION: &str = "project-derived-v10";
 const GRADING_SOURCE: &str = "PROJECT-DERIVED";
 #[derive(Debug)]
 struct HookPoll {
@@ -2190,10 +2192,11 @@ pub async fn record_recovery(
                             }
                         };
                         let gates = track.displayed_gates();
-                        let axis = if track.graded_axis_offset_m() == 0.0 {
-                            ""
+                        let axis = if track.graded_over_the_stern() {
+                            "\nOver the stern: lineup from the tramline, slope to the eye 50 ft \
+                             above the deck at the ramp"
                         } else {
-                            "\nLineup from the tramline (over the stern)"
+                            ""
                         };
                         Cow::Owned(format!(
                             "3/4nm: {}\n1/2nm: {}\n1/4nm: {}{axis}",
@@ -2246,7 +2249,11 @@ pub async fn record_recovery(
                 if let Some(phases) = &track.vstol_phases {
                     embed = embed.field(
                         "V/STOL phases (measured)",
-                        discord_field_value(&phases.display_lines().join("\n")),
+                        discord_field_value(
+                            &phases
+                                .display_lines(track.graded_over_the_stern())
+                                .join("\n"),
+                        ),
                         false,
                     );
                 }

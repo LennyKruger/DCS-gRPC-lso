@@ -335,6 +335,11 @@ static T45: AirplaneInfo = AirplaneInfo {
     },
 };
 
+/// Height of the AV-8B pilot above the aircraft origin, wings and nose level: `AV8BNA.lua` places
+/// the pilot at `{3.43, 0.703, 0}`, and the module's cockpit view adds nothing to it. It is 3.43 m
+/// ahead of the origin, so a nose 8 degrees up puts the eye about 0.5 m higher than read here.
+pub const AV8B_PILOT_EYE_ABOVE_ORIGIN_M: f64 = 0.703;
+
 static AV8B: AirplaneInfo = AirplaneInfo {
     name: "AV-8B N/A Harrier",
     // AV-8B has no arresting hook for this workflow.
@@ -387,6 +392,10 @@ pub enum CarrierRecovery {
         approach_axis_port_m: f64,
         /// V1 target altitude above mean sea level / water for the parallel approach.
         target_altitude_ft: f64,
+        /// Stern edge of the flight deck (the ramp), in metres astern of `landing_point`.
+        ramp_astern_of_spot_m: f64,
+        /// Glide slope of the ship's optical landing system in DCS, over the stern.
+        ols_glide_slope_deg: f64,
     },
 }
 
@@ -440,6 +449,11 @@ const TARAWA: CarrierInfo = CarrierInfo {
         approach_axis_port_m: 27.24,
         // V1: descend to 120 ft above the water at the 7.5 longitudinal station.
         target_altitude_ft: 120.0,
+        // DCS `LHA_Tarawa.lua`, `X_tail = -124.096`; the stern of its 3D model is at -123.75.
+        ramp_astern_of_spot_m: 59.29,
+        // DCS `LHA_Tarawa.lua`, `GT.OLS`: `GlideslopeBasicAngle = 3.5`. The manuals say 3
+        // degrees (NAVAIR 00-80T-111 §6.5.2.1, and the DCS module manual §13.5.7).
+        ols_glide_slope_deg: 3.5,
     },
     active_vstol_spots: TARAWA_PHASE1_SPOTS,
     // Tarawa has no arresting wires; retained only to preserve the existing CarrierInfo layout.

@@ -272,23 +272,31 @@ them yet.
 
 | Part | Graded | Small / moderate / gross |
 |---|---|---|
-| Groove | glideslope and lineup, from the roll-out (Case I) or the straight-in entry (Case III) to abeam spot 7.5, or to the start of the hover, cross or descent | CATOBAR sizes, no `RAMP` zone |
+| Groove | glideslope and lineup, from the roll-out (Case I) or the straight-in entry (Case III) to abeam spot 7.5, over the stern to the ramp, or to the start of the hover, cross or descent | CATOBAR sizes, no `RAMP` zone |
 | Hover abeam | height against 120 ft above the water | 3 / 6 / 12 m |
 | Hover abeam | position fore and aft of abeam the spot | 5 / 10 / 20 m |
 | Hover abeam | distance from the port approach axis | 5 / 10 / 15 m |
 | Cross | height against 50 ft above the deck | 3 / 6 / 12 m |
 | Cross | position fore and aft of the spot | 5 / 10 / 20 m |
+| Over the stern, level over the deck | height of the pilot's eye against 50 ft above the deck | 3 / 6 / 12 m |
+| Over the stern, level over the deck | distance from the tramline | 5 / 10 / 15 m |
+| Over the stern, hover over the spot | height of the pilot's eye against 50 ft above the deck | 3 / 6 / 12 m |
+| Over the stern, hover over the spot | distance from spot 7.5 | 5 / 10 / 15 m |
 | Vertical descent | horizontal distance from the touchdown point | 2 / 4 / 8 m |
 | Touchdown | sink rate at the contact | 2 / 3 / 4 m/s |
 | Touchdown | drift at the contact, after a vertical descent only | 0.5 / 1 / 2 m/s |
 | Touchdown | distance from spot 7.5 | 1 / 3 / 5 m |
 
-The glideslope reference is the 3 degree slope to 120 ft abeam the spot; level flight between 300 ft
-and that slope is on reference. Since `project-derived-v9` the lineup reference is the approach axis
-the aircraft flew, offset to port or over the stern on the tramline (both `OFFICIAL`, NAVAIR
+Offset to port, the glideslope reference is the 3 degree slope to 120 ft abeam the spot. Over the
+stern it comes down to the pilot's eye 50 ft above the deck at the ramp (`OFFICIAL` height, NAVAIR
+00-80T-111 section 6.5.2.1), with no deviation read between 3 degrees (the manual) and 3.5 degrees
+(the optical landing system of the DCS Tarawa); the level flight over the deck and the hover over the
+spot are then graded in place of the hover abeam and the cross (`project-derived-v10`). Level flight
+between 300 ft and the slope is on reference on both. The lineup reference is the approach axis the
+aircraft flew, offset to port or over the stern on the tramline (both `OFFICIAL`, NAVAIR
 00-80T-111 sections 6.3 and 6.5.2): the one with the smallest worst lineup angle between 463 and 50 m
-astern of the spot, the port one on a tie (`PROJECT-DERIVED`, `vstol_assessment.approach_axis`). Each touchdown value is a single reading: small reads `OK`, moderate
-`(OK)`, gross `--`. The worst episode or reading decides, and the points follow the grade: `_OK_`
+astern of the spot, the port one on a tie (`PROJECT-DERIVED`, `vstol_assessment.approach_axis`). Each touchdown value is a single reading: small reads `OK`,
+moderate `(OK)`, gross `--`. The worst episode or reading decides, and the points follow the grade: `_OK_`
 5.0, `OK` 4.0, `(OK)` 3.0, `--` 2.0, `WO` 1.0, `C` 0.0 (`OFFICIAL` scale, NAVAIR 00-80T-111
 section 16.7).
 

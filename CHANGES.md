@@ -8,6 +8,19 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- V/STOL over the stern: own glide slope and own phases; `GRADING_VERSION` `project-derived-v10`,
+  `VSTOL_GRADING_POLICY` `vstol-episodes-v3`. Why: the only slope was 3° to 120 ft abeam the spot, so
+  a pass that followed the ship's optical landing system over the stern read `C`, and nothing flown
+  above the deck before the descent was graded. `GrooveSlope` (`src/vstol_grading.rs`) now comes down
+  to the pilot's eye 50 ft above the deck at the ramp (NAVAIR 00-80T-111 §6.5.2.1), where the groove
+  ends. No deviation is read between 3° (the manual) and 3.5° (`GT.OLS` of the DCS Tarawa). The ramp
+  (59.29 m astern of the spot), that angle and the pilot's eye (0.703 m above the aircraft origin)
+  come from the DCS files (`src/data.rs`). `detect_phases` (`src/vstol_phases.rs`) finds
+  `level_over_deck` and `hover_over_spot`, graded in place of `hover_abeam` and `cross` with their
+  tolerances. Discord, the PNG (guides, phase lines, top view), the pilot notes and the French
+  reasons follow. New JSON: `vstol_phases.level_over_deck`, `hover_over_spot`, `deck_geometry`,
+  `vstol_assessment.groove.slope`. The approach offset to port is unchanged: same grades on
+  `grade-ab .ignore` (45 AI reports) and byte-identical PNGs. Tried on simulated passes only.
 - V/STOL: the groove lineup is measured from the approach axis the aircraft flew, offset to port or
   over the stern on the tramline; `GRADING_VERSION` `project-derived-v9`, `VSTOL_GRADING_POLICY`
   `vstol-episodes-v2` (user decision, 28 December 2026). Why: a clean Case III pass over the stern,
@@ -20,9 +33,7 @@ since the `0.2.0` tag are listed under Unreleased.
   `trajectory_deviations`, `datums` and `vstol_gate_grade` stay measured from the port axis. The gates
   on Discord and the PNG, the pilot notes and the PNG top view follow the axis kept, with a mention
   when it is the tramline. `lso grade-ab` gains an `approach axis` column in its V/STOL table. No grade
-  changes on `grade-ab .ignore` (45 AI reports, all on the port axis). Known side effect: over the
-  stern on the lower slope of the V/STOL OLS, the last 117 m are now graded and the pass reads `C`
-  instead of `--`, until that approach has its own slope. Tried on simulated passes only.
+  changes on `grade-ab .ignore` (45 AI reports, all on the port axis). Tried on simulated passes only.
 - Case III AV-8B passes added to `src/vstol_simulation.rs` (`CaseThreePass`): both axes, offset at
   several distances, real lineup errors, OLS slope; two over-the-stern PNGs in
   `generate_vstol_chart_images`.

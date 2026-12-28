@@ -636,7 +636,7 @@ télécharge le fichier et pose-le à côté de `lso.exe`. Pour vérifier ce qu'
 passes, utilise `lso.exe --config lso.toml grade-ab <dossier des rapports>`.
 
 > Important à savoir : cette grille de seuils reste une règle **du projet**
-> (`PROJECT-DERIVED`, version `project-derived-v9`), pas une reconstruction certifiée de la
+> (`PROJECT-DERIVED`, version `project-derived-v10`), pas une reconstruction certifiée de la
 > doctrine officielle de l'US Navy — le rapport et la documentation technique le rappellent
 > systématiquement. L'AoA est mesurée comme une distance signée à la bande OnSpeed propre à
 > l'avion. Les zones, délais, bandes d'écart, stabilisation minimale, seuils de tendance et
@@ -673,12 +673,23 @@ morceaux et cherche les épisodes dans chacun :
 Un Harrier peut arriver par deux chemins, tous deux prévus par le manuel : décalé à gauche du
 navire, pour s'arrêter à côté du point de posé puis glisser au-dessus du pont, ou tout droit par
 l'arrière, comme de nuit sans jumelles de vision nocturne. Le programme regarde lequel des deux
-l'avion a suivi entre ¼ NM et 50 m du point de posé, le retient et juge tout l'alignement par rapport
-à lui. Aucun des deux ne coûte de points. Rester entre les deux, ou changer de chemin très tard,
-compte en revanche comme un écart d'alignement. Quand l'arrivée par l'arrière est retenue, Discord et
-l'image le disent. Dans ce cas, il n'y a ni stationnaire à côté du navire ni translation : ce que
-l'avion fait au-dessus du pont avant de descendre n'est pas encore noté. La pente attendue n'est pas
-encore adaptée non plus : un pilote qui suit l'aide optique du navire, plus basse, sera jugé trop bas.
+l'avion a suivi entre ¼ NM et 50 m du point de posé, le retient et juge l'alignement et la pente par
+rapport à lui. Aucun des deux ne coûte de points. Rester entre les deux, ou changer de chemin très
+tard, compte en revanche comme un écart d'alignement. Quand l'arrivée par l'arrière est retenue,
+Discord et l'image le disent.
+
+Par l'arrière, la pente mène les yeux du pilote à 50 ft au-dessus du pont quand il franchit l'arrière
+du navire. Le manuel donne 3°, l'aide optique du Tarawa dans DCS 3,5° : suivre l'un ou l'autre est
+juste. Le stationnaire à côté du navire et la translation sont alors remplacés par deux autres
+morceaux :
+
+- **le palier au-dessus du pont** : garder les yeux à 50 ft au-dessus du pont, dans l'axe du point
+  de posé ;
+- **le stationnaire au-dessus du point de posé** : s'arrêter au-dessus de lui, à la même hauteur,
+  avant de descendre.
+
+Viser 120 ft au-dessus du point de posé, comme pour l'autre chemin, fait passer trop haut à l'arrière
+du navire : l'écart de pente compte alors comme gros.
 
 Le pire épisode décide, et les points suivent la note, comme dans le manuel officiel du Harrier
 (`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2, `WO` 1, `C` 0). Un posé très dur est un `C`. La lettre de

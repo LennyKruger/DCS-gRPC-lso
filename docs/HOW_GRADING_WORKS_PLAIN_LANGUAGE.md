@@ -6,7 +6,7 @@ It was written on 13 September 2026 from two sources only: the code as it stands
 
 The angle-of-attack part of section 5 and the grading rules of section 9 were brought up to date on 20 December 2026 against the code at commit `1519ebd`: the grade of an episode is read from a table (size, correction, early or late), the F-14 and T-45C angle-of-attack bands are the ones measured in the cockpit on 14 September 2026, and the graded series stop at the physical touchdown. The other sections were not re-checked on that date, and the line numbers in the appendix still refer to commit `664fe5b`.
 
-Section 11 and the remarks about the Harrier in sections 5 and 10 were rewritten on 28 December 2026 against the code at commit `95896bd`: since `project-derived-v8` the Harrier is graded by episodes, no longer by the average of its three gates. The point about its two ways in was added the same day, with `project-derived-v9`.
+Section 11 and the remarks about the Harrier in sections 5 and 10 were rewritten on 28 December 2026 against the code at commit `95896bd`: since `project-derived-v8` the Harrier is graded by episodes, no longer by the average of its three gates. The point about its two ways in was added the same day, with `project-derived-v9`, then its slope and its two phases over the stern with `project-derived-v10`.
 
 Two words used everywhere:
 
@@ -331,9 +331,9 @@ What stays the same: the groove starts at the roll-out, or at 3/4 nautical mile 
 What is different:
 
 - **No hook, no wire, no arrest proof.** The landing itself is the outcome. It comes from the DCS landing event or, when DCS sends none, from the aircraft resting on the deck for two seconds. A contact followed by a departure is labelled a wave-off and only its groove is graded, `OK` at best.
-- **Another ideal path.** It is 3.0 degrees toward a point 120 feet above the water abeam spot 7.5, not a deck touchdown point. Flying level at 300 feet or more until that slope comes down to the aircraft is not a deviation.
-- **Two ways in.** The pilot may fly offset to port of the ship, then hover abeam and slide across, or come straight in over the stern, as at night without night-vision goggles. The program keeps the one the aircraft stayed closest to between 463 and 50 metres from the spot, and measures lineup from it. Neither costs points. Staying between the two, or changing late, does. Over the stern there is no hover abeam and no cross, and what is flown above the deck before the descent is not graded yet. The ideal slope is not adapted yet either: the ship's optical aid leads lower, so a pilot who follows it is read as low.
-- **No AOA, and no ramp zone.** The groove ends abeam the spot, or when the hover starts.
+- **Another ideal path.** Offset to port, it is 3.0 degrees toward a point 120 feet above the water abeam spot 7.5, not a deck touchdown point. Over the stern, it brings the pilot's eye to 50 feet above the deck at the stern edge of the ship; the manual says 3.0 degrees and the optical aid of the DCS ship 3.5, so anything between the two is right. Flying level at 300 feet or more until that slope comes down to the aircraft is not a deviation.
+- **Two ways in.** The pilot may fly offset to port of the ship, then hover abeam and slide across, or come straight in over the stern, as at night without night-vision goggles. The program keeps the one the aircraft stayed closest to between 463 and 50 metres from the spot, and measures lineup and slope from it. Neither costs points. Staying between the two, or changing late, does. Over the stern there is no hover abeam and no cross: the level flight over the deck and the hover over the spot are graded instead. Aiming at 120 feet over the spot, as for the other way in, passes the stern edge about 5 metres too high, a large slope deviation.
+- **No AOA, and no ramp zone.** The groove ends abeam the spot, over the stern at the stern edge of the deck, or when the hover starts.
 - **The hover, the cross and the descent are graded too**, in metres:
 
 | Part | What is watched | Small | Medium | Large |
@@ -343,6 +343,10 @@ What is different:
 | Hover | too close to or too far from the ship | 5 m | 10 m | 15 m |
 | Cross | height against 50 ft above the deck | 3 m | 6 m | 12 m |
 | Cross | ahead of or behind the spot | 5 m | 10 m | 20 m |
+| Over the stern: level over the deck | the pilot's eye against 50 ft above the deck | 3 m | 6 m | 12 m |
+| Over the stern: level over the deck | left or right of the line through the spot | 5 m | 10 m | 15 m |
+| Over the stern: hover over the spot | the pilot's eye against 50 ft above the deck | 3 m | 6 m | 12 m |
+| Over the stern: hover over the spot | distance from the spot | 5 m | 10 m | 15 m |
 | Descent | drift away from the touchdown point | 2 m | 4 m | 8 m |
 
 - **The touchdown is read once, on three values.** Small reads `OK`, medium `(OK)`, large `--`: sink rate (2, 3, 4 m/s), sideways or forward drift (0.5, 1, 2 m/s) and distance from spot 7.5 (1, 3, 5 m). Touching down at 5 m/s or more is a `C`.

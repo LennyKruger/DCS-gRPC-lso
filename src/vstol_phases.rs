@@ -1,8 +1,9 @@
 //! Continuous V/STOL recording in the ship's frame, from groove entry to touchdown, with a
 //! phase detector and per-phase measurements.
 //!
-//! It measures what happens after the last distance gate (deceleration, hover abeam, cross,
-//! vertical landing). The V/STOL grading by episodes (`crate::vstol_grading`) grades the phases
+//! It measures what happens after the last distance gate: deceleration, hover abeam, cross and
+//! vertical landing, or, over the stern, level flight over the deck, hover over the spot and
+//! vertical landing. The V/STOL grading by episodes (`crate::vstol_grading`) grades the phases
 //! it finds; this module grades nothing itself.
 //!
 //! Frame: the ship's deck axes, origin at the calibrated landing spot. The horizontal position
@@ -20,7 +21,7 @@ use std::collections::VecDeque;
 use serde::Serialize;
 use ultraviolet::DVec3;
 
-use crate::data::{AirplaneInfo, CarrierInfo, CarrierRecovery};
+use crate::data::{AirplaneInfo, CarrierInfo, CarrierRecovery, AV8B_PILOT_EYE_ABOVE_ORIGIN_M};
 use crate::telemetry::{AlignmentMethod, TelemetrySample};
 use crate::transform::Transform;
 use crate::utils::m_to_ft;
@@ -35,6 +36,9 @@ const RECENT_SAMPLES: usize = 60;
 const SHIP_MOVED_M: f64 = 5.0;
 /// Height of the level cross above the deck in NAVAIR 00-80T-111 section 6.3.
 const MANUAL_CROSS_HEIGHT_ABOVE_DECK_FT: f64 = 50.0;
+/// Height of the pilot's eye above the deck, over the stern: at the ramp (NAVAIR 00-80T-111
+/// section 6.5.2.1), then over the touchdown zone (section 6.5.2.4).
+pub const MANUAL_EYE_HEIGHT_ABOVE_DECK_FT: f64 = 50.0;
 /// Touchdown established by the first accepted DCS `Land`/`RunwayTouch` event.
 pub const TOUCHDOWN_SOURCE_DCS_EVENT: &str = "dcs_event";
 /// Touchdown read from the series: DCS sent no event (`VstolRecorder::settled_contact`).
@@ -142,6 +146,15 @@ pub struct VstolPhaseCriteria {
     pub cross_min_starboard_speed_mps: f64,
     /// Slower for this long ends the cross, or separates it from the hover before it.
     pub cross_pause_min_duration_s: f64,
+    /// Over the stern: the level flight over the deck starts at the last crossing of the ramp, no
+    /// farther than this from the tramline, half way to the port approach axis...
+    pub level_max_lateral_at_ramp_m: f64,
+    /// ...and ends at the hover over the spot. That hover is held within this distance of the
+    /// spot, at or below `hover_max_relative_speed_mps` for `hover_min_duration_s`...
+    pub spot_hover_max_distance_m: f64,
+    /// ...and starts once the aircraft has all but stopped: a slow creep up to the spot is still
+    /// level flight. Without such a sample, at the slowest one.
+    pub spot_hover_arrival_speed_mps: f64,
     /// The vertical descent is flown within this distance of the touchdown point...
     pub descent_max_distance_m: f64,
     /// ...at or below this horizontal speed relative to the ship...
@@ -194,6 +207,9 @@ impl Default for VstolPhaseCriteria {
             hover_min_duration_s: 2.0,
             cross_min_starboard_speed_mps: 0.5,
             cross_pause_min_duration_s: 1.0,
+            level_max_lateral_at_ramp_m: 10.0,
+            spot_hover_max_distance_m: 30.0,
+            spot_hover_arrival_speed_mps: 0.5,
             descent_max_distance_m: 10.0,
             descent_max_relative_speed_mps: 5.0,
             descent_min_height_m: 3.0,
@@ -214,13 +230,35 @@ impl Default for VstolPhaseCriteria {
     }
 }
 
-/// Heights of NAVAIR 00-80T-111 section 6.3, carried beside the measurements for display only.
+/// Heights of NAVAIR 00-80T-111 sections 6.3 and 6.5.2, carried beside the measurements for
+/// display only.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct VstolManualReferences {
     pub source: &'static str,
     pub usage: &'static str,
     pub hover_altitude_msl_ft: f64,
     pub cross_height_above_deck_ft: f64,
+    /// Over the stern, from the ramp to the hover over the spot: height of the pilot's eye.
+    pub over_the_stern_eye_height_above_deck_ft: f64,
+}
+
+/// What the phases over the stern need to know of the ship and the aircraft.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct VstolDeckGeometry {
+    /// Stern edge of the flight deck, in metres astern of the spot.
+    pub ramp_astern_of_spot_m: f64,
+    /// Height of the pilot's eye above the ground-contact plane, wings and nose level.
+    pub eye_above_contact_plane_m: f64,
+}
+
+impl VstolDeckGeometry {
+    pub fn new(plane_info: &AirplaneInfo, ramp_astern_of_spot_m: f64) -> Self {
+        Self {
+            ramp_astern_of_spot_m,
+            eye_above_contact_plane_m: AV8B_PILOT_EYE_ABOVE_ORIGIN_M
+                - plane_info.landing_reference.y,
+        }
+    }
 }
 
 /// Mean, lowest and highest value over the samples of a phase.
@@ -285,6 +323,31 @@ pub struct CrossSummary {
     pub max_relative_horizontal_speed_mps: f64,
 }
 
+/// Level flight over the deck, from the ramp to the hover over the spot.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct LevelSummary {
+    #[serde(flatten)]
+    pub interval: PhaseInterval,
+    /// To compare with `manual_references.over_the_stern_eye_height_above_deck_ft`.
+    pub eye_height_above_deck_ft: ValueRange,
+    /// Distance from the tramline, positive to starboard.
+    pub starboard_of_tramline_m: ValueRange,
+    pub max_relative_horizontal_speed_mps: f64,
+}
+
+/// Hover over the spot, before the vertical descent.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SpotHoverSummary {
+    #[serde(flatten)]
+    pub interval: PhaseInterval,
+    /// To compare with `manual_references.over_the_stern_eye_height_above_deck_ft`.
+    pub eye_height_above_deck_ft: ValueRange,
+    pub forward_of_spot_m: ValueRange,
+    pub starboard_of_spot_m: ValueRange,
+    pub distance_from_spot_m: ValueRange,
+    pub max_relative_horizontal_speed_mps: f64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct DescentSummary {
     #[serde(flatten)]
@@ -345,6 +408,11 @@ pub struct VstolPhases {
     pub hover_abeam: Option<HoverSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cross: Option<CrossSummary>,
+    /// Over the stern, in place of the hover abeam and the cross.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level_over_deck: Option<LevelSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hover_over_spot: Option<SpotHoverSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vertical_descent: Option<DescentSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -357,6 +425,7 @@ pub struct VstolPhaseReport {
     pub verdict_effect: &'static str,
     pub criteria: VstolPhaseCriteria,
     pub manual_references: VstolManualReferences,
+    pub deck_geometry: VstolDeckGeometry,
     /// `measured`, or why every `relative_velocity` is absent.
     pub relative_velocity_status: &'static str,
     /// What established the touchdown: `dcs_event`, or `settled_on_deck_without_dcs_event` when
@@ -442,6 +511,7 @@ pub struct VstolRecorder {
     plane_info: &'static AirplaneInfo,
     landing_point: DVec3,
     hover_altitude_msl_ft: f64,
+    deck_geometry: VstolDeckGeometry,
     recording: bool,
     series: VecDeque<VstolSample>,
     /// The latest samples, kept after the touchdown too.
@@ -467,6 +537,7 @@ impl VstolRecorder {
         let CarrierRecovery::Vstol {
             landing_point,
             target_altitude_ft,
+            ramp_astern_of_spot_m,
             ..
         } = &carrier_info.recovery
         else {
@@ -476,6 +547,7 @@ impl VstolRecorder {
             plane_info,
             landing_point: *landing_point,
             hover_altitude_msl_ft: *target_altitude_ft,
+            deck_geometry: VstolDeckGeometry::new(plane_info, *ramp_astern_of_spot_m),
             recording: false,
             series: VecDeque::new(),
             recent: VecDeque::with_capacity(RECENT_SAMPLES),
@@ -729,7 +801,13 @@ impl VstolRecorder {
             }
         }
         let criteria = VstolPhaseCriteria::default();
-        let mut phases = detect_phases(&series, touchdown, self.truncated > 0, &criteria);
+        let mut phases = detect_phases(
+            &series,
+            touchdown,
+            self.truncated > 0,
+            &self.deck_geometry,
+            &criteria,
+        );
         let mut deck_fall_through = self.deck_fall_through;
         // Read from the series, the contact is the touchdown sample itself.
         if self.touchdown_source == Some(TOUCHDOWN_SOURCE_SETTLED) {
@@ -762,11 +840,13 @@ impl VstolRecorder {
             verdict_effect: "phases_graded_by_vstol_episodes",
             criteria,
             manual_references: VstolManualReferences {
-                source: "NAVAIR 00-80T-111 section 6.3",
+                source: "NAVAIR 00-80T-111 sections 6.3 and 6.5.2",
                 usage: "display_only",
                 hover_altitude_msl_ft: self.hover_altitude_msl_ft,
                 cross_height_above_deck_ft: MANUAL_CROSS_HEIGHT_ABOVE_DECK_FT,
+                over_the_stern_eye_height_above_deck_ft: MANUAL_EYE_HEIGHT_ABOVE_DECK_FT,
             },
+            deck_geometry: self.deck_geometry,
             relative_velocity_status,
             touchdown_source: self.touchdown_source,
             deck_fall_through,
@@ -803,6 +883,7 @@ pub fn detect_phases(
     series: &[VstolSample],
     touchdown: Option<VstolSample>,
     series_truncated: bool,
+    deck: &VstolDeckGeometry,
     criteria: &VstolPhaseCriteria,
 ) -> VstolPhases {
     let mut absent = Vec::new();
@@ -872,16 +953,48 @@ pub fn detect_phases(
         checked(&|| find_hover(airborne, cross_start, criteria)),
         None,
     );
-    let approach = resolve(
-        "approach",
-        checked(&|| {
-            let next = [
-                (hover.map(|(span, _)| span.start.index), "hover_start"),
-                (cross_start, "cross_start"),
+    let ramp = checked(&|| find_ramp_crossing(airborne, deck, criteria));
+    let spot_hover = resolve(
+        "hover_over_spot",
+        ramp.and_then(|ramp| find_spot_hover(airborne, ramp.start.index, descent_start, criteria)),
+        None,
+    );
+    let spot_hover_start = spot_hover.map(|(span, _)| span.start.index);
+    let level = resolve(
+        "level_over_deck",
+        ramp.and_then(|ramp| {
+            let end = [
+                (spot_hover_start, "hover_start"),
                 (descent_start, "descent_start"),
             ]
             .into_iter()
-            .find_map(|(start, basis)| start.map(|index| Bound { index, basis }));
+            .find_map(|(start, basis)| start.map(|index| Bound { index, basis }))
+            .ok_or("no_hover_or_vertical_descent_over_the_deck")?;
+            if end.index <= ramp.start.index {
+                return Err("no_level_flight_after_the_ramp");
+            }
+            Ok(Span {
+                start: ramp.start,
+                end,
+            })
+        }),
+        None,
+    );
+    let level_start = level.map(|(span, _)| span.start.index);
+    let approach = resolve(
+        "approach",
+        checked(&|| {
+            // The first of them; at the same sample, in this order.
+            let next = [
+                (hover.map(|(span, _)| span.start.index), "hover_start"),
+                (cross_start, "cross_start"),
+                (level_start, "level_start"),
+                (spot_hover_start, "spot_hover_start"),
+                (descent_start, "descent_start"),
+            ]
+            .into_iter()
+            .filter_map(|(start, basis)| start.map(|index| Bound { index, basis }))
+            .min_by_key(|bound| bound.index);
             let end = next.unwrap_or(Bound {
                 index: airborne.len() - 1,
                 basis: if touchdown.is_some() {
@@ -916,6 +1029,10 @@ pub fn detect_phases(
         approach: approach.map(|(_, interval)| interval),
         hover_abeam: hover.map(|(span, interval)| hover_summary(samples(series, span), interval)),
         cross: cross.map(|(span, interval)| cross_summary(samples(series, span), interval)),
+        level_over_deck: level
+            .map(|(span, interval)| level_summary(samples(series, span), interval, deck)),
+        hover_over_spot: spot_hover
+            .map(|(span, interval)| spot_hover_summary(samples(series, span), interval, deck)),
         vertical_descent: descent.map(|(span, interval)| {
             descent_summary(
                 samples(series, span),
@@ -1193,6 +1310,87 @@ fn find_hover(
     })
 }
 
+/// The last crossing of the ramp over the deck: the first sample at or forward of it, as both
+/// bounds. Reads positions only.
+fn find_ramp_crossing(
+    airborne: &[VstolSample],
+    deck: &VstolDeckGeometry,
+    criteria: &VstolPhaseCriteria,
+) -> Result<Span, &'static str> {
+    let astern = |index: usize| airborne[index].forward_of_spot_m < -deck.ramp_astern_of_spot_m;
+    let index = (1..airborne.len())
+        .rev()
+        .find(|index| astern(index - 1) && !astern(*index))
+        .ok_or("ramp_not_crossed")?;
+    if airborne[index].starboard_of_spot_m.abs() > criteria.level_max_lateral_at_ramp_m {
+        return Err("ramp_crossed_away_from_the_tramline");
+    }
+    let bound = Bound {
+        index,
+        basis: "ramp",
+    };
+    Ok(Span {
+        start: bound,
+        end: bound,
+    })
+}
+
+/// The first sustained slow stretch over the spot after the ramp, from where the aircraft has all
+/// but stopped to the vertical descent or, without one, to the last slow stretch there.
+fn find_spot_hover(
+    airborne: &[VstolSample],
+    ramp: usize,
+    descent_start: Option<usize>,
+    criteria: &VstolPhaseCriteria,
+) -> Result<Span, &'static str> {
+    let limit = descent_start.map_or(airborne.len(), |index| index + 1);
+    let mut slow_runs = sustained_runs(
+        airborne,
+        ramp..limit.max(ramp),
+        criteria.hover_min_duration_s,
+        criteria.max_sustained_gap_s,
+        |sample| {
+            sample.forward_of_spot_m.hypot(sample.starboard_of_spot_m)
+                <= criteria.spot_hover_max_distance_m
+                && sample
+                    .horizontal_mps()
+                    .is_some_and(|speed| speed <= criteria.hover_max_relative_speed_mps)
+        },
+    );
+    let (first, first_end) = slow_runs.next().ok_or("never_held_slow_over_the_spot")?;
+    let last_end = slow_runs.next_back().map_or(first_end, |(_, end)| end);
+    let speed = |index: usize| airborne[index].horizontal_mps().unwrap_or(f64::INFINITY);
+    let start = (first..=first_end)
+        .find(|index| speed(*index) <= criteria.spot_hover_arrival_speed_mps)
+        .map(|index| (index, "stopped_over_the_spot"))
+        .or_else(|| {
+            (first..=first_end)
+                .min_by(|left, right| speed(*left).total_cmp(&speed(*right)))
+                .map(|index| (index, "slowest_sample_over_the_spot"))
+        })
+        .unwrap_or((first, "slowest_sample_over_the_spot"));
+    let end = descent_start.map_or(
+        Bound {
+            index: last_end,
+            basis: "last_slow_sample_over_the_spot",
+        },
+        |index| Bound {
+            index,
+            basis: "descent_start",
+        },
+    );
+    if end.index <= start.0 {
+        return Err("never_stopped_before_the_descent");
+    }
+    Ok(Span {
+        start: Bound {
+            index: start.0,
+            basis: start.1,
+        },
+        end,
+    })
+}
+
 fn max_horizontal_mps(samples: &[VstolSample]) -> f64 {
     samples
         .iter()
@@ -1224,6 +1422,46 @@ fn cross_summary(samples: &[VstolSample], interval: PhaseInterval) -> CrossSumma
         fore_aft_drift_m: samples[samples.len() - 1].forward_of_spot_m
             - samples[0].forward_of_spot_m,
         fore_aft_excursion_m: ValueRange::of(samples.iter().map(|s| s.forward_of_spot_m)).extent(),
+        max_relative_horizontal_speed_mps: max_horizontal_mps(samples),
+    }
+}
+
+fn eye_height_ft(samples: &[VstolSample], deck: &VstolDeckGeometry) -> ValueRange {
+    ValueRange::of(
+        samples
+            .iter()
+            .map(|s| m_to_ft(s.height_above_deck_m + deck.eye_above_contact_plane_m)),
+    )
+}
+
+fn level_summary(
+    samples: &[VstolSample],
+    interval: PhaseInterval,
+    deck: &VstolDeckGeometry,
+) -> LevelSummary {
+    LevelSummary {
+        interval,
+        eye_height_above_deck_ft: eye_height_ft(samples, deck),
+        starboard_of_tramline_m: ValueRange::of(samples.iter().map(|s| s.starboard_of_spot_m)),
+        max_relative_horizontal_speed_mps: max_horizontal_mps(samples),
+    }
+}
+
+fn spot_hover_summary(
+    samples: &[VstolSample],
+    interval: PhaseInterval,
+    deck: &VstolDeckGeometry,
+) -> SpotHoverSummary {
+    SpotHoverSummary {
+        interval,
+        eye_height_above_deck_ft: eye_height_ft(samples, deck),
+        forward_of_spot_m: ValueRange::of(samples.iter().map(|s| s.forward_of_spot_m)),
+        starboard_of_spot_m: ValueRange::of(samples.iter().map(|s| s.starboard_of_spot_m)),
+        distance_from_spot_m: ValueRange::of(
+            samples
+                .iter()
+                .map(|s| s.forward_of_spot_m.hypot(s.starboard_of_spot_m)),
+        ),
         max_relative_horizontal_speed_mps: max_horizontal_mps(samples),
     }
 }
@@ -1293,8 +1531,10 @@ fn plain(reason: &str) -> String {
 
 impl VstolPhaseReport {
     /// One line per terminal phase, for Discord and the PNG: what was measured, never a grade.
-    /// The heights of `manual_references` are shown beside the values they compare with.
-    pub fn display_lines(&self) -> Vec<String> {
+    /// The heights of `manual_references` are shown beside the values they compare with. The first
+    /// two lines are the hover abeam and the cross, or, for a pass graded over the stern, the
+    /// level flight over the deck and the hover over the spot.
+    pub fn display_lines(&self, over_the_stern: bool) -> Vec<String> {
         let phases = &self.phases;
         let absent = |phase: &str| {
             phases
@@ -1308,32 +1548,67 @@ impl VstolPhaseReport {
         };
         let references = &self.manual_references;
         let mut lines = Vec::with_capacity(4);
-        lines.push(match &phases.hover_abeam {
-            Some(hover) => format!(
-                "Hover abeam: {:.1} s at {:.0} ft MSL (ref {:.0} ft, {:.0}-{:.0}), \
-                 moved {:.1} m fore/aft and {:.1} m sideways",
-                hover.interval.duration_s,
-                hover.altitude_msl_ft.mean,
-                references.hover_altitude_msl_ft,
-                hover.altitude_msl_ft.min,
-                hover.altitude_msl_ft.max,
-                hover.fore_aft_excursion_m,
-                hover.lateral_excursion_m,
-            ),
-            None => format!("Hover abeam: {}", absent("hover_abeam")),
-        });
-        lines.push(match &phases.cross {
-            Some(cross) => format!(
-                "Cross: {:.1} s at {:.0} ft above deck (ref {:.0} ft, {:.0}-{:.0}), drift {}",
-                cross.interval.duration_s,
-                cross.height_above_deck_ft.mean,
-                references.cross_height_above_deck_ft,
-                cross.height_above_deck_ft.min,
-                cross.height_above_deck_ft.max,
-                directed(cross.fore_aft_drift_m, "forward", "aft", "m"),
-            ),
-            None => format!("Cross: {}", absent("cross")),
-        });
+        if over_the_stern {
+            let eye = |height: &ValueRange| {
+                format!(
+                    "eye {:.0} ft above deck (ref {:.0} ft, {:.0}-{:.0})",
+                    height.mean,
+                    references.over_the_stern_eye_height_above_deck_ft,
+                    height.min,
+                    height.max,
+                )
+            };
+            lines.push(match &phases.level_over_deck {
+                Some(level) => format!(
+                    "Level over the deck: {:.1} s, {}, off the tramline by {:.1} m at most",
+                    level.interval.duration_s,
+                    eye(&level.eye_height_above_deck_ft),
+                    level
+                        .starboard_of_tramline_m
+                        .max
+                        .abs()
+                        .max(level.starboard_of_tramline_m.min.abs()),
+                ),
+                None => format!("Level over the deck: {}", absent("level_over_deck")),
+            });
+            lines.push(match &phases.hover_over_spot {
+                Some(hover) => format!(
+                    "Hover over the spot: {:.1} s, {}, {:.1} to {:.1} m from the spot",
+                    hover.interval.duration_s,
+                    eye(&hover.eye_height_above_deck_ft),
+                    hover.distance_from_spot_m.min,
+                    hover.distance_from_spot_m.max,
+                ),
+                None => format!("Hover over the spot: {}", absent("hover_over_spot")),
+            });
+        } else {
+            lines.push(match &phases.hover_abeam {
+                Some(hover) => format!(
+                    "Hover abeam: {:.1} s at {:.0} ft MSL (ref {:.0} ft, {:.0}-{:.0}), \
+                     moved {:.1} m fore/aft and {:.1} m sideways",
+                    hover.interval.duration_s,
+                    hover.altitude_msl_ft.mean,
+                    references.hover_altitude_msl_ft,
+                    hover.altitude_msl_ft.min,
+                    hover.altitude_msl_ft.max,
+                    hover.fore_aft_excursion_m,
+                    hover.lateral_excursion_m,
+                ),
+                None => format!("Hover abeam: {}", absent("hover_abeam")),
+            });
+            lines.push(match &phases.cross {
+                Some(cross) => format!(
+                    "Cross: {:.1} s at {:.0} ft above deck (ref {:.0} ft, {:.0}-{:.0}), drift {}",
+                    cross.interval.duration_s,
+                    cross.height_above_deck_ft.mean,
+                    references.cross_height_above_deck_ft,
+                    cross.height_above_deck_ft.min,
+                    cross.height_above_deck_ft.max,
+                    directed(cross.fore_aft_drift_m, "forward", "aft", "m"),
+                ),
+                None => format!("Cross: {}", absent("cross")),
+            });
+        }
         lines.push(match &phases.vertical_descent {
             Some(descent) => format!(
                 "Vertical descent: {:.1} s from {:.0} ft above deck, sink {:.1} m/s mean \
@@ -1377,8 +1652,9 @@ impl VstolPhaseReport {
     /// The samples of the top view, from the arrival in slow flight low by the ship to the
     /// contact: the first sample at most `holding_max_height_m` above the deck and
     /// `holding_max_relative_speed_mps` relative to the ship. Without measured velocities, the
-    /// last stretch flown within 250 m of the spot.
-    pub fn terminal_series(&self) -> &[VstolSample] {
+    /// last stretch flown within 250 m of the spot. Over the stern, from the ramp when the
+    /// aircraft is still faster than that there.
+    pub fn terminal_series(&self, over_the_stern: bool) -> &[VstolSample] {
         let criteria = &self.criteria;
         let slow_and_low = self.series.iter().position(|sample| {
             sample.height_above_deck_m <= criteria.holding_max_height_m
@@ -1396,11 +1672,21 @@ impl VstolPhaseReport {
                 .rposition(|sample| !near(sample))
                 .map_or(0, |last_far| last_far + 1)
         });
-        &self.series[start..]
+        let level_start = self
+            .phases
+            .level_over_deck
+            .filter(|_| over_the_stern)
+            .and_then(|level| {
+                self.series
+                    .iter()
+                    .position(|sample| sample.time_dcs >= level.interval.start_time_dcs)
+            });
+        &self.series[level_start.map_or(start, |level| start.min(level))..]
     }
 
-    /// The terminal phase a sample time falls in, for colouring the top view.
-    pub fn phase_at(&self, time_dcs: f64) -> Option<&'static str> {
+    /// The terminal phase a sample time falls in, for colouring the top view: those of
+    /// `display_lines`.
+    pub fn phase_at(&self, time_dcs: f64, over_the_stern: bool) -> Option<&'static str> {
         let within = |interval: &PhaseInterval| {
             interval.start_time_dcs <= time_dcs && time_dcs <= interval.end_time_dcs
         };
@@ -1410,6 +1696,20 @@ impl VstolPhaseReport {
             .is_some_and(|phase| within(&phase.interval))
         {
             Some("vertical_descent")
+        } else if over_the_stern {
+            if phases
+                .hover_over_spot
+                .is_some_and(|phase| within(&phase.interval))
+            {
+                Some("hover_over_spot")
+            } else if phases
+                .level_over_deck
+                .is_some_and(|phase| within(&phase.interval))
+            {
+                Some("level_over_deck")
+            } else {
+                None
+            }
         } else if phases.cross.is_some_and(|phase| within(&phase.interval)) {
             Some("cross")
         } else if phases
@@ -1486,7 +1786,14 @@ mod tests {
     }
 
     fn detect(series: &[VstolSample], touchdown: Option<VstolSample>) -> VstolPhases {
-        detect_phases(series, touchdown, false, &VstolPhaseCriteria::default())
+        let deck = VstolDeckGeometry::new(AirplaneInfo::by_type("AV8BNA").unwrap(), 59.29);
+        detect_phases(
+            series,
+            touchdown,
+            false,
+            &deck,
+            &VstolPhaseCriteria::default(),
+        )
     }
 
     fn reason(phases: &VstolPhases, phase: &str) -> Option<&'static str> {
@@ -1510,7 +1817,14 @@ mod tests {
     #[test]
     fn the_phases_of_a_nominal_landing_follow_each_other() {
         let phases = nominal().lands();
-        assert!(phases.absent_phases.is_empty(), "{phases:?}");
+        // Only the two phases of the other approach are missing.
+        assert_eq!(phases.absent_phases.len(), 2, "{phases:?}");
+        for phase in ["level_over_deck", "hover_over_spot"] {
+            assert_eq!(
+                reason(&phases, phase),
+                Some("ramp_crossed_away_from_the_tramline")
+            );
+        }
         let approach = phases.approach.unwrap();
         let hover = phases.hover_abeam.unwrap();
         let cross = phases.cross.unwrap();
@@ -1574,14 +1888,111 @@ mod tests {
             .leg(20.0, 20.0, 0.0, -1.0)
             .lands();
         assert_eq!(phases.approach.unwrap().end_basis, "touchdown");
-        for phase in ["hover_abeam", "cross", "vertical_descent"] {
+        for phase in [
+            "hover_abeam",
+            "cross",
+            "level_over_deck",
+            "hover_over_spot",
+            "vertical_descent",
+        ] {
             assert!(reason(&phases, phase).is_some(), "{phase}: {phases:?}");
         }
+        assert_eq!(
+            reason(&phases, "level_over_deck"),
+            Some("no_hover_or_vertical_descent_over_the_deck")
+        );
         let touchdown = phases.touchdown.unwrap();
         assert_eq!(touchdown.relative_horizontal_speed_mps, Some(20.0));
         let contact = touchdown.before_contact.unwrap();
         assert_eq!(contact.drift_along_tramline_mps, 20.0);
         assert_eq!(contact.drift_across_tramline_mps, 0.0);
+    }
+
+    /// Over the stern: 10 s of approach at 10 m/s to the ramp, 6 s to the spot, 4 s of hover and
+    /// 10 s of descent, the eye at 50 ft.
+    fn over_the_stern() -> Flight {
+        Flight::from(-160.0, 0.0, 12.64)
+            .leg(10.0, 10.0, 0.0, 0.0)
+            .leg(6.0, 10.0, 0.0, 0.0)
+            .leg(4.0, 0.0, 0.0, 0.0)
+            .leg(10.0, 0.0, 0.0, -1.264)
+    }
+
+    #[test]
+    fn a_landing_over_the_stern_has_a_level_and_a_hover_over_the_spot() {
+        let flight = over_the_stern();
+        let phases = flight.lands();
+        for phase in ["hover_abeam", "cross"] {
+            assert!(reason(&phases, phase).is_some(), "{phase}: {phases:?}");
+        }
+        assert_eq!(phases.absent_phases.len(), 2, "{phases:?}");
+        let approach = phases.approach.unwrap();
+        let level = phases.level_over_deck.unwrap();
+        let hover = phases.hover_over_spot.unwrap();
+        let descent = phases.vertical_descent.unwrap();
+        assert_eq!(approach.end_basis, "level_start");
+        assert_eq!(approach.end_time_dcs, level.interval.start_time_dcs);
+        assert_eq!(level.interval.start_basis, "ramp");
+        assert!((level.interval.start_time_dcs - 110.1).abs() < 2.0 * STEP_S);
+        assert_eq!(level.interval.end_time_dcs, hover.interval.start_time_dcs);
+        assert_eq!(hover.interval.end_time_dcs, descent.interval.start_time_dcs);
+        assert_eq!(hover.interval.start_basis, "stopped_over_the_spot");
+        assert!((hover.interval.duration_s - 4.0).abs() < 3.0 * STEP_S);
+        assert!((level.eye_height_above_deck_ft.mean - 50.0).abs() < 0.1);
+        assert!((hover.eye_height_above_deck_ft.mean - 50.0).abs() < 0.1);
+        assert_eq!(level.starboard_of_tramline_m.max, 0.0);
+
+        let report = report_of(&flight);
+        let lines = report.display_lines(true);
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(
+            lines[0].starts_with(
+                "Level over the deck: 5.9 s, eye 50 ft above deck (ref 50 ft, 50-50), off the"
+            ),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[1].starts_with("Hover over the spot: 3.9 s, eye 50 ft above deck"),
+            "{}",
+            lines[1]
+        );
+        assert_eq!(report.phase_at(112.0, true), Some("level_over_deck"));
+        assert_eq!(report.phase_at(118.0, true), Some("hover_over_spot"));
+        assert_eq!(report.phase_at(112.0, false), None);
+        // The top view shows the whole deck, whatever the speed at the ramp.
+        let fast = report_of(
+            &Flight::from(-120.0, 0.0, 12.64)
+                .leg(8.0, 15.0, 0.0, 0.0)
+                .leg(4.0, 0.0, 0.0, 0.0)
+                .leg(10.0, 0.0, 0.0, -1.264),
+        );
+        assert!((fast.terminal_series(true)[0].forward_of_spot_m + 59.29).abs() < 1.0);
+        assert!(fast.terminal_series(false)[0].forward_of_spot_m > -1.0);
+    }
+
+    #[test]
+    fn a_slow_creep_up_to_the_spot_is_not_the_hover_yet() {
+        // The last 15 m at 1.5 m/s, then stopped for 3 s.
+        let phases = Flight::from(-115.0, 0.0, 12.64)
+            .leg(10.0, 10.0, 0.0, 0.0)
+            .leg(10.0, 1.5, 0.0, 0.0)
+            .leg(3.0, 0.0, 0.0, 0.0)
+            .leg(10.0, 0.0, 0.0, -1.264)
+            .lands();
+        let hover = phases.hover_over_spot.unwrap();
+        assert!(hover.distance_from_spot_m.max < 0.2, "{hover:?}");
+        assert!((hover.interval.duration_s - 3.0).abs() < 3.0 * STEP_S);
+        // Without a stop there is no hover: the level lasts until the descent.
+        let phases = Flight::from(-115.0, 0.0, 12.64)
+            .leg(12.0, 9.6, 0.0, 0.0)
+            .leg(10.0, 0.0, 0.0, -1.264)
+            .lands();
+        assert!(phases.hover_over_spot.is_none(), "{phases:?}");
+        assert_eq!(
+            phases.level_over_deck.unwrap().interval.end_basis,
+            "descent_start"
+        );
     }
 
     #[test]
@@ -1641,7 +2052,14 @@ mod tests {
             sample.relative_velocity = None;
         }
         let phases = flight.lands();
-        for phase in ["approach", "hover_abeam", "cross", "vertical_descent"] {
+        for phase in [
+            "approach",
+            "hover_abeam",
+            "cross",
+            "level_over_deck",
+            "hover_over_spot",
+            "vertical_descent",
+        ] {
             assert_eq!(
                 reason(&phases, phase),
                 Some("relative_velocity_unavailable")
@@ -1655,7 +2073,7 @@ mod tests {
     #[test]
     fn an_empty_series_reports_nothing_but_reasons() {
         let phases = detect(&[], None);
-        assert_eq!(phases.absent_phases.len(), 5);
+        assert_eq!(phases.absent_phases.len(), 7);
     }
 
     fn recorder() -> VstolRecorder {
@@ -1964,7 +2382,7 @@ mod tests {
 
     #[test]
     fn each_phase_of_a_nominal_landing_reads_as_one_line() {
-        let lines = report_of(&nominal()).display_lines();
+        let lines = report_of(&nominal()).display_lines(false);
         assert_eq!(lines.len(), 4, "{lines:?}");
         assert!(
             lines[0].starts_with("Hover abeam: 4.9 s at 121 ft MSL (ref 120 ft"),
@@ -2000,12 +2418,12 @@ mod tests {
         let report = report_of(&flight);
         let cross = reason(&report.phases, "cross").expect("no cross was flown");
         assert_eq!(
-            report.display_lines()[1],
+            report.display_lines(false)[1],
             format!("Cross: not identified ({})", plain(cross))
         );
         let mut recorder = recording(&flight);
         recorder.aircraft_velocity_seen = true;
-        let unlanded = recorder.finish().display_lines();
+        let unlanded = recorder.finish().display_lines(false);
         assert_eq!(
             unlanded[3],
             "Touchdown: not identified (no accepted touchdown event)"
@@ -2020,7 +2438,7 @@ mod tests {
             .leg(10.0, 0.0, 2.0, 0.0)
             .leg(10.0, 0.0, 0.0, -1.5);
         let report = report_of(&flight);
-        let terminal = report.terminal_series();
+        let terminal = report.terminal_series(false);
         // The 15 m/s approach leg is left out, the hover onwards is kept.
         assert!(
             (terminal[0].time_dcs - 110.05).abs() < 1e-9,
@@ -2028,7 +2446,10 @@ mod tests {
             terminal[0].time_dcs
         );
         assert_eq!(terminal.last(), report.series.last());
-        assert_eq!(report.phase_at(terminal[1].time_dcs), Some("hover_abeam"));
+        assert_eq!(
+            report.phase_at(terminal[1].time_dcs, false),
+            Some("hover_abeam")
+        );
 
         let mut without_velocity = flight;
         for sample in &mut without_velocity.samples {
@@ -2036,7 +2457,7 @@ mod tests {
         }
         // Without velocities: the stretch within 250 m of the spot, here the whole series.
         let report = report_of(&without_velocity);
-        assert_eq!(report.terminal_series().len(), report.series.len());
+        assert_eq!(report.terminal_series(false).len(), report.series.len());
     }
 
     #[test]

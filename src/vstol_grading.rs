@@ -9,17 +9,21 @@
 //! correction, convention table, worst episode), from the roll-out or the straight-in arrival
 //! to abeam the spot, or to the start of the hover, the cross or the descent when one comes
 //! first. Its lineup is measured from the approach axis the aircraft flew, offset to port or over
-//! the stern on the tramline (`ApproachAxisChoice`, `project-derived-v9`). The hover, the cross
-//! and the vertical descent found by `crate::vstol_phases` are then graded by the same engine on
-//! their own measures, in metres, and the touchdown by three single readings. The worst of all
-//! decides. User decisions of 21 December 2026; every value below is `PROJECT-DERIVED`, set equal
-//! to the CATOBAR one where one exists, and waits for human flights.
+//! the stern on the tramline (`ApproachAxisChoice`, `project-derived-v9`), and its slope from the
+//! one of that approach (`GrooveSlope`, `project-derived-v10`): over the stern the groove ends at
+//! the ramp. The hover, the cross and the vertical descent found by `crate::vstol_phases`, or,
+//! over the stern, the level flight over the deck, the hover over the spot and the vertical
+//! descent, are then graded by the same engine on their own measures, in metres, and the touchdown
+//! by three single readings. The worst of all decides. User decisions of 21 and 28 December 2026;
+//! every value below is `PROJECT-DERIVED`, set equal to the CATOBAR one where one exists, and
+//! waits for human flights.
 //! No grading value is taken from NAVAIR 00-80T-111: its heights (300 to 350 ft groove, 120 ft
-//! hover, 50 ft cross) are the references the deviations are measured from, not tolerances.
+//! hover, 50 ft cross, eye 50 ft above the deck over the stern) are the references the deviations
+//! are measured from, not tolerances.
 
 use serde::Serialize;
 
-use crate::data::{AirplaneInfo, CarrierInfo, CarrierRecovery};
+use crate::data::{AirplaneInfo, CarrierInfo, CarrierRecovery, AV8B_PILOT_EYE_ABOVE_ORIGIN_M};
 use crate::grading::{
     apply_dcs_waveoff_initiator, build_axis_episodes, classify_catobar_episodes, danger_cut_reason,
     grade_from_episode_set, is_amplitude_perfect, oscillation_detail, severity_word,
@@ -34,7 +38,9 @@ use crate::track::{
 
 /// Name of this grading, written in the report.
 /// v2: the lineup reference is the axis flown, port or tramline.
-pub const VSTOL_GRADING_POLICY: &str = "vstol-episodes-v2";
+/// v3: over the stern, the slope comes down to the ramp, and the level flight over the deck and the
+/// hover over the spot are graded.
+pub const VSTOL_GRADING_POLICY: &str = "vstol-episodes-v3";
 
 const FT: f64 = 0.3048;
 
@@ -45,6 +51,10 @@ const GROOVE_FLOOR_FT: f64 = 300.0;
 
 /// Height of the cross above the deck, NAVAIR 00-80T-111 §6.3 (reference, not a tolerance).
 const CROSS_HEIGHT_ABOVE_DECK_FT: f64 = 50.0;
+
+/// Height of the pilot's eye above the deck over the stern, at the ramp then over the spot,
+/// NAVAIR 00-80T-111 §6.5.2.1 and §6.5.2.4 (reference, not a tolerance).
+const EYE_HEIGHT_ABOVE_DECK_FT: f64 = crate::vstol_phases::MANUAL_EYE_HEIGHT_ABOVE_DECK_FT;
 
 /// Groove episode engine: the CATOBAR production policy without the `RAMP` zone (the groove ends
 /// abeam the spot, in the air), without the physical-touchdown cut (it ends before the deck) and
@@ -61,7 +71,7 @@ pub const GROOVE_POLICY: CatobarGradingPolicy = CatobarGradingPolicy {
     ..CatobarGradingPolicy::CONVENTION
 };
 
-/// Hover and cross episode engine. The pilot decides when to leave the hover and the cross, so
+/// Hover, cross and level flight episode engine. The pilot decides when to leave them, so
 /// a deviation still there at the end of the phase was not corrected: it is not given the
 /// benefit of the doubt of a touchdown. Five seconds to correct (`start`), a swing of one metre
 /// for an oscillation. `PROJECT-DERIVED`.
@@ -115,6 +125,14 @@ pub const DESCENT_DRIFT_SIZES_M: DeviationSizes = DeviationSizes {
     moderate: 4.0,
     gross: 8.0,
 };
+/// Over the stern, the two phases take the sizes of the two they replace, so that the same error
+/// reads the same on either approach: the heights those of the cross and of the hover abeam, the
+/// distances from the tramline and from the spot those of the lateral position of the hover abeam.
+/// No new value.
+pub const LEVEL_HEIGHT_SIZES_M: DeviationSizes = CROSS_HEIGHT_SIZES_M;
+pub const LEVEL_LATERAL_SIZES_M: DeviationSizes = HOVER_LATERAL_SIZES_M;
+pub const SPOT_HOVER_HEIGHT_SIZES_M: DeviationSizes = HOVER_HEIGHT_SIZES_M;
+pub const SPOT_HOVER_DRIFT_SIZES_M: DeviationSizes = HOVER_LATERAL_SIZES_M;
 
 /// Touchdown readings, `PROJECT-DERIVED`: sink rate at the contact (m/s), drift over the deck at
 /// the contact (m/s), distance from the spot (m, the steps of the spot letters A/B/C/D).
@@ -268,6 +286,57 @@ impl ApproachAxisChoice {
             ApproachAxis::Tramline => self.tramline_starboard_of_port_axis_m,
         }
     }
+
+    pub fn over_the_stern(&self) -> bool {
+        self.axis == ApproachAxis::Tramline
+    }
+}
+
+/// Height reference of the groove, for the aircraft origin: a glide slope down to `foot_altitude_m`
+/// at `foot_astern_of_spot_m`, level from there on. Between the lowest and the highest slope, and
+/// in level flight at or above `floor_m` until the slope is met, no deviation is read; an aircraft
+/// above the highest slope is high wherever it is.
+///
+/// Offset to port, one slope: 3 degrees to 120 ft abeam the spot (user decision of 21 December
+/// 2026, reading NAVAIR 00-80T-111 §6.3: groove at 300 to 350 ft, then a 3° glide slope to abeam
+/// the landing spot). Over the stern, to the pilot's eye 50 ft above the deck at the ramp
+/// (§6.5.2.1), and two slopes because the sources disagree: 3 degrees in the manual, 3.5 degrees
+/// for the ball of the DCS Tarawa. They are 12 m apart at 3/4 NM, 3.5 m at 1/4 NM and meet at the
+/// ramp: a pilot who follows either one is on reference. The floor and the band are
+/// `PROJECT-DERIVED`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct GrooveSlope {
+    pub reference: &'static str,
+    pub foot_altitude_m: f64,
+    pub foot_astern_of_spot_m: f64,
+    pub lowest_deg: f64,
+    pub highest_deg: f64,
+    pub floor_m: f64,
+}
+
+impl GrooveSlope {
+    fn at(&self, glide_slope_deg: f64, x: f64) -> f64 {
+        self.foot_altitude_m
+            + (x - self.foot_astern_of_spot_m).max(0.0) * glide_slope_deg.to_radians().tan()
+    }
+
+    /// Altitude above which the aircraft is high, `x` metres astern of abeam the spot.
+    pub fn highest_m(&self, x: f64) -> f64 {
+        self.at(self.highest_deg, x)
+    }
+
+    /// Height error in metres, positive high.
+    pub fn height_error_m(&self, alt_m: f64, x: f64) -> f64 {
+        let highest_m = self.highest_m(x);
+        let lowest_m = self.at(self.lowest_deg, x).min(self.floor_m);
+        if alt_m > highest_m {
+            alt_m - highest_m
+        } else if alt_m >= lowest_m {
+            0.0
+        } else {
+            alt_m - lowest_m
+        }
+    }
 }
 
 /// One phase as `crate::vstol_phases` found it.
@@ -324,6 +393,10 @@ pub struct PhaseInput {
     #[serde(default)]
     pub cross: Option<PhaseWindow>,
     #[serde(default)]
+    pub level_over_deck: Option<PhaseWindow>,
+    #[serde(default)]
+    pub hover_over_spot: Option<PhaseWindow>,
+    #[serde(default)]
     pub vertical_descent: Option<PhaseWindow>,
     #[serde(default)]
     pub touchdown: Option<TouchdownInput>,
@@ -340,17 +413,42 @@ impl PhaseInput {
             .unwrap_or_default()
     }
 
-    /// End of the groove when a hover, cross or descent began before abeam the spot.
+    /// End of the groove when a hover, cross or descent began before abeam the spot. The level
+    /// flight over the deck is not one of them: over the stern the groove ends at the ramp by
+    /// itself (`replay_vstol_groove`), and on the port axis the ramp ends nothing.
     fn groove_end_time(&self) -> Option<f64> {
-        self.approach
-            .as_ref()
-            .filter(|approach| {
-                matches!(
-                    approach.end_basis.as_str(),
-                    "hover_start" | "cross_start" | "descent_start"
-                )
-            })
-            .map(|approach| approach.end_time_dcs)
+        let approach = self.approach.as_ref()?;
+        match approach.end_basis.as_str() {
+            "hover_start" | "cross_start" | "spot_hover_start" | "descent_start" => {
+                Some(approach.end_time_dcs)
+            }
+            "level_start" => [
+                &self.hover_abeam,
+                &self.cross,
+                &self.hover_over_spot,
+                &self.vertical_descent,
+            ]
+            .into_iter()
+            .flatten()
+            .map(|phase| phase.start_time_dcs)
+            .min_by(f64::total_cmp),
+            _ => None,
+        }
+    }
+
+    /// The phases graded on the approach flown, besides the vertical descent.
+    fn holds(&self, over_the_stern: bool) -> [(&'static str, Option<&PhaseWindow>); 2] {
+        if over_the_stern {
+            [
+                ("level_over_deck", self.level_over_deck.as_ref()),
+                ("hover_over_spot", self.hover_over_spot.as_ref()),
+            ]
+        } else {
+            [
+                ("hover_abeam", self.hover_abeam.as_ref()),
+                ("cross", self.cross.as_ref()),
+            ]
+        }
     }
 }
 
@@ -361,6 +459,11 @@ pub struct VstolReference {
     pub glide_slope_deg: f64,
     /// `starboard_of_spot_m` of an aircraft on the approach axis: where the hover is held.
     pub approach_axis_starboard_of_spot_m: f64,
+    pub deck_altitude_m: f64,
+    pub ramp_astern_of_spot_m: f64,
+    pub ols_glide_slope_deg: f64,
+    pub eye_above_origin_m: f64,
+    pub eye_above_contact_plane_m: f64,
 }
 
 impl VstolReference {
@@ -372,6 +475,8 @@ impl VstolReference {
             landing_point,
             approach_axis_port_m,
             target_altitude_ft,
+            ramp_astern_of_spot_m,
+            ols_glide_slope_deg,
         } = &carrier.recovery
         else {
             return None;
@@ -381,7 +486,37 @@ impl VstolReference {
             glide_slope_deg: plane.glide_slope,
             approach_axis_starboard_of_spot_m: -approach_axis_port_m - landing_point.x
                 + plane.landing_reference.x,
+            deck_altitude_m: landing_point.y,
+            ramp_astern_of_spot_m: *ramp_astern_of_spot_m,
+            ols_glide_slope_deg: *ols_glide_slope_deg,
+            eye_above_origin_m: AV8B_PILOT_EYE_ABOVE_ORIGIN_M,
+            eye_above_contact_plane_m: AV8B_PILOT_EYE_ABOVE_ORIGIN_M - plane.landing_reference.y,
         })
+    }
+
+    /// Slope of the approach offset to port.
+    pub fn port_slope(&self) -> GrooveSlope {
+        GrooveSlope {
+            reference: "to_120_ft_abeam_the_spot",
+            foot_altitude_m: self.hover_altitude_m,
+            foot_astern_of_spot_m: 0.0,
+            lowest_deg: self.glide_slope_deg,
+            highest_deg: self.glide_slope_deg,
+            floor_m: GROOVE_FLOOR_FT * FT,
+        }
+    }
+
+    /// Slope of the approach over the stern.
+    pub fn over_the_stern_slope(&self) -> GrooveSlope {
+        GrooveSlope {
+            reference: "to_the_eye_50_ft_above_the_deck_at_the_ramp",
+            foot_altitude_m: self.deck_altitude_m + EYE_HEIGHT_ABOVE_DECK_FT * FT
+                - self.eye_above_origin_m,
+            foot_astern_of_spot_m: self.ramp_astern_of_spot_m,
+            lowest_deg: self.glide_slope_deg.min(self.ols_glide_slope_deg),
+            highest_deg: self.glide_slope_deg.max(self.ols_glide_slope_deg),
+            floor_m: GROOVE_FLOOR_FT * FT,
+        }
     }
 
     /// How far to starboard of the port axis an aircraft flies the tramline: straight in to the
@@ -415,6 +550,8 @@ pub struct VstolGrooveSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coverage: Option<FinalCoverage>,
     pub floor_ft: f64,
+    /// The slope reference of the approach flown.
+    pub slope: GrooveSlope,
 }
 
 /// A single touchdown measure, sized like an episode that ended with the pass: small `OK`,
@@ -478,7 +615,8 @@ pub struct VstolAssessment {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approach_axis: Option<ApproachAxisChoice>,
     pub groove: VstolGrooveSummary,
-    /// Phases graded after the groove (`hover_abeam`, `cross`, `vertical_descent`).
+    /// Phases graded after the groove: `hover_abeam` and `cross`, or `level_over_deck` and
+    /// `hover_over_spot` over the stern, then `vertical_descent`.
     pub graded_phases: Vec<&'static str>,
     pub episodes: Vec<GradingEpisode>,
     pub touchdown_readings: Vec<TouchdownReading>,
@@ -568,19 +706,86 @@ fn phase_observations(
         .collect()
 }
 
-/// Episodes of the hover, the cross and the descent, and the phases they come from.
+/// Episodes of the phases of the approach flown, and the phases they come from.
 fn phase_episodes(
     phases: &PhaseInput,
     reference: &VstolReference,
+    over_the_stern: bool,
 ) -> (Vec<GradingEpisode>, Vec<&'static str>) {
     let series = &phases.series;
     let mut episodes = Vec::new();
-    let mut graded = Vec::new();
+    let mut graded: Vec<&'static str> = phases
+        .holds(over_the_stern)
+        .into_iter()
+        .filter_map(|(name, phase)| phase.map(|_| name))
+        .collect();
     let mut add = |axis: GradingAxis, observations: Vec<AxisObservation>, policy| {
         episodes.extend(build_axis_episodes(axis, &observations, true, None, policy));
     };
-    if let Some(hover) = &phases.hover_abeam {
-        graded.push("hover_abeam");
+    // Height error of the pilot's eye over the stern.
+    let eye_height_error_m = |sample: &PhaseSample| {
+        sample.height_above_deck_m + reference.eye_above_contact_plane_m
+            - EYE_HEIGHT_ABOVE_DECK_FT * FT
+    };
+    if let Some(level) = phases.level_over_deck.as_ref().filter(|_| over_the_stern) {
+        let zone = ApproachZone::Level;
+        add(
+            GradingAxis::LevelHeight,
+            phase_observations(
+                series,
+                level,
+                zone,
+                LEVEL_HEIGHT_SIZES_M,
+                eye_height_error_m,
+                "high",
+                "low",
+            ),
+            &HOLD_PHASE_POLICY,
+        );
+        add(
+            GradingAxis::LevelLateral,
+            phase_observations(
+                series,
+                level,
+                zone,
+                LEVEL_LATERAL_SIZES_M,
+                |sample| sample.starboard_of_spot_m,
+                "right",
+                "left",
+            ),
+            &HOLD_PHASE_POLICY,
+        );
+    }
+    if let Some(hover) = phases.hover_over_spot.as_ref().filter(|_| over_the_stern) {
+        let zone = ApproachZone::Hover;
+        add(
+            GradingAxis::SpotHoverHeight,
+            phase_observations(
+                series,
+                hover,
+                zone,
+                SPOT_HOVER_HEIGHT_SIZES_M,
+                eye_height_error_m,
+                "high",
+                "low",
+            ),
+            &HOLD_PHASE_POLICY,
+        );
+        add(
+            GradingAxis::SpotHoverDrift,
+            phase_observations(
+                series,
+                hover,
+                zone,
+                SPOT_HOVER_DRIFT_SIZES_M,
+                |sample| sample.forward_of_spot_m.hypot(sample.starboard_of_spot_m),
+                "off_spot",
+                "off_spot",
+            ),
+            &HOLD_PHASE_POLICY,
+        );
+    }
+    if let Some(hover) = phases.hover_abeam.as_ref().filter(|_| !over_the_stern) {
         let zone = ApproachZone::Hover;
         add(
             GradingAxis::HoverHeight,
@@ -623,8 +828,7 @@ fn phase_episodes(
             &HOLD_PHASE_POLICY,
         );
     }
-    if let Some(cross) = &phases.cross {
-        graded.push("cross");
+    if let Some(cross) = phases.cross.as_ref().filter(|_| !over_the_stern) {
         let zone = ApproachZone::Cross;
         add(
             GradingAxis::CrossHeight,
@@ -677,7 +881,7 @@ fn phase_episodes(
 }
 
 /// What keeps a recovered pass's final phases from points, if anything.
-fn phase_coverage_problem(phases: &PhaseInput) -> Option<&'static str> {
+fn phase_coverage_problem(phases: &PhaseInput, over_the_stern: bool) -> Option<&'static str> {
     if phases
         .absent_phases
         .iter()
@@ -685,10 +889,11 @@ fn phase_coverage_problem(phases: &PhaseInput) -> Option<&'static str> {
     {
         return Some("phase_hidden_by_a_capture_gap");
     }
-    let windows = [&phases.hover_abeam, &phases.cross, &phases.vertical_descent];
-    if windows
+    if phases
+        .holds(over_the_stern)
         .into_iter()
-        .flatten()
+        .filter_map(|(_, phase)| phase)
+        .chain(&phases.vertical_descent)
         .any(|window| window.max_sample_gap_s > MAX_PHASE_GAP_S + 1.0e-6)
     {
         return Some("phase_capture_gap_over_300_ms");
@@ -710,16 +915,13 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
     } = input;
     let groove = replay_vstol_groove(
         samples,
-        reference.hover_altitude_m,
-        reference.glide_slope_deg,
-        GROOVE_FLOOR_FT * FT,
+        &reference,
         phases.as_ref().and_then(PhaseInput::groove_end_time),
-        reference.tramline_starboard_of_port_axis_m(),
     );
     let over_the_stern = groove
         .approach_axis
         .as_ref()
-        .is_some_and(|choice| choice.axis == ApproachAxis::Tramline);
+        .is_some_and(ApproachAxisChoice::over_the_stern);
     let entry_time = groove.entry.as_ref().map(|entry| entry.timestamp_dcs);
     let series: &[TrajectoryDeviation] = &groove.series;
     let coverage = (!series.is_empty())
@@ -731,6 +933,7 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         sample_count: series.len(),
         coverage,
         floor_ft: GROOVE_FLOOR_FT,
+        slope: groove.slope,
     };
     let mut assessment = VstolAssessment {
         policy: VSTOL_GRADING_POLICY,
@@ -827,11 +1030,11 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
     if recovered {
         match &phases {
             Some(phases) => {
-                let (phase_episodes, graded) = phase_episodes(phases, &reference);
+                let (phase_episodes, graded) = phase_episodes(phases, &reference, over_the_stern);
                 episodes.extend(phase_episodes);
                 assessment.graded_phases = graded;
                 if problem.is_none() {
-                    problem = phase_coverage_problem(phases).map(str::to_string);
+                    problem = phase_coverage_problem(phases, over_the_stern).map(str::to_string);
                 }
                 let contact = phases
                     .touchdown
@@ -934,14 +1137,25 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         && oscillation_detail(series, GROOVE_POLICY.oscillation_min_swing_deg).is_none()
     {
         grade = PassGrade::Perfect;
-        // Over the stern there is no hover abeam the spot and no cross; what is flown over the
-        // deck in their place is not graded yet.
+        // Over the stern, only what was recognised over the deck is named.
+        let graded = |phase: &str| assessment.graded_phases.contains(&phase);
         reason = if over_the_stern {
-            "_OK_: groove over the stern and landing without any deviation, on the spot."
+            format!(
+                "_OK_: groove over the stern{}{} and landing without any deviation, on the spot.",
+                if graded("level_over_deck") {
+                    ", level flight over the deck"
+                } else {
+                    ""
+                },
+                if graded("hover_over_spot") {
+                    ", hover over the spot"
+                } else {
+                    ""
+                },
+            )
         } else {
-            "_OK_: groove, hover, cross and landing without any deviation, on the spot."
-        }
-        .to_string();
+            "_OK_: groove, hover, cross and landing without any deviation, on the spot.".to_string()
+        };
     }
     match grading {
         Grading::TouchAndGo { .. } | Grading::Bolter => {
@@ -983,15 +1197,8 @@ mod tests {
 
     #[test]
     fn the_level_groove_reads_no_deviation_down_to_300_ft() {
-        let height_error = |alt_ft: f64, x: f64| {
-            crate::track::vstol_groove_height_error_m(
-                alt_ft * FT,
-                x,
-                120.0 * FT,
-                3.0,
-                GROOVE_FLOOR_FT * FT,
-            )
-        };
+        let height_error =
+            |alt_ft: f64, x: f64| tarawa().port_slope().height_error_m(alt_ft * FT, x);
         // At 3/4 NM the 3 degree slope towards 120 ft passes at 359 ft.
         assert_eq!(height_error(350.0, 1_389.0), 0.0);
         assert_eq!(height_error(300.0, 1_389.0), 0.0);
@@ -1001,6 +1208,38 @@ mod tests {
         let on_slope_ft = 120.0 + 500.0 * 3.0_f64.to_radians().tan() / FT;
         assert!(height_error(on_slope_ft, 500.0).abs() < 1.0e-9);
         assert!(height_error(on_slope_ft - 20.0, 500.0) < -6.0);
+    }
+
+    fn tarawa() -> VstolReference {
+        VstolReference::for_pass(
+            CarrierInfo::by_type("LHA_Tarawa").unwrap(),
+            AirplaneInfo::by_type("AV8BNA").unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn over_the_stern_both_published_slopes_are_on_reference_down_to_the_ramp() {
+        let slope = tarawa().over_the_stern_slope();
+        let ramp_m = 59.29;
+        // Eye 50 ft above a deck at 19.95 m, 0.703 m above the aircraft origin.
+        let at_the_ramp_m = 19.95 + 50.0 * FT - 0.703;
+        assert!((slope.foot_altitude_m - at_the_ramp_m).abs() < 1.0e-9);
+        assert_eq!((slope.lowest_deg, slope.highest_deg), (3.0, 3.5));
+        let on = |deg: f64, x: f64| at_the_ramp_m + (x - ramp_m) * deg.to_radians().tan();
+        for x in [ramp_m, 100.0, 463.0, 926.0, 1_389.0] {
+            for deg in [3.0, 3.25, 3.5] {
+                let error_m = slope.height_error_m(on(deg, x), x);
+                assert!(error_m.abs() < 1.0e-9, "{deg} at {x}: {error_m}");
+            }
+            assert!((slope.height_error_m(on(3.5, x) + 2.0, x) - 2.0).abs() < 1.0e-9);
+        }
+        assert!((slope.height_error_m(on(3.0, 463.0) - 2.0, 463.0) + 2.0).abs() < 1.0e-9);
+        // The level groove counts as on reference down to 300 ft, as on the port axis.
+        assert_eq!(slope.height_error_m(300.0 * FT, 1_389.0), 0.0);
+        // Aimed at 120 ft over the spot, the habit of the other approach: 5 m high at the ramp.
+        let aimed_at_the_spot_m = 120.0 * FT + ramp_m * 3.0_f64.to_radians().tan();
+        assert!((slope.height_error_m(aimed_at_the_spot_m, ramp_m) - 5.19).abs() < 0.01);
     }
 
     /// A straight run from 5 km to past abeam the spot at `alt_m`, at 20 Hz.
@@ -1028,14 +1267,7 @@ mod tests {
         // As the AI did: straight over the ship at 800 ft, then the final at 300 ft.
         let mut samples = straight_run(0.0, 800.0 * FT, 100.0);
         samples.extend(straight_run(200.0, 300.0 * FT, 60.0));
-        let groove = replay_vstol_groove(
-            samples,
-            120.0 * FT,
-            3.0,
-            GROOVE_FLOOR_FT * FT,
-            None,
-            TRAMLINE_M,
-        );
+        let groove = replay_vstol_groove(samples, &tarawa(), None);
         let entry = groove.entry.expect("the final has a groove entry");
         assert_eq!(entry.trigger, "case_iii_straight_in_three_quarter_nm");
         assert!(entry.timestamp_dcs > 200.0, "{}", entry.timestamp_dcs);
@@ -1047,14 +1279,7 @@ mod tests {
             .all(|sample| sample.timestamp_dcs > 200.0));
 
         // The first pass alone: entered, but above 500 ft all the way.
-        let first_only = replay_vstol_groove(
-            straight_run(0.0, 800.0 * FT, 100.0),
-            120.0 * FT,
-            3.0,
-            GROOVE_FLOOR_FT * FT,
-            None,
-            TRAMLINE_M,
-        );
+        let first_only = replay_vstol_groove(straight_run(0.0, 800.0 * FT, 100.0), &tarawa(), None);
         assert!(first_only.entry.is_some());
         assert!(first_only.series.is_empty());
         // Nothing to judge the axis on: the port one stands, and says so.
@@ -1063,6 +1288,54 @@ mod tests {
         assert_eq!(choice.basis, "port_by_default_nothing_measured_there");
         assert_eq!(choice.sample_count, 0);
         assert_eq!(choice.worst_lineup_from_port_axis_deg, None);
+    }
+
+    #[test]
+    fn over_the_stern_the_groove_ends_at_the_ramp_without_any_phase() {
+        // As in an ACMI replay: no velocity, so no phase to end the groove.
+        let run = |y: f64| {
+            let mut samples = straight_run(0.0, 300.0 * FT, 60.0);
+            for sample in &mut samples {
+                sample.y = y;
+            }
+            replay_vstol_groove(samples, &tarawa(), None)
+        };
+        let stern = run(TRAMLINE_M);
+        assert!(stern.approach_axis.unwrap().over_the_stern());
+        assert_eq!(stern.end_basis, "ramp");
+        assert_eq!(stern.slope, tarawa().over_the_stern_slope());
+        let nearest_m = stern.series.last().unwrap().distance_m;
+        assert!((59.29..62.3).contains(&nearest_m), "{nearest_m}");
+
+        let port = run(0.0);
+        assert_eq!(port.end_basis, "abeam_the_spot");
+        assert_eq!(port.slope, tarawa().port_slope());
+        assert!(port.series.last().unwrap().distance_m < 10.0);
+    }
+
+    #[test]
+    fn the_level_flight_over_the_deck_does_not_end_the_groove_by_itself() {
+        let window = |start: f64, end: f64, end_basis: &str| {
+            Some(PhaseWindow {
+                start_time_dcs: start,
+                end_time_dcs: end,
+                end_basis: end_basis.to_string(),
+                max_sample_gap_s: 0.05,
+            })
+        };
+        let over_the_deck = PhaseInput {
+            approach: window(0.0, 100.0, "level_start"),
+            level_over_deck: window(100.0, 108.0, "hover_start"),
+            hover_over_spot: window(108.0, 111.0, "descent_start"),
+            vertical_descent: window(111.0, 120.0, "contact"),
+            ..PhaseInput::default()
+        };
+        assert_eq!(over_the_deck.groove_end_time(), Some(108.0));
+        let abeam = PhaseInput {
+            approach: window(0.0, 100.0, "hover_start"),
+            ..PhaseInput::default()
+        };
+        assert_eq!(abeam.groove_end_time(), Some(100.0));
     }
 
     /// `y` at every metre from 1 389 to 3 m astern of abeam the spot.
@@ -1075,11 +1348,7 @@ mod tests {
 
     #[test]
     fn the_tramline_offset_is_the_one_of_the_tarawa() {
-        let reference = VstolReference::for_pass(
-            CarrierInfo::by_type("LHA_Tarawa").unwrap(),
-            AirplaneInfo::by_type("AV8BNA").unwrap(),
-        )
-        .unwrap();
+        let reference = tarawa();
         assert!((reference.tramline_starboard_of_port_axis_m() - TRAMLINE_M).abs() < 1.0e-9);
     }
 

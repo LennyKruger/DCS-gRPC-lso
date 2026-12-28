@@ -118,6 +118,15 @@ pub enum GradingAxis {
     CrossHeight,
     /// V/STOL: fore-and-aft position during the cross against the spot, in metres.
     CrossForeAft,
+    /// V/STOL, over the stern: height of the pilot's eye during the level flight over the deck
+    /// against the 50 ft of the manual, in metres.
+    LevelHeight,
+    /// V/STOL, over the stern: distance from the tramline over the deck, in metres.
+    LevelLateral,
+    /// V/STOL, over the stern: height of the pilot's eye in the hover over the spot, in metres.
+    SpotHoverHeight,
+    /// V/STOL, over the stern: horizontal distance from the spot in that hover, in metres.
+    SpotHoverDrift,
     /// V/STOL: horizontal distance from the spot during the vertical descent, in metres.
     DescentDrift,
 }
@@ -134,6 +143,10 @@ impl GradingAxis {
             Self::HoverLateral => "hover lateral",
             Self::CrossHeight => "cross height",
             Self::CrossForeAft => "cross fore-aft",
+            Self::LevelHeight => "level height",
+            Self::LevelLateral => "level lateral",
+            Self::SpotHoverHeight => "spot hover height",
+            Self::SpotHoverDrift => "spot hover drift",
             Self::DescentDrift => "descent drift",
         }
     }
@@ -148,6 +161,10 @@ impl GradingAxis {
                 | Self::HoverLateral
                 | Self::CrossHeight
                 | Self::CrossForeAft
+                | Self::LevelHeight
+                | Self::LevelLateral
+                | Self::SpotHoverHeight
+                | Self::SpotHoverDrift
                 | Self::DescentDrift
         )
     }
@@ -189,7 +206,9 @@ pub enum ApproachZone {
     Middle,
     InClose,
     Ramp,
-    /// V/STOL, after the groove (`crate::vstol_grading`): the hover abeam the spot.
+    /// V/STOL, after a groove flown over the stern: level flight over the deck.
+    Level,
+    /// V/STOL, after the groove (`crate::vstol_grading`): the hover, abeam the spot or over it.
     Hover,
     /// V/STOL: the cross from abeam the spot to over it.
     Cross,
@@ -202,7 +221,7 @@ impl ApproachZone {
         match self {
             Self::Start => 1.0,
             Self::Middle => 1.2,
-            Self::InClose | Self::Hover | Self::Cross => 1.5,
+            Self::InClose | Self::Level | Self::Hover | Self::Cross => 1.5,
             Self::Ramp | Self::Descent => 2.0,
         }
     }
@@ -213,6 +232,7 @@ impl ApproachZone {
             Self::Middle => "MIDDLE",
             Self::InClose => "IN CLOSE",
             Self::Ramp => "RAMP",
+            Self::Level => "LEVEL",
             Self::Hover => "HOVER",
             Self::Cross => "CROSS",
             Self::Descent => "DESCENT",
@@ -220,8 +240,9 @@ impl ApproachZone {
     }
 
     /// The right-hand column of the convention table (`convention_effective_severity`): little
-    /// time left to correct. The V/STOL hover and cross are early: the pilot holds them, and the
-    /// LSO corrects them with "Check" calls (NAVAIR 00-80T-111 §6.3), before the landing.
+    /// time left to correct. The V/STOL level flight, hover and cross are early: the pilot holds
+    /// them, and the LSO corrects them with "Check" calls (NAVAIR 00-80T-111 §6.3), before the
+    /// landing.
     /// PROJECT-DERIVED.
     const fn is_late(self) -> bool {
         matches!(self, Self::InClose | Self::Ramp | Self::Descent)
@@ -235,7 +256,8 @@ impl ApproachZone {
             Self::Start => 0.0,
             Self::Middle => 0.1,
             Self::InClose => 0.2,
-            Self::Ramp => 0.3,
+            // Never in the same pass: the V/STOL groove has no `RAMP`.
+            Self::Ramp | Self::Level => 0.3,
             Self::Hover => 0.35,
             Self::Cross => 0.4,
             Self::Descent => 0.45,
@@ -261,11 +283,14 @@ impl CorrectionDeadlines {
         ramp: 0.75,
     };
 
-    /// The V/STOL hover and cross take the `start` deadline and the descent the `in_close` one:
+    /// The V/STOL level flight, hover and cross take the `start` deadline and the descent the `in_close` one:
     /// `crate::vstol_grading` gives its phase policy its own values for both.
     const fn for_zone(&self, zone: ApproachZone) -> f64 {
         match zone {
-            ApproachZone::Start | ApproachZone::Hover | ApproachZone::Cross => self.start,
+            ApproachZone::Start
+            | ApproachZone::Level
+            | ApproachZone::Hover
+            | ApproachZone::Cross => self.start,
             ApproachZone::Middle => self.middle,
             ApproachZone::InClose | ApproachZone::Descent => self.in_close,
             ApproachZone::Ramp => self.ramp,
@@ -2241,7 +2266,7 @@ pub(crate) const fn severity_word(severity: EpisodeSeverity) -> &'static str {
 fn vstol_phase_episode_reason(grade: PassGrade, episode: &GradingEpisode) -> String {
     let positive = matches!(
         episode.peak_classification,
-        "high" | "forward" | "wide" | "off_spot"
+        "high" | "forward" | "wide" | "right" | "off_spot"
     );
     let axis = match (episode.axis, positive) {
         (GradingAxis::HoverHeight, true) => "stationnaire trop haut",
@@ -2254,6 +2279,13 @@ fn vstol_phase_episode_reason(grade: PassGrade, episode: &GradingEpisode) -> Str
         (GradingAxis::CrossHeight, false) => "translation trop basse",
         (GradingAxis::CrossForeAft, true) => "translation en avant du spot",
         (GradingAxis::CrossForeAft, false) => "translation en arrière du spot",
+        (GradingAxis::LevelHeight, true) => "palier au-dessus du pont trop haut",
+        (GradingAxis::LevelHeight, false) => "palier au-dessus du pont trop bas",
+        (GradingAxis::LevelLateral, true) => "palier à droite de la tramline",
+        (GradingAxis::LevelLateral, false) => "palier à gauche de la tramline",
+        (GradingAxis::SpotHoverHeight, true) => "stationnaire au-dessus du spot trop haut",
+        (GradingAxis::SpotHoverHeight, false) => "stationnaire au-dessus du spot trop bas",
+        (GradingAxis::SpotHoverDrift, _) => "stationnaire décalé du spot",
         _ => "descente verticale décalée du spot",
     };
     let correction = match episode.correction {

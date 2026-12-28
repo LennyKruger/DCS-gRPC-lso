@@ -15,7 +15,7 @@ use crate::telemetry::{
 };
 use crate::transform::Transform;
 use crate::utils::{m_to_ft, m_to_nm};
-use crate::vstol_grading::ApproachAxisChoice;
+use crate::vstol_grading::{ApproachAxisChoice, GrooveSlope, VstolReference};
 use crate::vstol_phases::{
     SettledContact, VstolPhaseReport, VstolRecorder, TOUCHDOWN_SOURCE_DCS_EVENT,
     TOUCHDOWN_SOURCE_SETTLED,
@@ -2049,13 +2049,29 @@ impl TrackResult {
             .map_or(0.0, ApproachAxisChoice::starboard_of_port_axis_m)
     }
 
-    /// The gates as a pilot must read them: lineup from the axis the pass was graded on. The
-    /// report and the former V/STOL gate grade keep them from the port axis.
+    /// Whether the pass was graded as a V/STOL approach over the stern, on the tramline.
+    pub fn graded_over_the_stern(&self) -> bool {
+        self.graded_axis_offset_m() != 0.0
+    }
+
+    /// The slope a pass graded over the stern is read from. `None` on any other approach, read
+    /// from the slope of the report.
+    pub fn over_the_stern_slope(&self) -> Option<GrooveSlope> {
+        self.graded_over_the_stern()
+            .then(|| VstolReference::for_pass(self.carrier_info, self.plane_info))
+            .flatten()
+            .map(|reference| reference.over_the_stern_slope())
+    }
+
+    /// The gates as a pilot must read them: slope and lineup from the approach the pass was graded
+    /// on. The report and the former V/STOL gate grade keep them from the port one.
     pub fn displayed_gates(&self) -> std::borrow::Cow<'_, GateDeviations> {
         let axis_y = self.graded_axis_offset_m();
-        if axis_y == 0.0 {
+        let Some(slope) = self.over_the_stern_slope() else {
             return std::borrow::Cow::Borrowed(&self.gate_deviations);
-        }
+        };
+        let recorded_slope = VstolReference::for_pass(self.carrier_info, self.plane_info)
+            .map(|reference| reference.port_slope());
         let mut gates = self.gate_deviations.clone();
         for gate in [
             &mut gates.at_three_quarter_nm,
@@ -2065,27 +2081,43 @@ impl TrackResult {
         .into_iter()
         .flatten()
         {
-            let y = gate.lineup_deg.to_radians().tan() * gate.distance_m - axis_y;
-            gate.lineup_deg = y.atan2(gate.distance_m).to_degrees();
+            let x = gate.distance_m;
+            let y = gate.lineup_deg.to_radians().tan() * x - axis_y;
+            gate.lineup_deg = y.atan2(x).to_degrees();
             gate.lineup_ft = m_to_ft(y);
+            if let Some(recorded_slope) = recorded_slope {
+                let altitude_m =
+                    recorded_slope.highest_m(x) + gate.gs_deviation_deg.to_radians().tan() * x;
+                let height_error_m = slope.height_error_m(altitude_m, x);
+                gate.gs_deviation_deg = height_error_m.atan2(x).to_degrees();
+                gate.gs_deviation_ft = m_to_ft(height_error_m);
+            }
         }
         std::borrow::Cow::Owned(gates)
     }
 
-    /// `trajectory_deviations`, with the lineup read like `displayed_gates`.
+    /// `trajectory_deviations`, with the slope and the lineup read like `displayed_gates`, up to
+    /// the ramp: the slope ends there.
     pub fn displayed_trajectory(&self) -> std::borrow::Cow<'_, [TrajectoryDeviation]> {
         let axis_y = self.graded_axis_offset_m();
-        if axis_y == 0.0 {
+        let Some(slope) = self.over_the_stern_slope() else {
             return std::borrow::Cow::Borrowed(&self.trajectory_deviations);
-        }
+        };
         std::borrow::Cow::Owned(
             self.trajectory_deviations
                 .iter()
+                .filter(|sample| sample.distance_m >= slope.foot_astern_of_spot_m)
                 .map(|sample| {
                     let y = sample.lineup_deviation_m - axis_y;
+                    let (gs_deviation_deg, lineup_deg) = trajectory_deviation_angles_deg(
+                        slope.height_error_m(sample.alt_m, sample.distance_m),
+                        y,
+                        sample.distance_m,
+                    );
                     TrajectoryDeviation {
+                        gs_deviation_deg,
                         lineup_deviation_m: y,
-                        lineup_deg: lineup_angle_deg(y, sample.distance_m),
+                        lineup_deg,
                         ..sample.clone()
                     }
                 })
@@ -5796,12 +5828,15 @@ pub(crate) struct VstolGrooveReplay {
     /// The axis `series` measures its lineup from, chosen on the groove itself. `None` without a
     /// groove entry.
     pub approach_axis: Option<ApproachAxisChoice>,
-    /// Graded samples, from the groove entry to `end_time_dcs`, against the V/STOL reference of
-    /// `vstol_groove_height_error_m` and `approach_axis`.
+    /// Graded samples, from the groove entry to `end_time_dcs`, against `slope` and
+    /// `approach_axis`.
     pub series: Vec<TrajectoryDeviation>,
+    /// The slope reference of the approach flown.
+    pub slope: GrooveSlope,
     pub end_time_dcs: Option<f64>,
-    /// `abeam_the_spot`, `phase_start` (the hover, the cross or the descent began first),
-    /// `end_of_recording`, or `no_groove_entry`.
+    /// `abeam_the_spot`, `ramp` (over the stern: level flight over the deck begins there),
+    /// `phase_start` (the hover, the cross or the descent began first), `end_of_recording`, or
+    /// `no_groove_entry`.
     pub end_basis: &'static str,
 }
 
@@ -5827,30 +5862,6 @@ struct VstolGrooveSamples {
     end_basis: &'static str,
 }
 
-/// Height error (metres, positive high) of the V/STOL groove reference at `x` metres astern of
-/// abeam the spot: the glide slope down to the hover altitude abeam the spot, below which a
-/// level groove at or above `floor_m` counts as on reference until it meets the glide slope. An
-/// aircraft above the glide slope is high wherever it is. User decision of 21 December 2026,
-/// reading NAVAIR 00-80T-111 §6.3 (groove at 300 to 350 ft, then intercept and fly a 3° glide
-/// slope to abeam the landing spot); the floor value is `PROJECT-DERIVED`.
-pub(crate) fn vstol_groove_height_error_m(
-    alt_m: f64,
-    x: f64,
-    hover_alt_m: f64,
-    glide_slope_deg: f64,
-    floor_m: f64,
-) -> f64 {
-    let glide_slope_m = hover_alt_m + x * glide_slope_deg.to_radians().tan();
-    let lowest_on_reference_m = glide_slope_m.min(floor_m);
-    if alt_m > glide_slope_m {
-        alt_m - glide_slope_m
-    } else if alt_m >= lowest_on_reference_m {
-        0.0
-    } else {
-        alt_m - lowest_on_reference_m
-    }
-}
-
 /// The V/STOL groove of `crate::vstol_grading`, from samples in the approach frame (V/STOL: `x`
 /// astern of abeam the spot along the deck axis, `y` from the approach axis, `alt` above the
 /// water). Same pure Case I roll-out and Case III straight-in detectors as the CATOBAR groove
@@ -5858,39 +5869,51 @@ pub(crate) fn vstol_groove_height_error_m(
 /// starts the search again. The series keeps the guards of the V/STOL trajectory (valid,
 /// inbound, at most 500 ft, within 10° of the approach axis, at least
 /// `TRAJECTORY_MIN_DISTANCE_M`), its lineup and the 10° guard measured from the axis the groove
-/// was flown on (`ApproachAxisChoice`: the port axis, or the tramline
-/// `tramline_starboard_of_port_axis_m` metres to starboard of it), and ends abeam the spot, or at
-/// `phase_end_time_dcs` when the hover, the cross or the descent began before. A groove that
+/// was flown on (`ApproachAxisChoice`: the port axis, or the tramline), its slope from the one of
+/// that approach (`VstolReference::slope`), and ends abeam the spot, over the stern at the ramp,
+/// or at `phase_end_time_dcs` when the hover, the cross or the descent began before. A groove that
 /// passed abeam the spot is put aside and the search starts again: a later groove replaces it, so
 /// that a first pass over the ship (AI AV-8Bs, 21 December 2026: straight over it at 800 ft
-/// before the pattern) does not stand for the final. The detectors read the lineup from the port axis on either approach: they
-/// decide outside 3/4 NM or on the bank, where 21 m change nothing. Nothing is interpolated.
+/// before the pattern) does not stand for the final. The detectors read the lineup from the port
+/// axis on either approach: they decide outside 3/4 NM or on the bank, where 21 m change nothing.
+/// Nothing is interpolated.
 pub(crate) fn replay_vstol_groove(
     samples: impl IntoIterator<Item = ReplaySample>,
-    hover_alt_m: f64,
-    glide_slope_deg: f64,
-    floor_m: f64,
+    reference: &VstolReference,
     phase_end_time_dcs: Option<f64>,
-    tramline_starboard_of_port_axis_m: f64,
 ) -> VstolGrooveReplay {
     let VstolGrooveSamples {
         entry,
         samples,
-        end_time_dcs,
-        end_basis,
+        mut end_time_dcs,
+        mut end_basis,
     } = find_vstol_groove(samples, phase_end_time_dcs);
     let approach_axis = entry.is_some().then(|| {
         ApproachAxisChoice::from_positions(
             samples.iter().map(|sample| (sample.x, sample.y)),
-            tramline_starboard_of_port_axis_m,
+            reference.tramline_starboard_of_port_axis_m(),
         )
     });
     let axis_y = approach_axis
         .as_ref()
         .map_or(0.0, ApproachAxisChoice::starboard_of_port_axis_m);
+    let over_the_stern = approach_axis
+        .as_ref()
+        .is_some_and(ApproachAxisChoice::over_the_stern);
+    let slope = if over_the_stern {
+        reference.over_the_stern_slope()
+    } else {
+        reference.port_slope()
+    };
     let mut series: Vec<TrajectoryDeviation> = Vec::new();
     for sample in samples {
         let VstolGrooveSample { time, x, alt, .. } = sample;
+        // Over the stern, what follows the ramp is level flight over the deck, graded as a phase.
+        if over_the_stern && x < slope.foot_astern_of_spot_m {
+            end_time_dcs = Some(time);
+            end_basis = "ramp";
+            break;
+        }
         let y = sample.y - axis_y;
         if y.atan2(x).to_degrees().abs() > 10.0 {
             continue;
@@ -5898,9 +5921,8 @@ pub(crate) fn replay_vstol_groove(
         if series.len() >= MAX_TRAJECTORY_SAMPLES {
             break;
         }
-        let height_error_m =
-            vstol_groove_height_error_m(alt, x, hover_alt_m, glide_slope_deg, floor_m);
-        let (gs_deviation_deg, lineup_deg) = trajectory_deviation_angles_deg(height_error_m, y, x);
+        let (gs_deviation_deg, lineup_deg) =
+            trajectory_deviation_angles_deg(slope.height_error_m(alt, x), y, x);
         let sink_rate_mps = sink_rate_since(series.last(), alt, time);
         series.push(TrajectoryDeviation {
             timestamp_dcs: time,
@@ -5918,6 +5940,7 @@ pub(crate) fn replay_vstol_groove(
         entry,
         approach_axis,
         series,
+        slope,
         end_time_dcs,
         end_basis,
     }
@@ -10360,6 +10383,8 @@ mod tests {
             landing_point: DVec3::zero(),
             approach_axis_port_m: 27.24,
             target_altitude_ft: 120.0,
+            ramp_astern_of_spot_m: 59.29,
+            ols_glide_slope_deg: 3.5,
         };
 
         assert_eq!(

@@ -534,8 +534,8 @@ trouvés viennent du script MOOSE `Ops.Airboss`, qui est un précédent logiciel
   constantes distinctes (`GROOVE_POLICY` et tailles des phases, `src/vstol_grading.rs`), égales
   aux valeurs CATOBAR pour le groove.
 
-**Chantier approuvé le 28 décembre 2026 : Case III V/STOL (AV-8B/Tarawa). Choix de l'axe codé et
-essayé sur la seule simulation ; pente, phases et vols restent à faire.** Le plan
+**Chantier approuvé le 28 décembre 2026 : Case III V/STOL (AV-8B/Tarawa). Axe, pente et phases par
+l'arrière codés et essayés sur la seule simulation ; diagnostic NATOPS et vols restent à faire.** Le plan
 de détection du cas l'avait laissé de côté (`docs/CASE_RECOVERY_DETECTION_PLAN_2026-09-26.md`, §7).
 Le Case III CATOBAR se réutilise jusqu'à environ 1 NM du navire ; l'axe d'approche et la fin de
 passe sont propres au V/STOL.
@@ -552,44 +552,42 @@ Doctrine (NAVAIR 00-80T-111, juillet 2004, §6.5 et §6.6) :
   par un pilote de Harrier (The War Zone, article 42664 : « we fly straight up the stern »).
 - Nuit avec NVG : décalage à bâbord, pas avant l'appel « Ball ». Jour : décalage permis.
 
-Le lineup du groove se mesure désormais depuis l'axe volé, tramline ou bâbord (`project-derived-v9`,
-critère et résultats dans [AGENTS.md](AGENTS.md), « Axe d'approche »). Limites restantes, constatées
-sur les passes simulées de `src/vstol_simulation.rs` (géométrie supposée) :
+Le groove se note depuis l'axe et la pente de l'approche volée, tramline ou bâbord
+(`project-derived-v10`, règles et résultats dans [AGENTS.md](AGENTS.md), « Notation V/STOL par
+épisodes »). La mise en production de cette version reste à décider par l'utilisateur. Limites
+constatées sur les passes simulées de `src/vstol_simulation.rs` (géométrie supposée) :
 
-- **La pente de référence est trop haute pour une arrivée à 50 ft au-dessus du pont à la rampe.** Avec
-  la rampe supposée à 60 m derrière le spot et l'origine de l'avion à 50 ft, une passe volée sur cette
-  pente sort `C` sur les deux axes (plus de 2,5° bas sous 463 m). Par l'arrière elle sortait `--`
-  avant le choix de l'axe, qui fait maintenant noter ses 117 derniers mètres. Un pilote de nuit
-  sans NVG qui suit l'OLS risque donc un `C` à 0 point. **Recommandation : attendre l'étape 3 avant
-  de mettre `project-derived-v9` en production** (à décider par l'utilisateur).
-- **Le palier et le stationnaire au-dessus du pont ne sont pas notés.** Par l'arrière, seuls le
-  groove, la descente et le posé comptent : un `_OK_` ne dit rien de ce qui se passe entre la rampe
-  et le spot.
+- **Par l'arrière, un écart gardé à bâbord de la tramline sort `C` au lieu de `--` à partir d'une
+  dizaine de mètres** (12 m testés) : l'axe bâbord devient le plus proche et sa pente, plus haute, la
+  référence. Le même écart à tribord sort `--`. Une règle pour départager les deux axes avec la
+  hauteur, en plus du lineup, est possible ; à n'écrire qu'après des vols humains.
+- **Décalé à bâbord, suivre l'OLS jusqu'à la rampe sort `C`.** Le §6.3 demande 120 ft par le travers
+  du spot, plus haut que là où l'OLS mène : la règle est conservée, à confirmer en vol.
 
 MOOSE `Ops.Airboss` a aussi deux références : en Case III, 120 ft au-dessus du spot, au lieu de par
 le travers.
 
 Étapes restantes :
 
-3. Donner à l'arrivée par l'arrière sa pente (50 ft au-dessus du pont à la rampe, puis palier) et ses
-   phases : palier au-dessus du pont et stationnaire au-dessus du spot, à la place de `hover_abeam`
-   et `cross`.
 4. Corriger le diagnostic NATOPS sur le Tarawa : `natops-minima-v1` applique la règle du porte-avions
    et classe toute nuit en Case III. Renseigner `flown_approach`, aujourd'hui absent en V/STOL. Aucune
    note n'en dépend.
 5. Voler les deux approches avec un pilote humain, de préférence après les passes Case 1 de l'étape 2
    du chantier précédent, qui calibrent la descente et le contact. Y vérifier le choix de l'axe
    (`vstol_assessment.approach_axis`) : fenêtre de 463 à 50 m, décalage après l'appel « Ball », cross
-   anticipé ; et relire Discord et le PNG d'une passe par l'arrière.
+   anticipé. Par l'arrière, y vérifier aussi la pente (`vstol_assessment.groove.slope`, et la ball
+   vue par le pilote quand LSO le lit sur la pente), le palier et le stationnaire au-dessus du spot
+   (`level_over_deck`, `hover_over_spot`), et relire Discord et le PNG.
 
 À trancher ou à vérifier :
 
-- dans DCS, la position de la rampe, la hauteur de l'œil du pilote par rapport à l'origine de l'avion
-  et la pente réellement donnée par l'OLS du Tarawa ;
-- la pente d'une passe Case III décalée : 120 ft par le travers du spot, comme en Case 1, ou celle de
-  l'OLS ;
-- les tolérances du palier et du stationnaire au-dessus du spot (`PROJECT-DERIVED`, aucune source
-  chiffrée) ;
+- **la bande de pente sans écart, de 3,0 à 3,5°**, prise par défaut parce que les sources divergent
+  (manuels à 3°, fichier DCS du Tarawa à 3,5°) : à garder, ou à resserrer sur l'une des deux
+  (`VstolReference::over_the_stern_slope`, `src/vstol_grading.rs`) ;
+- **les tolérances du palier et du stationnaire au-dessus du spot**, reprises par défaut du
+  stationnaire par le travers et de la translation (`PROJECT-DERIVED`, aucune source chiffrée) ;
+- si DCS calcule la ball du Tarawa depuis l'œil du pilote, et l'assiette en approche : à 8° à cabrer,
+  l'œil est environ 0,5 m plus haut que LSO ne le lit ;
 - la valeur de `natops_case` de nuit sur le Tarawa, NVG inconnues ;
 - le guidage disponible : d'après un fil du forum DCS (topic 186263, DCS 2.5.2), l'AV-8B ne reçoit
   pas l'ICLS du Tarawa et arrive au TACAN ; aucun correctif trouvé, à vérifier sur la version
