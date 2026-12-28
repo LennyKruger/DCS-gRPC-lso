@@ -6,7 +6,7 @@ It was written on 13 September 2026 from two sources only: the code as it stands
 
 The angle-of-attack part of section 5 and the grading rules of section 9 were brought up to date on 20 December 2026 against the code at commit `1519ebd`: the grade of an episode is read from a table (size, correction, early or late), the F-14 and T-45C angle-of-attack bands are the ones measured in the cockpit on 14 September 2026, and the graded series stop at the physical touchdown. The other sections were not re-checked on that date, and the line numbers in the appendix still refer to commit `664fe5b`.
 
-Section 11 and the remarks about the Harrier in sections 5 and 10 were rewritten on 28 December 2026 against the code at commit `95896bd`: since `project-derived-v8` the Harrier is graded by episodes, no longer by the average of its three gates.
+Section 11 and the remarks about the Harrier in sections 5 and 10 were rewritten on 28 December 2026 against the code at commit `95896bd`: since `project-derived-v8` the Harrier is graded by episodes, no longer by the average of its three gates. The point about its two ways in was added the same day, with `project-derived-v9`.
 
 Two words used everywhere:
 
@@ -332,6 +332,7 @@ What is different:
 
 - **No hook, no wire, no arrest proof.** The landing itself is the outcome. It comes from the DCS landing event or, when DCS sends none, from the aircraft resting on the deck for two seconds. A contact followed by a departure is labelled a wave-off and only its groove is graded, `OK` at best.
 - **Another ideal path.** It is 3.0 degrees toward a point 120 feet above the water abeam spot 7.5, not a deck touchdown point. Flying level at 300 feet or more until that slope comes down to the aircraft is not a deviation.
+- **Two ways in.** The pilot may fly offset to port of the ship, then hover abeam and slide across, or come straight in over the stern, as at night without night-vision goggles. The program keeps the one the aircraft stayed closest to between 463 and 50 metres from the spot, and measures lineup from it. Neither costs points. Staying between the two, or changing late, does. Over the stern there is no hover abeam and no cross, and what is flown above the deck before the descent is not graded yet. The ideal slope is not adapted yet either: the ship's optical aid leads lower, so a pilot who follows it is read as low.
 - **No AOA, and no ramp zone.** The groove ends abeam the spot, or when the hover starts.
 - **The hover, the cross and the descent are graded too**, in metres:
 

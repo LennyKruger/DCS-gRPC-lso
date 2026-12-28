@@ -1,5 +1,5 @@
-//! Deterministic AV-8B / LHA Tarawa Case 1 pass, flown through the real `Track` from the
-//! downwind leg to the vertical landing.
+//! Deterministic AV-8B / LHA Tarawa passes, flown through the real `Track`: a Case 1 pass from
+//! the downwind leg to the vertical landing, and Case 3 straight-in passes from 2.9 NM.
 //!
 //! The pattern numbers are those of NAVAIR 00-80T-111 section 6.3 (Case 1 recovery): abeam at
 //! 0.8 to 1.0 DME and 600 ft, the 90 at 400 to 450 ft, a groove of one-half to three-quarters
@@ -12,6 +12,11 @@
 //! The manual gives no turn geometry, so two shapes are assumed here and stated where they are
 //! built: the approach turn is a half circle in the ship's frame, and the groove is flown with a
 //! constant deceleration that stops the aircraft abeam the spot.
+//!
+//! The Case 3 passes (`CaseThreePass`) follow NAVAIR 00-80T-111 section 6.5: a 3 degree final
+//! on the base recovery course, hover stop at 0.5 to 0.8 DME, then either over the stern on the
+//! tramline to the spot, or offset to port, not before the "Ball" call (1 to 2 NM). Lateral
+//! positions, the shape of the offset and the deceleration are assumed.
 
 use std::f64::consts::PI;
 
@@ -23,6 +28,7 @@ use crate::grading::{
 };
 use crate::track::{Completeness, GateStatus, Grading, Track, TrackResult};
 use crate::transform::Transform;
+use crate::vstol_grading::ApproachAxis;
 use crate::vstol_phases::VstolPhaseReport;
 
 const NM: f64 = 1_852.0;
@@ -37,6 +43,8 @@ struct CaseOnePass {
     ship_speed_mps: f64,
     /// Lateral distance of the downwind leg from the ship's centreline.
     abeam_distance_nm: f64,
+    /// Groove and hover on the tramline instead of the port axis.
+    over_the_stern: bool,
     /// Distance astern of the spot at which the aircraft rolls out wings level on the axis.
     groove_length_nm: f64,
     /// Altitude held from roll-out until the 3 degree glide slope is intercepted. A roll-out
@@ -81,6 +89,7 @@ impl CaseOnePass {
             ship_heading_deg: 0.0,
             ship_speed_mps: 15.0 * NM / 3_600.0,
             abeam_distance_nm: 0.9,
+            over_the_stern: false,
             groove_length_nm: 0.75,
             groove_altitude_ft: 350.0,
             touchdown_past_spot_m: 0.0,
@@ -142,7 +151,11 @@ fn ship_relative_path(
     let glide_slope_altitude_m = |astern_m: f64| hover_altitude_m + astern_m * glide_slope_tan;
 
     let station_m = landing_point.z;
-    let axis_m = -approach_axis_port_m;
+    let axis_m = if pass.over_the_stern {
+        landing_point.x - plane_info.landing_reference.x
+    } else {
+        -approach_axis_port_m
+    };
     let downwind_m = -pass.abeam_distance_nm * NM;
     let groove_m = pass.groove_length_nm * NM;
     let roll_out_altitude_m = (pass.groove_altitude_ft * FT).min(glide_slope_altitude_m(groove_m));
@@ -304,7 +317,13 @@ struct Flown {
 fn fly(pass: CaseOnePass) -> Flown {
     let carrier_info = CarrierInfo::by_type("LHA_Tarawa").unwrap();
     let plane_info = AirplaneInfo::by_type("AV8BNA").unwrap();
-    let path = ship_relative_path(&pass, carrier_info, plane_info);
+    fly_path(pass, ship_relative_path(&pass, carrier_info, plane_info))
+}
+
+/// Fly `path` with the ship, the touchdown events and the DCS calls of `pass`.
+fn fly_path(pass: CaseOnePass, path: Vec<ShipRelative>) -> Flown {
+    let carrier_info = CarrierInfo::by_type("LHA_Tarawa").unwrap();
+    let plane_info = AirplaneInfo::by_type("AV8BNA").unwrap();
 
     let heading_rad = pass.ship_heading_deg.to_radians();
     let ship_forward = DVec3::new(heading_rad.sin(), 0.0, heading_rad.cos());
@@ -1384,6 +1403,20 @@ fn generate_vstol_chart_images() {
     .result;
     assert_eq!(far.pass_grade, far.approach_grade);
     crate::draw::draw_chart(&out, "vstol_far_from_the_spot", &far, None).unwrap();
+    // Graded from the tramline: its guides go through the spot marker. Then with a deviation.
+    let stern = CaseThreePass::over_the_stern();
+    crate::draw::draw_chart(&out, "vstol_over_the_stern", &stern.fly().result, None).unwrap();
+    let deviated = CaseThreePass {
+        corrected_deviation_m: -12.0,
+        ..stern
+    };
+    crate::draw::draw_chart(
+        &out,
+        "vstol_over_the_stern_deviated",
+        &deviated.fly().result,
+        None,
+    )
+    .unwrap();
 }
 
 fn assessment(flown: &Flown) -> &crate::vstol_grading::VstolAssessment {
@@ -1406,7 +1439,7 @@ fn deciding_axes(flown: &Flown) -> Vec<(GradingAxis, ApproachZone)> {
 fn the_episode_grading_reads_the_textbook_pass_as_perfect() {
     let flown = fly(CaseOnePass::textbook());
     let assessment = assessment(&flown);
-    assert_eq!(assessment.policy, "vstol-episodes-v1");
+    assert_eq!(assessment.policy, "vstol-episodes-v2");
     assert_eq!(assessment.verdict_effect, "production_grade");
     assert_eq!(assessment.grade, "_OK_", "{}", assessment.reason);
     assert_eq!(assessment.points, Some(5.0));
@@ -1615,4 +1648,478 @@ fn a_phase_that_is_not_recognised_is_not_graded() {
     let assessment = assessment(&flown);
     assert_eq!(assessment.graded_phases, ["cross", "vertical_descent"]);
     assert_eq!(assessment.grade, "_OK_");
+}
+
+/// One simulated Case 3 pass. Lateral positions are those of the aircraft origin, in metres to
+/// starboard of the ship's centreline; distances are measured astern of the spot station.
+///
+/// It starts at 2.9 NM: `Track` stops above 1 100 ft or beyond 3.5 NM, and the 3 degree glide
+/// slope to 120 ft at the spot passes 1 043 ft there.
+#[derive(Debug, Clone, Copy)]
+struct CaseThreePass {
+    /// Lateral position of the final, then of the last part of the approach.
+    final_m: f64,
+    visual_m: f64,
+    /// Distances between which the aircraft moves from the one to the other.
+    offset_from_nm: f64,
+    offset_to_nm: f64,
+    /// Lateral deviation flown between 450 and 200 m, largest at 325 m, then corrected.
+    corrected_deviation_m: f64,
+    /// Lateral deviation taken between 400 and 200 m and kept to the hover.
+    kept_deviation_m: f64,
+    /// The slope the V/STOL OLS is set for (§6.5.2.1): 3 degrees to 50 ft above the deck at the
+    /// ramp, assumed 60 m astern of the spot, then level; not 3 degrees to 120 ft at the spot.
+    ols_slope: bool,
+}
+
+impl CaseThreePass {
+    /// Lateral position of the tramline approach: the one that ends with the pilot reference
+    /// over the spot.
+    fn tramline_m() -> f64 {
+        let CarrierRecovery::Vstol { landing_point, .. } =
+            &CarrierInfo::by_type("LHA_Tarawa").unwrap().recovery
+        else {
+            unreachable!("the simulation flies a V/STOL carrier")
+        };
+        landing_point.x - AirplaneInfo::by_type("AV8BNA").unwrap().landing_reference.x
+    }
+
+    /// Lateral position of the port approach axis, one wingspan outside the deck edge.
+    fn port_axis_m() -> f64 {
+        let CarrierRecovery::Vstol {
+            approach_axis_port_m,
+            ..
+        } = &CarrierInfo::by_type("LHA_Tarawa").unwrap().recovery
+        else {
+            unreachable!("the simulation flies a V/STOL carrier")
+        };
+        -approach_axis_port_m
+    }
+
+    /// Straight in at `lateral_m` all the way.
+    fn straight(lateral_m: f64) -> Self {
+        Self {
+            final_m: lateral_m,
+            visual_m: lateral_m,
+            offset_from_nm: 1.5,
+            offset_to_nm: 1.0,
+            corrected_deviation_m: 0.0,
+            kept_deviation_m: 0.0,
+            ols_slope: false,
+        }
+    }
+
+    fn over_the_stern() -> Self {
+        Self::straight(Self::tramline_m())
+    }
+
+    /// Final on the tramline, then offset to port between the two distances.
+    fn offset_between(offset_from_nm: f64, offset_to_nm: f64) -> Self {
+        Self {
+            visual_m: Self::port_axis_m(),
+            offset_from_nm,
+            offset_to_nm,
+            ..Self::over_the_stern()
+        }
+    }
+
+    /// The whole pass in the ship's frame, one state per sample.
+    fn path(&self) -> Vec<ShipRelative> {
+        let carrier_info = CarrierInfo::by_type("LHA_Tarawa").unwrap();
+        let plane_info = AirplaneInfo::by_type("AV8BNA").unwrap();
+        let CarrierRecovery::Vstol {
+            landing_point,
+            target_altitude_ft,
+            ..
+        } = &carrier_info.recovery
+        else {
+            unreachable!("the simulation flies a V/STOL carrier")
+        };
+        let glide_slope_tan = plane_info.glide_slope.to_radians().tan();
+        let altitude_m = |astern_m: f64| {
+            if self.ols_slope {
+                let ramp_m = 60.0;
+                landing_point.y + 50.0 * FT + (astern_m - ramp_m).max(0.0) * glide_slope_tan
+            } else {
+                target_altitude_ft * FT + astern_m * glide_slope_tan
+            }
+        };
+        let lateral_m = |astern_m: f64| {
+            let offset_nm = self.offset_from_nm - self.offset_to_nm;
+            let ratio = (self.offset_from_nm - astern_m / NM) / offset_nm;
+            let corrected = (PI * ((450.0 - astern_m) / 250.0).clamp(0.0, 1.0)).sin();
+            lerp(self.final_m, self.visual_m, smoothstep(ratio))
+                + self.corrected_deviation_m * corrected.powi(2)
+                + self.kept_deviation_m * smoothstep((400.0 - astern_m) / 200.0)
+        };
+        let hover_m = lateral_m(0.0);
+        let state = |astern_m: f64, starboard_m, altitude_m, hovering, on_deck| ShipRelative {
+            forward_m: landing_point.z - astern_m,
+            starboard_m,
+            altitude_m,
+            roll_deg: 0.0,
+            nose_on_ship_heading: hovering,
+            on_deck,
+        };
+        let mut path = Vec::new();
+
+        // Final at 55 m/s of closure, then, from hover stop at 0.65 NM, a constant deceleration
+        // that stops the aircraft at the spot station.
+        let closure_mps = 55.0;
+        let hover_stop_m = 0.65 * NM;
+        let mut astern_m = 2.9 * NM;
+        while astern_m > hover_stop_m {
+            path.push(state(
+                astern_m,
+                lateral_m(astern_m),
+                altitude_m(astern_m),
+                false,
+                false,
+            ));
+            astern_m -= closure_mps * SAMPLE_PERIOD_S;
+        }
+        let deceleration_s = 2.0 * hover_stop_m / closure_mps;
+        let mut elapsed_s = 0.0;
+        while elapsed_s < deceleration_s {
+            let astern_m = hover_stop_m * (1.0 - elapsed_s / deceleration_s).powi(2);
+            path.push(state(
+                astern_m,
+                lateral_m(astern_m),
+                altitude_m(astern_m),
+                false,
+                false,
+            ));
+            elapsed_s += SAMPLE_PERIOD_S;
+        }
+
+        // Hover for 3 s, cross in 8 s when the approach was not already over the tramline, then
+        // the vertical landing of the textbook Case 1 pass.
+        let steps = |seconds: f64| (seconds / SAMPLE_PERIOD_S).round() as usize;
+        let hover_altitude_m = altitude_m(0.0);
+        let touchdown_m = Self::tramline_m();
+        let touchdown_altitude_m = landing_point.y - plane_info.landing_reference.y;
+        for _ in 0..steps(3.0) {
+            path.push(state(0.0, hover_m, hover_altitude_m, true, false));
+        }
+        if (hover_m - touchdown_m).abs() > 1.0 {
+            for step in 1..=steps(8.0) {
+                let ratio = smoothstep(step as f64 / steps(8.0) as f64);
+                let starboard_m = lerp(hover_m, touchdown_m, ratio);
+                path.push(state(0.0, starboard_m, hover_altitude_m, true, false));
+            }
+        }
+        for step in 1..=steps(10.0) {
+            let ratio = step as f64 / steps(10.0) as f64;
+            path.push(state(
+                0.0,
+                touchdown_m,
+                lerp(hover_altitude_m, touchdown_altitude_m, ratio),
+                true,
+                step == steps(10.0),
+            ));
+        }
+        for _ in 0..steps(3.0) {
+            path.push(state(0.0, touchdown_m, touchdown_altitude_m, true, true));
+        }
+        path
+    }
+
+    fn fly(self) -> Flown {
+        fly_path(CaseOnePass::textbook(), self.path())
+    }
+}
+
+#[test]
+fn a_case_three_pass_offset_to_port_is_graded_like_the_case_one_groove() {
+    for (case, pass) in [
+        (
+            "offset to port all the way",
+            CaseThreePass::straight(CaseThreePass::port_axis_m()),
+        ),
+        (
+            "offset between 1.5 and 1.0 NM",
+            CaseThreePass::offset_between(1.5, 1.0),
+        ),
+        (
+            "offset between 1.0 and 0.6 NM",
+            CaseThreePass::offset_between(1.0, 0.6),
+        ),
+    ] {
+        let flown = pass.fly();
+        assert!(
+            matches!(flown.result.grading, Grading::Recovered { .. }),
+            "{case}"
+        );
+        assert_grade(&flown, PassGrade::Perfect, case);
+        let assessment = assessment(&flown);
+        assert_eq!(assessment.cause, "graded", "{case}");
+        let entry = assessment.groove.entry.as_ref().expect("groove entry");
+        assert_eq!(entry.trigger, "case_iii_straight_in_three_quarter_nm");
+        assert_near(entry.distance_m, 0.75 * NM, 25.0, case);
+        assert_eq!(
+            assessment.graded_phases,
+            ["hover_abeam", "cross", "vertical_descent"],
+            "{case}"
+        );
+        assert!(assessment.episodes.is_empty(), "{case}");
+        assert_eq!(axis(&flown), ApproachAxis::PortOffset, "{case}");
+        assert_eq!(flown.result.graded_axis_offset_m(), 0.0, "{case}");
+    }
+}
+
+fn axis(flown: &Flown) -> ApproachAxis {
+    assessment(flown)
+        .approach_axis
+        .as_ref()
+        .expect("a graded groove has an approach axis")
+        .axis
+}
+
+#[test]
+fn a_pass_over_the_stern_is_graded_from_the_tramline() {
+    let case_one = CaseOnePass {
+        over_the_stern: true,
+        ..CaseOnePass::textbook()
+    };
+    for (case, flown) in [
+        ("Case 3", CaseThreePass::over_the_stern().fly()),
+        // §6.3: over the stern "when circumstances dictate" in Case 1 as well.
+        ("Case 1", fly(case_one)),
+    ] {
+        assert!(
+            matches!(flown.result.grading, Grading::Recovered { .. }),
+            "{case}"
+        );
+        assert_eq!(flown.result.spot_grade, Some(SpotGrade::A), "{case}");
+        assert_grade(&flown, PassGrade::Perfect, case);
+        let assessment = assessment(&flown);
+        assert_eq!(assessment.cause, "graded", "{case}");
+        assert_eq!(
+            assessment.reason,
+            "_OK_: groove over the stern and landing without any deviation, on the spot.",
+            "{case}"
+        );
+        assert!(assessment.episodes.is_empty(), "{case}");
+        // The hover and the cross abeam the spot do not exist on this approach. What replaces
+        // them over the deck is not graded yet.
+        assert_eq!(assessment.graded_phases, ["vertical_descent"], "{case}");
+
+        let choice = assessment.approach_axis.as_ref().unwrap();
+        assert_eq!(choice.axis, ApproachAxis::Tramline, "{case}");
+        assert_near(choice.tramline_starboard_of_port_axis_m, 20.71, 1e-6, case);
+        assert_near(
+            choice.worst_lineup_from_port_axis_deg.unwrap(),
+            7.86,
+            0.01,
+            case,
+        );
+        assert_near(
+            choice.worst_lineup_from_tramline_deg.unwrap(),
+            0.0,
+            1e-6,
+            case,
+        );
+        // The 10 degree guard follows the axis: from the port one, the groove stopped 117 m
+        // astern of the spot and nothing nearer was graded.
+        assert!(
+            assessment
+                .groove
+                .coverage
+                .unwrap()
+                .closest_distance_m
+                .unwrap()
+                < 5.0,
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn the_axis_does_not_depend_on_the_ship_heading_or_speed() {
+    for (ship_heading_deg, ship_speed_kt) in [(135.0, 15.0), (270.0, 25.0), (42.0, 0.0)] {
+        let ship = CaseOnePass {
+            ship_heading_deg,
+            ship_speed_mps: ship_speed_kt * NM / 3_600.0,
+            ..CaseOnePass::textbook()
+        };
+        for (pass, expected) in [
+            (CaseThreePass::over_the_stern(), ApproachAxis::Tramline),
+            (
+                CaseThreePass::offset_between(1.0, 0.6),
+                ApproachAxis::PortOffset,
+            ),
+        ] {
+            let case = format!("{expected:?}, heading {ship_heading_deg}, {ship_speed_kt} kt");
+            let flown = fly_path(ship, pass.path());
+            assert_eq!(axis(&flown), expected, "{case}");
+            assert_grade(&flown, PassGrade::Perfect, &case);
+        }
+    }
+}
+
+#[test]
+fn a_real_lineup_deviation_is_graded_on_either_axis() {
+    for (name, on_axis, expected) in [
+        (
+            "port",
+            CaseThreePass::straight(CaseThreePass::port_axis_m()),
+            ApproachAxis::PortOffset,
+        ),
+        (
+            "tramline",
+            CaseThreePass::over_the_stern(),
+            ApproachAxis::Tramline,
+        ),
+    ] {
+        for side in [-1.0, 1.0] {
+            // (corrected, kept, grade): metres off the axis inside 1/4 NM.
+            for (corrected_m, kept_m, grade) in [
+                (6.0, 0.0, PassGrade::Ok),
+                (12.0, 0.0, PassGrade::OkParentheses),
+                (0.0, 6.0, PassGrade::OkParentheses),
+                (0.0, 12.0, PassGrade::NoGrade),
+            ] {
+                let case = format!("{name}: {side:+} x ({corrected_m} corrected, {kept_m} kept)");
+                let flown = CaseThreePass {
+                    corrected_deviation_m: side * corrected_m,
+                    kept_deviation_m: side * kept_m,
+                    ..on_axis
+                }
+                .fly();
+                assert_grade(&flown, grade, &case);
+                let lineup = assessment(&flown)
+                    .episodes
+                    .iter()
+                    .find(|episode| episode.axis == GradingAxis::Lineup)
+                    .unwrap_or_else(|| panic!("{case}: no lineup episode"));
+                assert_eq!(lineup.peak_zone, ApproachZone::InClose, "{case}");
+                // Twelve metres kept towards the other axis leave the aircraft nearer to it: the
+                // pass is then read from there, no better.
+                if kept_m < 12.0 {
+                    assert_eq!(axis(&flown), expected, "{case}");
+                    assert_eq!(lineup.peak_value.signum(), side, "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_aircraft_between_the_two_axes_is_graded_from_the_nearest() {
+    // Metres to starboard of the port axis; the tramline is at 20.71 m.
+    for (held_m, expected, grade) in [
+        (5.0, ApproachAxis::PortOffset, PassGrade::OkParentheses),
+        (7.0, ApproachAxis::PortOffset, PassGrade::OkParentheses),
+        (9.0, ApproachAxis::PortOffset, PassGrade::NoGrade),
+        (12.0, ApproachAxis::Tramline, PassGrade::NoGrade),
+        (14.0, ApproachAxis::Tramline, PassGrade::OkParentheses),
+        (17.0, ApproachAxis::Tramline, PassGrade::OkParentheses),
+    ] {
+        let case = format!("held {held_m} m to starboard of the port axis");
+        let flown = CaseThreePass::straight(CaseThreePass::port_axis_m() + held_m).fly();
+        assert_eq!(axis(&flown), expected, "{case}");
+        assert_grade(&flown, grade, &case);
+    }
+}
+
+#[test]
+fn the_later_the_offset_the_lower_the_grade() {
+    for (from_nm, to_nm, grade) in [
+        (1.0, 0.6, PassGrade::Perfect),
+        (0.6, 0.4, PassGrade::Ok),
+        (0.4, 0.2, PassGrade::Ok),
+        (0.3, 0.1, PassGrade::Ok),
+        (0.25, 0.05, PassGrade::OkParentheses),
+        (0.2, 0.03, PassGrade::NoGrade),
+    ] {
+        let to_port = CaseThreePass::offset_between(from_nm, to_nm);
+        let to_the_tramline = CaseThreePass {
+            final_m: to_port.visual_m,
+            visual_m: to_port.final_m,
+            ..to_port
+        };
+        for (pass, expected) in [
+            (to_port, ApproachAxis::PortOffset),
+            (to_the_tramline, ApproachAxis::Tramline),
+        ] {
+            let case = format!("to {expected:?} between {from_nm} and {to_nm} NM");
+            let flown = pass.fly();
+            assert_eq!(axis(&flown), expected, "{case}");
+            // The way back to the tramline has no hover to grade, so the same for both.
+            assert_grade(&flown, grade, &case);
+        }
+    }
+}
+
+#[test]
+fn the_slope_of_the_ols_still_reads_low_on_either_axis() {
+    // Known limit, until the over-the-stern approach has its own slope: the reference is 3
+    // degrees to 120 ft at the spot, and the OLS brings the aircraft to 50 ft above the deck at
+    // the ramp, lower all the way. Over the stern the last 117 m are now graded, and cut.
+    for pass in [
+        CaseThreePass::over_the_stern(),
+        CaseThreePass::straight(CaseThreePass::port_axis_m()),
+    ] {
+        let flown = CaseThreePass {
+            ols_slope: true,
+            ..pass
+        }
+        .fly();
+        assert_grade(&flown, PassGrade::Cut, "OLS slope");
+        assert!(assessment(&flown)
+            .episodes
+            .iter()
+            .all(|episode| episode.axis == GradingAxis::Glideslope));
+    }
+}
+
+#[test]
+fn what_the_pilot_reads_follows_the_axis_and_the_report_keeps_the_port_one() {
+    let flown = CaseThreePass::over_the_stern().fly();
+    let result = &flown.result;
+    let shown = result.displayed_gates();
+    for (recorded, shown) in [
+        (
+            &result.gate_deviations.at_three_quarter_nm,
+            &shown.at_three_quarter_nm,
+        ),
+        (&result.gate_deviations.at_half_nm, &shown.at_half_nm),
+        (&result.gate_deviations.at_quarter_nm, &shown.at_quarter_nm),
+    ] {
+        let (recorded, shown) = (recorded.as_ref().unwrap(), shown.as_ref().unwrap());
+        assert_near(recorded.lineup_ft, 20.71 / FT, 0.1, "recorded lineup");
+        assert_near(shown.lineup_ft, 0.0, 0.1, "shown lineup");
+        assert_near(shown.lineup_deg, 0.0, 0.01, "shown lineup angle");
+        assert_eq!(shown.gs_deviation_deg, recorded.gs_deviation_deg);
+    }
+    // The notes written without an episode or a DCS comment describe the same gates.
+    let policy = crate::grading::CatobarGradingPolicy::default();
+    let notes = |gates: &crate::track::GateDeviations, trajectory: &[_]| {
+        crate::grading::describe_measured_deviations(gates, trajectory, &policy)
+    };
+    assert_eq!(notes(&shown, &result.displayed_trajectory()), "");
+    assert!(
+        notes(&result.gate_deviations, &result.trajectory_deviations)
+            .contains("right of centerline")
+    );
+
+    // On the port axis, nothing is moved.
+    let port = CaseThreePass::offset_between(1.5, 1.0).fly();
+    assert_eq!(*port.result.displayed_gates(), port.result.gate_deviations);
+    assert_eq!(
+        *port.result.displayed_trajectory(),
+        port.result.trajectory_deviations
+    );
+
+    let json = serde_json::to_value(assessment(&flown)).unwrap();
+    let block = &json["approach_axis"];
+    assert_eq!(block["axis"], "tramline");
+    assert_eq!(block["basis"], "smallest_worst_lineup");
+    assert_eq!(block["judged_from_m"], 463.0);
+    assert_eq!(block["judged_to_m"], 50.0);
+    assert!(block["sample_count"].as_u64().unwrap() > 100);
+    assert!(block["reason"]
+        .as_str()
+        .unwrap()
+        .starts_with("Flown over the stern on the tramline"));
 }

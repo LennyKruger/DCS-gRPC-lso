@@ -259,7 +259,9 @@ struct ReportCauses<'a> {
 // v5: lineup inside that window uses a fixed 150 m angular reference and exposes its raw offset
 // in metres, so proximity to the ramp does not silently tighten the lateral threshold.
 // v7: CASE I CATOBAR evaluates correction from the episode peak with zone-specific deadlines.
-const GRADING_VERSION: &str = "project-derived-v8";
+// v8: V/STOL graded by episodes, CATOBAR unchanged.
+// v9: the V/STOL groove lineup is measured from the axis flown, port or tramline.
+const GRADING_VERSION: &str = "project-derived-v9";
 const GRADING_SOURCE: &str = "PROJECT-DERIVED";
 #[derive(Debug)]
 struct HookPoll {
@@ -574,8 +576,8 @@ fn pilot_notes(track: &crate::track::TrackResult) -> PilotNotes {
         (
             None,
             crate::grading::describe_measured_deviations(
-                &track.gate_deviations,
-                &track.trajectory_deviations,
+                &track.displayed_gates(),
+                &track.displayed_trajectory(),
                 // V/STOL reads no setting: it is graded, and described, with compiled values.
                 &if track.carrier_info.is_vstol() {
                     crate::grading::CatobarGradingPolicy::default()
@@ -2187,20 +2189,20 @@ pub async fn record_recovery(
                                 None => "-".to_string(),
                             }
                         };
+                        let gates = track.displayed_gates();
+                        let axis = if track.graded_axis_offset_m() == 0.0 {
+                            ""
+                        } else {
+                            "\nLineup from the tramline (over the stern)"
+                        };
                         Cow::Owned(format!(
-                            "3/4nm: {}\n1/2nm: {}\n1/4nm: {}",
+                            "3/4nm: {}\n1/2nm: {}\n1/4nm: {}{axis}",
                             fmt(
-                                track.gate_deviations.at_three_quarter_nm.as_ref(),
-                                &track.gate_deviations.three_quarter_quality
+                                gates.at_three_quarter_nm.as_ref(),
+                                &gates.three_quarter_quality
                             ),
-                            fmt(
-                                track.gate_deviations.at_half_nm.as_ref(),
-                                &track.gate_deviations.half_quality
-                            ),
-                            fmt(
-                                track.gate_deviations.at_quarter_nm.as_ref(),
-                                &track.gate_deviations.quarter_quality
-                            ),
+                            fmt(gates.at_half_nm.as_ref(), &gates.half_quality),
+                            fmt(gates.at_quarter_nm.as_ref(), &gates.quarter_quality),
                         ))
                     },
                     false,

@@ -397,7 +397,7 @@ pub fn execute(opts: Opts) -> Result<(), crate::error::Error> {
 /// grading by episodes of `crate::vstol_grading` replayed on the report.
 fn vstol_table_header() -> String {
     format!(
-        "| report | outcome | DCS LSO | recorded | {} | cause | groove entry | groove end | phases graded | deciding |\n|---|---|---|---|---|---|---|---|---|---|",
+        "| report | outcome | DCS LSO | recorded | {} | cause | groove entry | approach axis | groove end | phases graded | deciding |\n|---|---|---|---|---|---|---|---|---|---|---|",
         crate::vstol_grading::VSTOL_GRADING_POLICY
     )
 }
@@ -773,7 +773,7 @@ fn vstol_row(
     );
     let Some(assessment) = assessment else {
         return format!(
-            "| {report} | {} | {dcs} | {recorded} | not a V/STOL carrier | | | | | |",
+            "| {report} | {} | {dcs} | {recorded} | not a V/STOL carrier | | | | | | |",
             input.outcome
         );
     };
@@ -784,8 +784,25 @@ fn vstol_row(
         .map_or("none".to_string(), |entry| {
             format!("{} @ {:.0} m", entry.trigger, entry.distance_m)
         });
+    let axis = assessment
+        .approach_axis
+        .as_ref()
+        .map_or("none".to_string(), |choice| {
+            let angle = |angle: Option<f64>| {
+                angle.map_or("?".to_string(), |angle| format!("{:.1}°", angle.abs()))
+            };
+            format!(
+                "{} (worst from port {}, tramline {})",
+                match choice.axis {
+                    crate::vstol_grading::ApproachAxis::PortOffset => "port",
+                    crate::vstol_grading::ApproachAxis::Tramline => "tramline",
+                },
+                angle(choice.worst_lineup_from_port_axis_deg),
+                angle(choice.worst_lineup_from_tramline_deg),
+            )
+        });
     let mut line = format!(
-        "| {report} | {} | {dcs} | {recorded} | `{}` {} | {} | {entry} | {} ({} samples) | {} | {} |",
+        "| {report} | {} | {dcs} | {recorded} | `{}` {} | {} | {entry} | {axis} | {} ({} samples) | {} | {} |",
         input.outcome,
         assessment.grade,
         points_label(assessment.points),

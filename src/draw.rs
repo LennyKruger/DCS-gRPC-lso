@@ -680,21 +680,18 @@ fn draw_header(
     }
 
     // The three gates, one card each.
+    let gates = track.displayed_gates();
     let gates = [
         (
             "3/4 NM",
-            track.gate_deviations.at_three_quarter_nm.as_ref(),
-            &track.gate_deviations.three_quarter_quality,
+            gates.at_three_quarter_nm.as_ref(),
+            &gates.three_quarter_quality,
         ),
-        (
-            "1/2 NM",
-            track.gate_deviations.at_half_nm.as_ref(),
-            &track.gate_deviations.half_quality,
-        ),
+        ("1/2 NM", gates.at_half_nm.as_ref(), &gates.half_quality),
         (
             "1/4 NM",
-            track.gate_deviations.at_quarter_nm.as_ref(),
-            &track.gate_deviations.quarter_quality,
+            gates.at_quarter_nm.as_ref(),
+            &gates.quarter_quality,
         ),
     ];
     let gap = 12;
@@ -740,7 +737,8 @@ fn draw_header(
     Ok(())
 }
 
-/// Extra lines under the gates: a CATOBAR trace in several fragments, the V/STOL spot.
+/// Extra lines under the gates: a CATOBAR trace in several fragments, the V/STOL spot, a V/STOL
+/// approach graded over the stern instead of offset to port.
 fn header_notes(track: &TrackResult) -> Vec<(String, RGBColor)> {
     let mut notes = Vec::new();
     if track.carrier_info.is_vstol() {
@@ -749,6 +747,9 @@ fn header_notes(track: &TrackResult) -> Vec<(String, RGBColor)> {
                 format!("Spot 7.5: {}  {:.2}m", spot_grade.label(), distance_m),
                 CYAN,
             ));
+        }
+        if track.graded_axis_offset_m() != 0.0 {
+            notes.push(("Axis: tramline (over the stern)".to_string(), CYAN));
         }
     } else {
         let fragment_count = select_catobar_display_runs(&track.datums).len();
@@ -932,6 +933,9 @@ fn draw_top_view(
         .draw()?;
 
     let mut vstol_visual_ref_y_nm: Option<f64> = None;
+    // Zero for the port axis, drawn at y=0. A pass graded over the stern has its guides through
+    // the 7.5 marker, and its trace drawn around them.
+    let graded_axis_offset_m = track.graded_axis_offset_m();
 
     if let CarrierRecovery::Vstol {
         landing_point,
@@ -987,15 +991,21 @@ fn draw_top_view(
         let elem: BitMapElement<_> = ((anchor_x, anchor_y), resized).into();
         chart.draw_series(std::iter::once(elem))?;
 
-        // Explicit ideal axis: y=0 is the AV-8B parallel approach line.
+        // Explicit ideal axis: y=0 is the AV-8B parallel approach line, the 7.5 marker the
+        // tramline one.
+        let axis_y = if graded_axis_offset_m == 0.0 {
+            0.0
+        } else {
+            visual_ref_y
+        };
         chart.draw_series(LineSeries::new(
-            [(0.0, 0.0), (chart_range_x.end, 0.0)],
+            [(0.0, axis_y), (chart_range_x.end, axis_y)],
             THEME_GUIDE_AXIS.mix(0.70),
         ))?;
 
         // Same converging lineup corridors as the CATOBAR chart, but centred
         // on the parallel AV-8B approach line instead of the angled deck.
-        draw_lineup_corridors(&mut chart, chart_range_x.end)?;
+        draw_lineup_corridors(&mut chart, chart_range_x.end, axis_y)?;
     } else {
         // carrier top image is 300x300px which corresponds to 115x115m
         let (w, _h) = canvas.dim_in_pixel();
@@ -1013,12 +1023,26 @@ fn draw_top_view(
         // draw centerline
         // Source: A Review and Analysis of Precision Approach and Landing System (PALS) Certifification
         // Procedures, Figure 5
-        draw_lineup_corridors(&mut chart, RANGE_X.end)?;
+        draw_lineup_corridors(&mut chart, RANGE_X.end, 0.0)?;
     }
 
     let vstol = track.carrier_info.is_vstol();
     let final_run = select_final_approach_datums(track);
-    let track_runs_in_nm: Vec<Vec<Datum>> = if vstol {
+    let track_runs_in_nm: Vec<Vec<Datum>> = if vstol && graded_axis_offset_m != 0.0 {
+        // Over the stern the whole trace, landing included, keeps its real distance to the
+        // tramline, which ends on the 7.5 marker: no display scale is needed.
+        let marker_y = vstol_visual_ref_y_nm.unwrap_or(0.0);
+        let translation = select_vstol_translation_datums(track, &final_run);
+        vec![final_run
+            .iter()
+            .chain(translation.iter().skip(1))
+            .map(|d| Datum {
+                x: m_to_nm(d.x),
+                y: marker_y + m_to_nm(d.y - graded_axis_offset_m),
+                ..copy_datum(d)
+            })
+            .collect()]
+    } else if vstol {
         let mut combined = final_run
             .iter()
             .map(|d| Datum {
@@ -1132,10 +1156,12 @@ fn draw_top_view(
     Ok(())
 }
 
-/// Converging lineup corridors at 0.25°, 0.75°, 3° and 6° either side of the axis through x=0.
+/// Converging lineup corridors at 0.25°, 0.75°, 3° and 6° either side of the axis, from `axis_y`
+/// at x=0.
 fn draw_lineup_corridors<X>(
     chart: &mut ChartContext<'_, BitMapBackend<'_, RGBPixel>, Cartesian2d<X, RangedCoordf64>>,
     range_end_nm: f64,
+    axis_y: f64,
 ) -> Result<(), DrawError>
 where
     X: Ranged<ValueType = f64>,
@@ -1150,7 +1176,7 @@ where
         let y = deg.to_radians().tan() * range_end_nm;
         for end in [y, y.neg()] {
             chart.draw_series(LineSeries::new(
-                [(0.0, 0.0), (range_end_nm, end)],
+                [(0.0, axis_y), (range_end_nm, axis_y + end)],
                 color.mix(0.35),
             ))?;
         }

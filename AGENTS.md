@@ -4,7 +4,7 @@
 > Dépôt `E:\DCS stuffs\Initiative ESG\DCS-gRPC-lso`, branche de travail `dev`. `git log -1` et
 > `git status` font foi pour le dernier commit et l'état du working tree : ils ne sont pas recopiés
 > ici. Crate `lso` 0.5.0, Rust 2021 ; les changements postérieurs à 0.5.0 sont sous `Unreleased`
-> dans [CHANGES.md](CHANGES.md). Grading `project-derived-v8`, rapports JSON `schema_version` 9,
+> dans [CHANGES.md](CHANGES.md). Grading `project-derived-v9`, rapports JSON `schema_version` 9,
 > stubs DCS-gRPC `v0.10.0`. Le greenie board est la page LSO du DCS Web Dashboard, qui lit `lso.db`
 > directement (WAL) : LSO n'embarque aucun dashboard.
 
@@ -76,7 +76,7 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 Branche `dev`, 28 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **530 réussis, 0 échec, 1 ignoré** (527 tests du
+- `cargo test --locked --no-fail-fast` : **541 réussis, 0 échec, 1 ignoré** (538 tests du
   binaire + 3 tests de provenance) ;
 - `generate_chart_images` (`src/tests.rs`, cinq ACMI CATOBAR de `tests/recordings`) et
   `generate_vstol_chart_images` (`src/vstol_simulation.rs`, passe V/STOL de référence) écrivent
@@ -147,6 +147,23 @@ Branche `dev`, 28 décembre 2026 :
   restent inchangés, et cinq posés de la capture `20261221-150734` passent de `--` à `C`, artefact
   de ces anciens rapports dont la lecture de contact date de la traversée du pont (13 m/s ; 1,5 à
   1,8 m/s dans les captures suivantes) ;
+- la même simulation vole des passes Case III (`CaseThreePass`), géométrie supposée : tout droit
+  depuis 3 NM, pente à 3° vers 120 ft par le travers du spot. Axe bâbord dès le début, ou tramline
+  puis décalage entre 1,5 et 1 NM ou entre 1 et 0,6 NM : `_OK_`, axe `port_offset`. Par l'arrière
+  sur la tramline, en Case III comme en Case 1 : `_OK_`, axe `tramline`, quels que soient le cap et
+  la vitesse du navire ; seule la descente est notée après le groove. Écart latéral réel sous
+  1/4 NM, à gauche comme à droite, même note sur les deux axes : 6 m corrigés `OK`, 12 m corrigés
+  ou 6 m gardés `(OK)`, 12 m gardés `--`. Tenu entre les deux axes : `(OK)` à 5 et 7 m de l'axe
+  bâbord ou à 3,7 et 6,7 m de la tramline, `--` à 9 et 12 m de l'axe bâbord. Décalage tardif, dans
+  un sens comme dans l'autre : `OK` entre 0,6 et 0,4 NM, 0,4 et 0,2 NM ou 0,3 et 0,1 NM, `(OK)`
+  entre 0,25 et 0,05 NM, `--` entre 0,2 et 0,03 NM. **Limite connue, testée comme telle :** sur la
+  pente supposée de l'OLS (3° vers 50 ft au-dessus du pont à la rampe, puis palier), les deux axes
+  sortent `C` pour une pente basse ; par l'arrière, c'était `--` avant le choix de l'axe, les 117
+  derniers mètres n'étant alors pas notés ;
+- `grade-ab .ignore` avec le choix de l'axe, comparé au binaire du commit `90c104e` : tableau CATOBAR
+  identique, et les 45 rapports V/STOL, tous de l'IA, gardent note, points, cause, groove et raison.
+  Tous sont lus sur l'axe bâbord (2,5 à 2,6° au pire de cet axe, au moins 10,3° de la tramline).
+  Les PNG de la passe de référence et du posé loin du spot sont identiques au bit près ;
 - captures IA du 21 décembre 2026 (`.ignore/vstol-ia/captures/`, même mission, serveur, DLL et
   Lua DCS-gRPC) : `20261221-125514`, binaire d'avant le toucher de repli, deux événements de
   toucher sur huit posés ; `20261221-150734`, binaire du commit `c30179c`, aucun événement sur
@@ -226,8 +243,8 @@ débrief (JSON, PNG, ACMI, SQLite, Discord).
   `lso groove-ab` sont des diagnostics hors-ligne en lecture seule, jamais des rejeux live ;
   `lso weather` est un diagnostic live en lecture seule qui imprime la météo mission brute.
 
-Le grade est un score **PROJECT-DERIVED** `project-derived-v8` (CATOBAR inchangé depuis v7,
-V/STOL noté par épisodes), jamais une certification
+Le grade est un score **PROJECT-DERIVED** `project-derived-v9` (CATOBAR inchangé depuis v7,
+V/STOL noté par épisodes, sur l'axe d'approche volé), jamais une certification
 USN/USMC. Puissance moteur et mouvement du pont ne sont pas notés ; l'auteur d'un
 waveoff ne vient que du LQM DCS. L'AoA
 entre dans le classificateur CASE I CATOBAR uniquement quand la référence de vent est établie ; le
@@ -421,7 +438,7 @@ Frontières implémentées (fichiers vérifiés présents) :
   ([src/draw/theme.rs](src/draw/theme.rs)) : page marine à grille, panneaux à coins coupés et
   crochets, en-tête (pilote, avion et cas, issue `pilot_facing_outcome`, badge de note dans la
   couleur du greenie board, points, mention d'évaluation partielle), une carte par porte, notes
-  (trace en fragments, spot V/STOL), « WHY THIS GRADE » avec `grade_reason` coupé entre les mots sur
+  (trace en fragments, spot V/STOL, approche V/STOL notée sur la tramline), « WHY THIS GRADE » avec `grade_reason` coupé entre les mots sur
   autant de lignes qu'il faut (`shown_reason`, CATOBAR et V/STOL ; absent quand `NC` a remplacé la note
   mesurée, que la raison explique encore), légende AoA. Chaque PNG est rendu dans un tampon mémoire ;
   seul le symbole de note reçoit un halo (dessiné sur noir, trois flous en boîte de rayon 5,
@@ -695,8 +712,8 @@ l'état du code (voir "Règles de vérité" plus haut).
   roulage (le T-45 ne présente pas ce biais). `F14_HOOK` porte donc une correction verticale
   empirique `F14_HOOK_VERTICAL_CORRECTION_M = +1,0 m`, `PROJECT-DERIVED`, confirmée live pour le
   F-14B(U) uniquement ; à vérifier sur F-14A/F-14B et à remplacer par une remesure ModelViewer2.
-- Grading CATOBAR v7 (`GRADING_VERSION` = `project-derived-v8` dans
-  `src/tasks/record_recovery.rs` ; v8 n'a changé que V/STOL), pattern Case I et straight-in
+- Grading CATOBAR v7 (`GRADING_VERSION` = `project-derived-v9` dans
+  `src/tasks/record_recovery.rs` ; v8 et v9 n'ont changé que V/STOL), pattern Case I et straight-in
   Case III : `compute_catobar_assessment_with_policy`
   (`src/grading.rs`) découpe la trajectoire continue, de l'entrée en groove au toucher, en épisodes
   sur trois axes indépendants (glideslope, lineup, AoA), puis lit la note du pire épisode dans la
@@ -939,7 +956,7 @@ jamais en `Bolter` (concept CATOBAR non transposé tel quel). Des contacts dupli
 comme preuve de robustesse plutôt qu'écrasés. Aucune de ces observations ne prouve l'ordre ou la
 fiabilité des événements DCS réels côté Tarawa — voir [tasking-roadmap.md](tasking-roadmap.md).
 
-Notation V/STOL par épisodes (`crate::vstol_grading::assess`, politique `vstol-episodes-v1`,
+Notation V/STOL par épisodes (`crate::vstol_grading::assess`, politique `vstol-episodes-v2`,
 bloc JSON `vstol_assessment`) : **note de production V/STOL** depuis `project-derived-v8`
 (décision utilisateur du 21 décembre 2026, prise sans vol humain). `Track::finish()` en prend la
 note, les points et la raison (`grade_reason`) ; Discord, le PNG et SQLite les affichent.
@@ -965,7 +982,7 @@ de 4,0, `(OK)` de 3,0, `--` de 2,0, sinon `C`), note d'approche `OK` dès 3,5 de
 - Groove (`replay_vstol_groove`, `src/track.rs`, sur les `datums`) : mêmes détecteurs purs que
   CATOBAR, roll-out Case I (armement à 600 ft MSL) et straight-in Case III ; la boîte de
   production (3/4 NM, 300 ft) n'y entre pas. Échantillons notés : valides, inbound, `<=500 ft`
-  MSL, lineup `<=10°`, `x >= 3 m`. Fin au premier échantillon valide sous 3 m du travers du spot
+  MSL, lineup `<=10°` de l'axe retenu (point suivant), `x >= 3 m`. Fin au premier échantillon valide sous 3 m du travers du spot
   (`abeam_the_spot`), ou au début du stationnaire, de la translation ou de la descente quand
   `vstol_phases.approach` se termine sur l'une d'elles (`phase_start`). Un groove qui passe le
   travers est mis de côté et la recherche repart : le dernier groove l'emporte (l'IA survole
@@ -976,10 +993,30 @@ de 4,0, `(OK)` de 3,0, `--` de 2,0, sinon `C`), note d'approche `OK` dès 3,5 de
   `RAMP` (`ramp_distance_m = 0`), sans coupure au toucher physique ; tailles, délais, Cut et
   `_OK_` aux valeurs compilées CATOBAR, dans des constantes séparées. Couverture :
   `catobar_final_coverage` sur cette série (463 m, 300 ms) ; les portes ne sont que des mesures.
+- Axe d'approche (`ApproachAxisChoice`, `src/vstol_grading.rs` ; JSON
+  `vstol_assessment.approach_axis`) : le lineup du groove se mesure depuis l'axe que l'avion a volé,
+  `port_offset` (27,24 m à bâbord de l'axe du navire) ou `tramline` (par l'arrière, droit vers le
+  spot : 20,71 m à tribord du premier pour l'origine de l'avion,
+  `VstolReference::tramline_starboard_of_port_axis_m`). Les deux approches sont `OFFICIAL` (NAVAIR
+  00-80T-111 §6.3, §6.5.2, §6.6) et aucune n'est pénalisée ; ni la nuit ni le cas ordonné ne
+  décident, LSO ne sachant pas si le pilote porte des NVG (décision utilisateur du 28 décembre
+  2026). Est retenu l'axe dont le pire angle de lineup, calculé comme la note, est le plus petit
+  entre 463 et 50 m du travers du spot ; l'axe bâbord l'emporte à égalité ou sans mesure. Au-delà de
+  463 m les deux axes se confondent (2,6° d'écart à 1/4 NM, 0,85° à 3/4 NM) ; sous 50 m l'avion peut
+  déjà traverser (§6.3 autorise un cross anticipé depuis 45° le jour, 60° la nuit : 21 et 36 m
+  derrière le spot). Aucune condition de durée, aucune règle propre à un avion resté entre les deux
+  ou décalé tard : il est noté depuis l'axe le plus proche. Le groove entier est noté sur l'axe
+  retenu, garde de 10° comprise. Critère et bornes `PROJECT-DERIVED`, essayés sur la seule
+  simulation. Les détecteurs d'entrée en groove, les portes, `trajectory_deviations`, `datums` et
+  l'ancienne note des portes restent mesurés depuis l'axe bâbord. Seul l'affichage suit l'axe retenu
+  (`TrackResult::displayed_gates`, `displayed_trajectory`, `src/track.rs`) : portes sur Discord, avec
+  la mention « Lineup from the tramline (over the stern) », et sur le PNG, avec une note « Axis:
+  tramline (over the stern) », notes pilote sans épisode ni commentaire DCS, et vue de dessus, dont
+  les guides passent alors par le spot 7.5. Rien n'est affiché de plus sur l'axe bâbord.
 - Phases (`vstol_phases`), moteur d'épisodes sur les échantillons de chaque phase, erreurs en
   mètres, zones `HOVER`/`CROSS` (colonne tôt du barème) et `DESCENT` (colonne tard) :
   stationnaire, hauteur contre 120 ft MSL (3/6/12 m), avant/arrière du travers du spot
-  (5/10/20 m), écart à l'axe d'approche (`approach_axis_starboard_of_spot_m`, 5/10/15 m) ;
+  (5/10/20 m), écart à l'axe bâbord (`approach_axis_starboard_of_spot_m`, 5/10/15 m) ;
   translation, hauteur contre 50 ft au-dessus du pont (3/6/12 m), avant/arrière du spot
   (5/10/20 m) ; descente, distance horizontale au point de toucher (2/4/8 m). Stationnaire et
   translation : délai de correction 5 s, inversion de 1 m, un écart encore là en fin de phase
@@ -996,8 +1033,10 @@ de 4,0, `(OK)` de 3,0, `--` de 2,0, sinon `C`), note d'approche `OK` dès 3,5 de
   du groove, ou contact à 5,0 m/s ou plus ; jamais pour le stationnaire. `_OK_` : `OK`, posé, aucun
   épisode, toutes les lectures sous leur petite taille, groove dans la bande `_OK_` sans tendance
   ni oscillation ; aucun temps de groove. Touch-and-go : groove seul, plafonné à `OK`.
-  `ApproachOnly` : note sans points. Remise de gaz : `WO?`, `WO` ou `OWO` selon le LQM. Aucun
-  échantillon de groove : `NC`. Cause bloquante : `telemetry_gap`, `invalid_telemetry` ou
+  `ApproachOnly` : note sans points. Remise de gaz : `WO?`, `WO` ou `OWO` selon le LQM. Par
+  l'arrière, `hover_abeam` et `cross` n'existent pas et ne sont pas notés ; le palier et le
+  stationnaire au-dessus du pont qui les remplacent ne le sont pas non plus, et la raison du `_OK_`
+  ne cite que le groove et le posé. Aucun échantillon de groove : `NC`. Cause bloquante : `telemetry_gap`, `invalid_telemetry` ou
   `buffer_limit` de la passe (`TelemetryQuality::vstol_episode_blocking_cause`), jamais
   `insufficient_gates`.
 
@@ -1271,7 +1310,7 @@ chaque `Track` en prend une copie partagée dans `Track::new` et la garde jusqu'
 `lso.exe grade-ab` ajoute une colonne `config <profil> (<12 premiers caractères du SHA-256>)` et
 un décompte final des notes changées quand la configuration active note autrement que les valeurs
 compilées ; sinon sa sortie est inchangée. Les rapports V/STOL forment un second tableau, après
-celui des passes CATOBAR : note enregistrée contre notation par épisodes, cause, entrée et fin du
+celui des passes CATOBAR : note enregistrée contre notation par épisodes, cause, axe d'approche, entrée et fin du
 groove, phases notées et raison décisive ; il ne lit aucun réglage. `groove-ab` et `cadence-ab`
 ne lisent aucun réglage.
 
@@ -1613,7 +1652,11 @@ JSON porte `schema_version: 9`, évolution additive : aucun champ n'est supprim�
   `series_max_skew_ms`) ; environ 0,5 Mo pour une minute de série à 20 Hz.
 - `vstol_assessment` (V/STOL seulement, note de production) : `policy`, `verdict_effect`
   (`production_grade`), `grade`, `points`, `points_eligible`, `reason`,
-  `cause` (`graded`, ou ce qui retire les points), `groove` (`entry`, `end_time_dcs`,
+  `cause` (`graded`, ou ce qui retire les points), `approach_axis` (absent sans entrée en groove :
+  `axis` = `port_offset`/`tramline`, `basis` = `smallest_worst_lineup` ou
+  `port_by_default_nothing_measured_there`, `reason` en clair, `judged_from_m`, `judged_to_m`,
+  `sample_count`, pire lineup signé depuis chaque axe, `tramline_starboard_of_port_axis_m` à
+  retrancher pour relire portes, `trajectory_deviations` et `datums` depuis la tramline), `groove` (`entry`, `end_time_dcs`,
   `end_basis`, `sample_count`, `coverage`, `floor_ft`), `graded_phases`, `episodes`,
   `touchdown_readings` (mesure, valeur, unité, taille et ses trois bornes) et `cut_reason`.
 - `vstol_gate_grade` (V/STOL seulement, comparaison) : `policy`, `verdict_effect`,

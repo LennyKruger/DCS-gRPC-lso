@@ -8,6 +8,24 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- V/STOL: the groove lineup is measured from the approach axis the aircraft flew, offset to port or
+  over the stern on the tramline; `GRADING_VERSION` `project-derived-v9`, `VSTOL_GRADING_POLICY`
+  `vstol-episodes-v2` (user decision, 28 December 2026). Why: a clean Case III pass over the stern,
+  as flown at night without NVGs (NAVAIR 00-80T-111 §6.5.2.1, §6.6), was more than 20 m from the only
+  reference and read `--` for a gross lineup error. `ApproachAxisChoice` (`src/vstol_grading.rs`)
+  keeps the axis with the smallest worst lineup angle between 463 and 50 m astern of the spot, the
+  port one on a tie or without a measurement; `replay_vstol_groove` (`src/track.rs`) then grades the
+  whole groove from it, 10° guard included. Neither the night nor the ordered case decides. New JSON
+  block `vstol_assessment.approach_axis` (axis, reason, worst angle from each axis); `gate_deviations`,
+  `trajectory_deviations`, `datums` and `vstol_gate_grade` stay measured from the port axis. The gates
+  on Discord and the PNG, the pilot notes and the PNG top view follow the axis kept, with a mention
+  when it is the tramline. `lso grade-ab` gains an `approach axis` column in its V/STOL table. No grade
+  changes on `grade-ab .ignore` (45 AI reports, all on the port axis). Known side effect: over the
+  stern on the lower slope of the V/STOL OLS, the last 117 m are now graded and the pass reads `C`
+  instead of `--`, until that approach has its own slope. Tried on simulated passes only.
+- Case III AV-8B passes added to `src/vstol_simulation.rs` (`CaseThreePass`): both axes, offset at
+  several distances, real lineup errors, OLS slope; two over-the-stern PNGs in
+  `generate_vstol_chart_images`.
 - V/STOL: a single invalid source reading inside a gate bracket is judged like any other short
   hole, as in CATOBAR: diagnostic when the two valid readings around it are at most 300 ms apart.
   Why: since `project-derived-v8` the V/STOL grade reads continuous series, not the gates.

@@ -9,7 +9,9 @@ This branch keeps the native CATOBAR path intact and adds a separate recovery pa
 
 - AV-8B reference: pilot station projected vertically onto the calibrated ground-contact plane: `(3.43, -1.89645, 0.0)` m aircraft-local.
 - Tarawa spot 7.5: `(-3.10, 19.95, -64.81)` m carrier-local.
-- Ideal V/STOL approach axis: parallel to Tarawa BRC, `27.24 m` port of ship centerline (18 m half deck width + 9.24 m AV-8B wingspan).
+- V/STOL approach axes, both parallel to the Tarawa BRC and equally valid (see "Approach axis"):
+  - offset to port: `27.24 m` port of ship centerline (18 m half deck width + 9.24 m AV-8B wingspan);
+  - over the stern on the tramline: straight in to spot 7.5, `20.71 m` to starboard of the port axis for the aircraft origin.
 - Ideal glide slope: `3.0°`.
 - Hover reference at the 7.5 longitudinal station: `120 ft` above water.
 - AV-8B target AoA for trace colouring: `10–12°`. AoA is not part of the numeric V/STOL grade.
@@ -76,9 +78,34 @@ detection thresholds are in `criteria`; they are `PROJECT-DERIVED` and were set 
 The manual's 120 ft abeam and 50 ft above the deck (NAVAIR 00-80T-111 section 6.3) are in
 `manual_references` for comparison only. `series` holds the samples the measurements come from.
 
+## Approach axis
+
+NAVAIR 00-80T-111 knows two approaches: offset to port, then a hover abeam the spot and a cross
+(sections 6.3, 6.5.2 and 6.6), or over the stern on the tramline, as at night without NVGs (sections
+6.3 and 6.5.2.1). Since `project-derived-v9` the groove lineup is measured from the one the aircraft
+flew. LSO reads it from the trajectory: it cannot know whether the pilot wears NVGs, so neither the
+night nor the ordered case decides, and neither approach is penalised.
+
+- The axis kept is the one with the smallest worst lineup angle between 463 m and 50 m astern of
+  abeam the spot. Farther out the two read alike; nearer, the aircraft may already be crossing. The
+  port axis stands on a tie, or when nothing was measured there.
+- The whole groove is then graded from that axis, including the limit of 10° beyond which a sample is
+  not graded.
+- An aircraft that stayed between the two, or changed axis late, is graded from the nearest one: the
+  way across reads as a lineup deviation.
+
+`vstol_assessment.approach_axis` holds the axis, the reason and the worst angle from each axis. The
+gates, `trajectory_deviations` and `datums` of the report, and the former gate grade, stay measured
+from the port axis; Discord, the PNG and the pilot notes show the axis kept.
+
+Two limits remain over the stern. The glideslope reference is still 3° to 120 ft at the spot, while
+the V/STOL OLS leads to about 50 ft above the deck at the ramp: a pass flown on that lower slope reads
+low, down to `C`. And the level flight and the hover above the deck are not graded. The criterion is
+`PROJECT-DERIVED` and has only been tried on simulated passes.
+
 ## Grading by episodes
 
-The JSON report carries `vstol_assessment` (`src/vstol_grading.rs`, policy `vstol-episodes-v1`),
+The JSON report carries `vstol_assessment` (`src/vstol_grading.rs`, policy `vstol-episodes-v2`),
 the production V/STOL grade since `project-derived-v8`. It was switched on by user decision on
 21 December 2026, before any human flight; only AI landings and simulated passes have exercised
 it. `lso grade-ab` replays it for every V/STOL report, in a table of its own, next to the recorded
@@ -90,10 +117,11 @@ grade.
   pattern), the later groove is the one graded. Graded like CATOBAR on glideslope and lineup,
   without AoA and without a `RAMP` zone: `START` beyond 926 m, `MIDDLE` to 463 m, `IN CLOSE` in the
   last 463 m. The reference is the 3° slope to 120 ft abeam the spot; above it the aircraft is
-  high, and in level flight between 300 ft and that slope it is on reference. The samples must
+  high, and in level flight between 300 ft and that slope it is on reference. The lineup reference
+  is the approach axis flown (above). The samples must
   come inside 463 m with no interval over 300 ms; the three gates are measures only.
 - **Hover** (`hover_abeam`): height against 120 ft above the water (3/6/12 m), position fore and
-  aft of abeam the spot (5/10/20 m), distance from the approach axis (5/10/15 m).
+  aft of abeam the spot (5/10/20 m), distance from the port axis (5/10/15 m).
 - **Cross**: height against 50 ft above the deck (3/6/12 m), position fore and aft of the spot
   (5/10/20 m).
 - **Vertical descent**: horizontal drift from the touchdown point (2/4/8 m).
@@ -121,7 +149,7 @@ V/STOL uses its own two-panel renderer and Tarawa assets:
 - `img/tarawa-vstol-recovery-top.png`
 - `img/tarawa-vstol-pattern-top.png`
 
-The side and top recovery sprites use the same displayed longitudinal scale and are independently anchored to the calibrated 7.5 reference. The CATOBAR renderer and carrier assets remain on their original branch.
+The side and top recovery sprites use the same displayed longitudinal scale and are independently anchored to the calibrated 7.5 reference. For a pass graded over the stern, the guides of the top view go through the 7.5 marker instead of the port axis. The CATOBAR renderer and carrier assets remain on their original branch.
 
 ## Production cleanup
 

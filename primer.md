@@ -636,7 +636,7 @@ télécharge le fichier et pose-le à côté de `lso.exe`. Pour vérifier ce qu'
 passes, utilise `lso.exe --config lso.toml grade-ab <dossier des rapports>`.
 
 > Important à savoir : cette grille de seuils reste une règle **du projet**
-> (`PROJECT-DERIVED`, version `project-derived-v8`), pas une reconstruction certifiée de la
+> (`PROJECT-DERIVED`, version `project-derived-v9`), pas une reconstruction certifiée de la
 > doctrine officielle de l'US Navy — le rapport et la documentation technique le rappellent
 > systématiquement. L'AoA est mesurée comme une distance signée à la bande OnSpeed propre à
 > l'avion. Les zones, délais, bandes d'écart, stabilisation minimale, seuils de tendance et
@@ -662,13 +662,23 @@ au-dessus du pont, puis descend à la verticale. Le programme découpe donc la f
 morceaux et cherche les épisodes dans chacun :
 
 - **la ligne droite vers le navire** : pente et alignement, comme pour un avion à crosse, mais sans
-  l'AoA ;
+  l'AoA. L'alignement se juge sur le chemin que le pilote a choisi (voir juste après) ;
 - **le stationnaire à côté du navire** : bonne hauteur (120 ft du manuel), bien en face du point
   de posé, à la bonne distance du navire ;
 - **la translation au-dessus du pont** : bonne hauteur (50 ft au-dessus du pont), sans dériver
   vers l'avant ou l'arrière ;
 - **la descente verticale** : bien centrée au-dessus du point de posé ;
 - **le posé** : pas trop dur, sans glisser, près du point de posé prévu (le spot 7.5).
+
+Un Harrier peut arriver par deux chemins, tous deux prévus par le manuel : décalé à gauche du
+navire, pour s'arrêter à côté du point de posé puis glisser au-dessus du pont, ou tout droit par
+l'arrière, comme de nuit sans jumelles de vision nocturne. Le programme regarde lequel des deux
+l'avion a suivi entre ¼ NM et 50 m du point de posé, le retient et juge tout l'alignement par rapport
+à lui. Aucun des deux ne coûte de points. Rester entre les deux, ou changer de chemin très tard,
+compte en revanche comme un écart d'alignement. Quand l'arrivée par l'arrière est retenue, Discord et
+l'image le disent. Dans ce cas, il n'y a ni stationnaire à côté du navire ni translation : ce que
+l'avion fait au-dessus du pont avant de descendre n'est pas encore noté. La pente attendue n'est pas
+encore adaptée non plus : un pilote qui suit l'aide optique du navire, plus basse, sera jugé trop bas.
 
 Le pire épisode décide, et les points suivent la note, comme dans le manuel officiel du Harrier
 (`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2, `WO` 1, `C` 0). Un posé très dur est un `C`. La lettre de

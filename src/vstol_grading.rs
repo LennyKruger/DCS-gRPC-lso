@@ -8,10 +8,12 @@
 //! The groove is graded by the CATOBAR episode engine (glideslope and lineup, peak, zone,
 //! correction, convention table, worst episode), from the roll-out or the straight-in arrival
 //! to abeam the spot, or to the start of the hover, the cross or the descent when one comes
-//! first. The hover, the cross and the vertical descent found by `crate::vstol_phases` are then
-//! graded by the same engine on their own measures, in metres, and the touchdown by three single
-//! readings. The worst of all decides. User decisions of 21 December 2026; every value below is
-//! `PROJECT-DERIVED`, set equal to the CATOBAR one where one exists, and waits for human flights.
+//! first. Its lineup is measured from the approach axis the aircraft flew, offset to port or over
+//! the stern on the tramline (`ApproachAxisChoice`, `project-derived-v9`). The hover, the cross
+//! and the vertical descent found by `crate::vstol_phases` are then graded by the same engine on
+//! their own measures, in metres, and the touchdown by three single readings. The worst of all
+//! decides. User decisions of 21 December 2026; every value below is `PROJECT-DERIVED`, set equal
+//! to the CATOBAR one where one exists, and waits for human flights.
 //! No grading value is taken from NAVAIR 00-80T-111: its heights (300 to 350 ft groove, 120 ft
 //! hover, 50 ft cross) are the references the deviations are measured from, not tolerances.
 
@@ -26,12 +28,13 @@ use crate::grading::{
     PassGrade, PerfectLimits,
 };
 use crate::track::{
-    catobar_final_coverage, replay_vstol_groove, FinalCoverage, GateDeviations, Grading,
-    GrooveEntryEvidence, ReplaySample, TrajectoryDeviation,
+    catobar_final_coverage, lineup_angle_deg, replay_vstol_groove, FinalCoverage, GateDeviations,
+    Grading, GrooveEntryEvidence, ReplaySample, TrajectoryDeviation, GATE_QUARTER_NM,
 };
 
 /// Name of this grading, written in the report.
-pub const VSTOL_GRADING_POLICY: &str = "vstol-episodes-v1";
+/// v2: the lineup reference is the axis flown, port or tramline.
+pub const VSTOL_GRADING_POLICY: &str = "vstol-episodes-v2";
 
 const FT: f64 = 0.3048;
 
@@ -136,6 +139,136 @@ pub const HARD_LANDING_CUT_SINK_RATE_MPS: f64 = 5.0;
 /// The longest capture gap inside a graded phase: the 300 ms of a gate bracket and of the
 /// groove coverage. `crate::vstol_phases` already drops a phase holding a gap over 1 s.
 const MAX_PHASE_GAP_S: f64 = 0.3;
+
+/// Where the approach axis is judged, in metres astern of abeam the spot. Outside 1/4 NM the two
+/// axes read alike (0.85° apart at 3/4 NM, 2.6° at 1/4 NM) and an aided pilot may still be moving
+/// to port after the "Ball" call. Inside 50 m the aircraft may already be crossing: NAVAIR
+/// 00-80T-111 §6.3 allows an early cross from a 45° position off the spot by day, a 60° bearing by
+/// night, 21 and 36 m astern on the port axis. `PROJECT-DERIVED`.
+const AXIS_JUDGED_FROM_M: f64 = GATE_QUARTER_NM;
+const AXIS_JUDGED_TO_M: f64 = 50.0;
+
+/// The lateral reference of the V/STOL groove. NAVAIR 00-80T-111 knows both approaches: offset to
+/// port one plane width from the deck edge (§6.3, §6.5.2, §6.6), or over the stern on the tramline
+/// (§6.3, §6.5.2.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApproachAxis {
+    PortOffset,
+    Tramline,
+}
+
+/// The axis the groove lineup is measured from, and why. LSO reads it from the trajectory flown:
+/// it cannot know whether the pilot wears NVGs, so neither the night nor the ordered case decides,
+/// and neither axis is penalised (user decision of 28 December 2026).
+///
+/// The axis kept is the one the aircraft strayed the least from between `judged_from_m` and
+/// `judged_to_m`: the smallest worst lineup angle, computed as the grade computes it. The port
+/// axis wins a tie, and stands when nothing was measured there. An aircraft that stayed between
+/// the two, or changed axis late, is graded from the nearest one: there is no third reference and
+/// no rule of its own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ApproachAxisChoice {
+    pub axis: ApproachAxis,
+    /// `smallest_worst_lineup`, or `port_by_default_nothing_measured_there`.
+    pub basis: &'static str,
+    pub reason: String,
+    pub judged_from_m: f64,
+    pub judged_to_m: f64,
+    pub sample_count: usize,
+    /// Worst lineup angle from each axis over that stretch (positive to starboard of it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst_lineup_from_port_axis_deg: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst_lineup_from_tramline_deg: Option<f64>,
+    /// How far the tramline approach is to starboard of the port axis, for the aircraft origin.
+    /// The gates, `trajectory_deviations` and `datums` of the report stay measured from the port
+    /// axis whatever the axis kept: subtract this to read them from the tramline.
+    pub tramline_starboard_of_port_axis_m: f64,
+}
+
+impl ApproachAxisChoice {
+    /// `positions`: metres astern of abeam the spot and metres to starboard of the port axis.
+    pub fn from_positions(
+        positions: impl IntoIterator<Item = (f64, f64)>,
+        tramline_starboard_of_port_axis_m: f64,
+    ) -> Self {
+        let mut sample_count = 0;
+        let mut worst: Option<(f64, f64)> = None;
+        let larger = |kept: f64, angle: f64| {
+            if angle.abs() > kept.abs() {
+                angle
+            } else {
+                kept
+            }
+        };
+        for (x, y) in positions {
+            if !(AXIS_JUDGED_TO_M..=AXIS_JUDGED_FROM_M).contains(&x) {
+                continue;
+            }
+            sample_count += 1;
+            let (from_port, from_tramline) = worst.unwrap_or((0.0, 0.0));
+            worst = Some((
+                larger(from_port, lineup_angle_deg(y, x)),
+                larger(
+                    from_tramline,
+                    lineup_angle_deg(y - tramline_starboard_of_port_axis_m, x),
+                ),
+            ));
+        }
+        let (axis, basis, reason) = match worst {
+            Some((from_port, from_tramline)) => {
+                let axis = if from_tramline.abs() < from_port.abs() {
+                    ApproachAxis::Tramline
+                } else {
+                    ApproachAxis::PortOffset
+                };
+                let kept = match axis {
+                    ApproachAxis::PortOffset => "offset to port",
+                    ApproachAxis::Tramline => "over the stern on the tramline",
+                };
+                (
+                    axis,
+                    "smallest_worst_lineup",
+                    format!(
+                        "Flown {kept}: from {AXIS_JUDGED_FROM_M:.0} to {AXIS_JUDGED_TO_M:.0} m \
+                         astern of the spot, at most {:.1}° off the port axis and {:.1}° off the \
+                         tramline.",
+                        from_port.abs(),
+                        from_tramline.abs()
+                    ),
+                )
+            }
+            None => (
+                ApproachAxis::PortOffset,
+                "port_by_default_nothing_measured_there",
+                format!(
+                    "Port axis by default: no groove sample from {AXIS_JUDGED_FROM_M:.0} to \
+                     {AXIS_JUDGED_TO_M:.0} m astern of the spot."
+                ),
+            ),
+        };
+        Self {
+            axis,
+            basis,
+            reason,
+            judged_from_m: AXIS_JUDGED_FROM_M,
+            judged_to_m: AXIS_JUDGED_TO_M,
+            sample_count,
+            worst_lineup_from_port_axis_deg: worst.map(|(from_port, _)| from_port),
+            worst_lineup_from_tramline_deg: worst.map(|(_, from_tramline)| from_tramline),
+            tramline_starboard_of_port_axis_m,
+        }
+    }
+
+    /// How far the axis kept is to starboard of the port axis.
+    pub fn starboard_of_port_axis_m(&self) -> f64 {
+        match self.axis {
+            ApproachAxis::PortOffset => 0.0,
+            ApproachAxis::Tramline => self.tramline_starboard_of_port_axis_m,
+        }
+    }
+}
 
 /// One phase as `crate::vstol_phases` found it.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
@@ -250,6 +383,12 @@ impl VstolReference {
                 + plane.landing_reference.x,
         })
     }
+
+    /// How far to starboard of the port axis an aircraft flies the tramline: straight in to the
+    /// spot, where the spot distance reads zero.
+    pub fn tramline_starboard_of_port_axis_m(&self) -> f64 {
+        -self.approach_axis_starboard_of_spot_m
+    }
 }
 
 pub struct VstolGradingInput<'a> {
@@ -335,6 +474,9 @@ pub struct VstolAssessment {
     pub reason: String,
     /// `graded`, or what kept the pass from points.
     pub cause: String,
+    /// The lateral reference of the groove. Absent without a groove entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approach_axis: Option<ApproachAxisChoice>,
     pub groove: VstolGrooveSummary,
     /// Phases graded after the groove (`hover_abeam`, `cross`, `vertical_descent`).
     pub graded_phases: Vec<&'static str>,
@@ -572,7 +714,12 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         reference.glide_slope_deg,
         GROOVE_FLOOR_FT * FT,
         phases.as_ref().and_then(PhaseInput::groove_end_time),
+        reference.tramline_starboard_of_port_axis_m(),
     );
+    let over_the_stern = groove
+        .approach_axis
+        .as_ref()
+        .is_some_and(|choice| choice.axis == ApproachAxis::Tramline);
     let entry_time = groove.entry.as_ref().map(|entry| entry.timestamp_dcs);
     let series: &[TrajectoryDeviation] = &groove.series;
     let coverage = (!series.is_empty())
@@ -594,6 +741,7 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         points_eligible: false,
         reason: String::new(),
         cause: String::new(),
+        approach_axis: groove.approach_axis.clone(),
         groove: summary,
         graded_phases: Vec::new(),
         episodes: Vec::new(),
@@ -786,8 +934,14 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         && oscillation_detail(series, GROOVE_POLICY.oscillation_min_swing_deg).is_none()
     {
         grade = PassGrade::Perfect;
-        reason = "_OK_: groove, hover, cross and landing without any deviation, on the spot."
-            .to_string();
+        // Over the stern there is no hover abeam the spot and no cross; what is flown over the
+        // deck in their place is not graded yet.
+        reason = if over_the_stern {
+            "_OK_: groove over the stern and landing without any deviation, on the spot."
+        } else {
+            "_OK_: groove, hover, cross and landing without any deviation, on the spot."
+        }
+        .to_string();
     }
     match grading {
         Grading::TouchAndGo { .. } | Grading::Bolter => {
@@ -815,6 +969,9 @@ pub(crate) fn groove_zone(distance_m: f64) -> ApproachZone {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 27.24 m to the port axis, less 3.10 m to the spot and 3.43 m to the pilot reference.
+    const TRAMLINE_M: f64 = 20.71;
 
     #[test]
     fn the_groove_has_no_ramp_zone() {
@@ -871,8 +1028,14 @@ mod tests {
         // As the AI did: straight over the ship at 800 ft, then the final at 300 ft.
         let mut samples = straight_run(0.0, 800.0 * FT, 100.0);
         samples.extend(straight_run(200.0, 300.0 * FT, 60.0));
-        let groove =
-            crate::track::replay_vstol_groove(samples, 120.0 * FT, 3.0, GROOVE_FLOOR_FT * FT, None);
+        let groove = replay_vstol_groove(
+            samples,
+            120.0 * FT,
+            3.0,
+            GROOVE_FLOOR_FT * FT,
+            None,
+            TRAMLINE_M,
+        );
         let entry = groove.entry.expect("the final has a groove entry");
         assert_eq!(entry.trigger, "case_iii_straight_in_three_quarter_nm");
         assert!(entry.timestamp_dcs > 200.0, "{}", entry.timestamp_dcs);
@@ -884,15 +1047,84 @@ mod tests {
             .all(|sample| sample.timestamp_dcs > 200.0));
 
         // The first pass alone: entered, but above 500 ft all the way.
-        let first_only = crate::track::replay_vstol_groove(
+        let first_only = replay_vstol_groove(
             straight_run(0.0, 800.0 * FT, 100.0),
             120.0 * FT,
             3.0,
             GROOVE_FLOOR_FT * FT,
             None,
+            TRAMLINE_M,
         );
         assert!(first_only.entry.is_some());
         assert!(first_only.series.is_empty());
+        // Nothing to judge the axis on: the port one stands, and says so.
+        let choice = first_only.approach_axis.expect("a groove has an axis");
+        assert_eq!(choice.axis, ApproachAxis::PortOffset);
+        assert_eq!(choice.basis, "port_by_default_nothing_measured_there");
+        assert_eq!(choice.sample_count, 0);
+        assert_eq!(choice.worst_lineup_from_port_axis_deg, None);
+    }
+
+    /// `y` at every metre from 1 389 to 3 m astern of abeam the spot.
+    fn axis_of(y: impl Fn(f64) -> f64) -> ApproachAxisChoice {
+        ApproachAxisChoice::from_positions(
+            (3..=1_389).rev().map(|x| (f64::from(x), y(f64::from(x)))),
+            TRAMLINE_M,
+        )
+    }
+
+    #[test]
+    fn the_tramline_offset_is_the_one_of_the_tarawa() {
+        let reference = VstolReference::for_pass(
+            CarrierInfo::by_type("LHA_Tarawa").unwrap(),
+            AirplaneInfo::by_type("AV8BNA").unwrap(),
+        )
+        .unwrap();
+        assert!((reference.tramline_starboard_of_port_axis_m() - TRAMLINE_M).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn the_axis_is_the_one_the_aircraft_strayed_the_least_from() {
+        let port = axis_of(|_| 0.0);
+        assert_eq!(port.axis, ApproachAxis::PortOffset);
+        assert_eq!(port.starboard_of_port_axis_m(), 0.0);
+        assert_eq!(port.worst_lineup_from_port_axis_deg, Some(0.0));
+        assert!((port.worst_lineup_from_tramline_deg.unwrap() + 7.86).abs() < 0.01);
+
+        let stern = axis_of(|_| TRAMLINE_M);
+        assert_eq!(stern.axis, ApproachAxis::Tramline);
+        assert_eq!(stern.starboard_of_port_axis_m(), TRAMLINE_M);
+        assert_eq!(stern.basis, "smallest_worst_lineup");
+        assert_eq!(stern.sample_count, 414);
+        assert_eq!(
+            stern.reason,
+            "Flown over the stern on the tramline: from 463 to 50 m astern of the spot, at most \
+             7.9° off the port axis and 0.0° off the tramline."
+        );
+
+        // Between the two, the nearest; in the exact middle, the port axis.
+        assert_eq!(axis_of(|_| 10.0).axis, ApproachAxis::PortOffset);
+        assert_eq!(axis_of(|_| 10.7).axis, ApproachAxis::Tramline);
+        let middle = ApproachAxisChoice::from_positions([(200.0, 10.0)], 20.0);
+        assert_eq!(middle.axis, ApproachAxis::PortOffset);
+        // Outside of both, the nearest as well.
+        assert_eq!(axis_of(|_| -15.0).axis, ApproachAxis::PortOffset);
+        assert_eq!(axis_of(|_| 35.0).axis, ApproachAxis::Tramline);
+    }
+
+    #[test]
+    fn the_axis_is_judged_neither_far_out_nor_during_the_cross() {
+        // On the tramline until 1/4 NM, on the port axis inside.
+        let offset_after_the_ball = axis_of(|x| if x > 463.0 { TRAMLINE_M } else { 0.0 });
+        assert_eq!(offset_after_the_ball.axis, ApproachAxis::PortOffset);
+        assert_eq!(
+            offset_after_the_ball.worst_lineup_from_port_axis_deg,
+            Some(0.0)
+        );
+        // Over the spot already 20 m astern of it, after an early cross from 45 m.
+        let early_cross = axis_of(|x| TRAMLINE_M * ((45.0 - x) / 25.0).clamp(0.0, 1.0));
+        assert_eq!(early_cross.axis, ApproachAxis::PortOffset);
+        assert_eq!(early_cross.worst_lineup_from_port_axis_deg, Some(0.0));
     }
 
     #[test]
