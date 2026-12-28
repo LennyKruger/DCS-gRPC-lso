@@ -311,8 +311,10 @@ distances précises et traditionnellement utilisées en doctrine LSO :
 > overshoot qui traverse vite l'axe ont quand même un groove. Leur mauvais lineup, leur route
 > imparfaite et leurs corrections sont conservés dès le roll-out au lieu d'être cachés par une
 > entrée tardive. Le repère ¾ NM reste une photo de trajectoire, mais ne définit plus le départ du
-> groove. Cette logique ne concerne que le Case I CATOBAR ; un straight-in Case II/III n'est pas
-> activé implicitement et l'AV-8B/Tarawa garde sa boîte historique.
+> groove. Tout cela décrit le circuit Case I. Une arrivée toute droite (Case III, de nuit ou par
+> mauvais temps) n'a pas de dernier virage : si l'avion est déjà aligné, ailes à plat, depuis plus
+> de 2 NM, le groove commence quand il passe ¾ NM. Le Harrier (AV-8B sur le Tarawa) est noté à
+> partir des deux mêmes départs.
 
 | Repère | Distance | Équivalent |
 |---|---:|---|
@@ -586,30 +588,6 @@ partielle peut donc conserver son appréciation avec la mention « sans points �
 par DCS, un bolter, un touch-and-go ou une remise de gaz restent visibles. Le grade DCS brut peut
 servir de recours clairement étiqueté, mais n'est jamais converti en note ou points du projet.
 
-### Et pour le Harrier (AV-8B sur le Tarawa) ?
-
-Le Harrier est noté de la même façon, par épisodes, depuis le 21 décembre 2026. La différence est
-que sa finale ne s'arrête pas au pont : il se met en stationnaire à côté du navire, glisse
-au-dessus du pont, puis descend à la verticale. Le programme découpe donc la fin du vol en
-morceaux et cherche les épisodes dans chacun :
-
-- **la ligne droite vers le navire** : pente et alignement, comme pour un avion à crosse, mais sans
-  l'AoA ;
-- **le stationnaire à côté du navire** : bonne hauteur (120 ft du manuel), bien en face du point
-  de posé, à la bonne distance du navire ;
-- **la translation au-dessus du pont** : bonne hauteur (50 ft au-dessus du pont), sans dériver
-  vers l'avant ou l'arrière ;
-- **la descente verticale** : bien centrée au-dessus du point de posé ;
-- **le posé** : pas trop dur, sans glisser, près du point de posé prévu (le spot 7.5).
-
-Le pire épisode décide, et les points suivent la note, comme dans le manuel officiel du Harrier
-(`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2, `WO` 1, `C` 0). Un posé très dur est un `C`. La lettre de
-spot (A, B, C ou D) reste affichée, mais ne rapporte plus de point en plus : la distance au spot
-est déjà jugée au posé. Si une étape n'a pas pu être observée correctement, la passe n'est pas
-comptée. Les réglages chiffrés de cette notation ont été posés par le projet et n'ont été essayés
-que sur des Harrier pilotés par l'IA et sur des passes simulées : ils restent à confronter à de
-vrais vols de pilotes.
-
 **Exemple fictif :** Wolf 1-1 présente un écart moyen de lineup en `IN CLOSE`, puis revient vers
 l'axe mais trop tard pour stabiliser complètement la finale. La grille donne `(OK)` (écart moyen,
 correction moyenne, tard). Cet épisode est déterminant et la raison affichée est courte :
@@ -658,7 +636,7 @@ télécharge le fichier et pose-le à côté de `lso.exe`. Pour vérifier ce qu'
 passes, utilise `lso.exe --config lso.toml grade-ab <dossier des rapports>`.
 
 > Important à savoir : cette grille de seuils reste une règle **du projet**
-> (`PROJECT-DERIVED`, version `project-derived-v7`), pas une reconstruction certifiée de la
+> (`PROJECT-DERIVED`, version `project-derived-v8`), pas une reconstruction certifiée de la
 > doctrine officielle de l'US Navy — le rapport et la documentation technique le rappellent
 > systématiquement. L'AoA est mesurée comme une distance signée à la bande OnSpeed propre à
 > l'avion. Les zones, délais, bandes d'écart, stabilisation minimale, seuils de tendance et
@@ -675,6 +653,31 @@ passes, utilise `lso.exe --config lso.toml grade-ab <dossier des rapports>`.
 > plusieurs autres seuils de ce document. Une ancienne version locale de cette règle liait aussi
 > `_OK_` à un brin précis (le brin 3) — ce lien a été délibérément écarté : rien dans les manuels ne
 > justifie qu'un brin précis mérite une meilleure note qu'un autre.
+
+### Et pour le Harrier (AV-8B sur le Tarawa) ?
+
+Le Harrier est noté de la même façon, par épisodes, depuis le 21 décembre 2026. La différence est
+que sa finale ne s'arrête pas au pont : il se met en stationnaire à côté du navire, glisse
+au-dessus du pont, puis descend à la verticale. Le programme découpe donc la fin du vol en
+morceaux et cherche les épisodes dans chacun :
+
+- **la ligne droite vers le navire** : pente et alignement, comme pour un avion à crosse, mais sans
+  l'AoA ;
+- **le stationnaire à côté du navire** : bonne hauteur (120 ft du manuel), bien en face du point
+  de posé, à la bonne distance du navire ;
+- **la translation au-dessus du pont** : bonne hauteur (50 ft au-dessus du pont), sans dériver
+  vers l'avant ou l'arrière ;
+- **la descente verticale** : bien centrée au-dessus du point de posé ;
+- **le posé** : pas trop dur, sans glisser, près du point de posé prévu (le spot 7.5).
+
+Le pire épisode décide, et les points suivent la note, comme dans le manuel officiel du Harrier
+(`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2, `WO` 1, `C` 0). Un posé très dur est un `C`. La lettre de
+spot (A, B, C ou D) reste affichée, mais ne rapporte plus de point en plus : la distance au spot
+est déjà jugée au posé. Si une étape n'a pas pu être observée correctement, la passe n'est pas
+comptée. Les réglages chiffrés de cette notation ont été posés par le projet et n'ont été essayés
+que sur des Harrier pilotés par l'IA et sur des passes simulées : ils restent à confronter à de
+vrais vols de pilotes. Le fichier `lso.toml` et la page de réglages décrits plus haut ne concernent
+que les avions à crosse : ils ne changent rien à la note du Harrier.
 
 ### Le vent et l'incidence (AoA)
 

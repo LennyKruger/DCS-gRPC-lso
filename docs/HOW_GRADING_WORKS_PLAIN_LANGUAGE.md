@@ -6,6 +6,8 @@ It was written on 13 September 2026 from two sources only: the code as it stands
 
 The angle-of-attack part of section 5 and the grading rules of section 9 were brought up to date on 20 December 2026 against the code at commit `1519ebd`: the grade of an episode is read from a table (size, correction, early or late), the F-14 and T-45C angle-of-attack bands are the ones measured in the cockpit on 14 September 2026, and the graded series stop at the physical touchdown. The other sections were not re-checked on that date, and the line numbers in the appendix still refer to commit `664fe5b`.
 
+Section 11 and the remarks about the Harrier in sections 5 and 10 were rewritten on 28 December 2026 against the code at commit `95896bd`: since `project-derived-v8` the Harrier is graded by episodes, no longer by the average of its three gates.
+
 Two words used everywhere:
 
 - **Sample.** One snapshot of the aircraft and the ship: position, altitude, heading, bank, velocity, and the time on the DCS clock. The program receives twenty of them per second.
@@ -102,7 +104,7 @@ Three fixed distances are called gates: 3/4 nautical mile (1,389 metres), 1/2 (9
 
 A gate reading is only valid if both straddling samples are valid, inbound, less than 300 milliseconds apart, below 500 feet, and (for the Harrier only) within 10 degrees of lineup.
 
-The 3/4 gate has one special rule. On a Case I pattern the aircraft usually crosses 1,389 metres while still in the final turn, so the reading there is a turn artifact. On 13 September every 3/4 reading was captured before the roll-out, with lineups of 6 to 11 degrees left. When the 3/4 gate was captured before the groove started it is ignored by the grading. On a carrier, no gate decides whether the pass can be graded: the continuous series below does (section 10). The gates are still measured and printed, with the reason when one is refused. They decide only for an old report that has no continuous series, and the Harrier still needs all three.
+The 3/4 gate has one special rule. On a Case I pattern the aircraft usually crosses 1,389 metres while still in the final turn, so the reading there is a turn artifact. On 13 September every 3/4 reading was captured before the roll-out, with lineups of 6 to 11 degrees left. When the 3/4 gate was captured before the groove started it is ignored by the grading. No gate decides whether the pass can be graded, on a carrier or on the Harrier: the continuous series does (section 10). The gates are still measured and printed, with the reason when one is refused. They decide only for an old carrier report that has no continuous series.
 
 ### The continuous trajectory
 
@@ -308,7 +310,8 @@ The report and the Discord message carry a one-sentence reason built at the same
 A grade can be computed and displayed but still award no points. The report says so with `points_eligible: false` and a `cause`. This happens when:
 
 - on a carrier, the continuous series stopped before 463 m (1/4 NM), or has a hole of more than 300 milliseconds between two samples (`insufficient_coverage`); where the groove starts does not matter;
-- on the Harrier, or for an old report without a continuous series, the required gates were not captured in valid order (`insufficient_gates`);
+- on the Harrier, the groove has the same kind of hole, or a hole in the data hides the hover, the cross or the descent, or the contact or the distance to the spot could not be measured (`insufficient_coverage` too);
+- for an old carrier report without a continuous series, the required gates were not captured in valid order (`insufficient_gates`);
 - a data gap of more than one second, or an invalid sample, fell inside the scored part of the groove (`telemetry_gap`, `invalid_telemetry`);
 - the recorder's memory limit was hit (`buffer_limit`, never seen live);
 - the pass was a deck contact with the hook down that none of the three proofs in section 7 confirmed (`unconfirmed_arrest`).
@@ -321,13 +324,33 @@ Every report also carries a **telemetry health** colour, computed over a rolling
 
 ## 11. The Harrier is different
 
-For the AV-8B on the Tarawa the recovery is vertical, so most of the above does not apply:
+For the AV-8B on the Tarawa the recovery is vertical: the aircraft flies up alongside the ship, hovers abeam its landing spot, slides across the deck, then comes straight down. It is graded with the same method as section 9 (episodes, sizes, corrections, the same table, the worst one decides), but over more than the groove.
 
-- there is no hook, no wire, no arrest proof; the outcome is set by the DCS landing event, and a contact followed by departure is labelled a wave-off rather than a touch-and-go;
-- the groove starts when the aircraft enters a box (inside 3/4 nautical mile, below 300 feet, within 10 degrees of lineup) with no roll-out logic;
-- the ideal path is 3.0 degrees toward a point 120 feet above the water abeam spot 7.5, not a deck touchdown point;
-- the approach grade is the average of the three gate scores (each gate is scored `OK`, `(OK)`, `--` or Cut on the same thresholds), with no episodes and no AOA;
-- a landed pass gets a spot-accuracy bonus from the distance between the pilot's ground reference and the calibrated spot: under 1 metre `A` (+1.0), under 3 `B` (+0.75), under 5 `C` (+0.5), otherwise `D` (+0); the sum is capped at 5 and mapped back to the same labels.
+What stays the same: the groove starts at the roll-out, or at 3/4 nautical mile on a straight-in; glideslope and lineup use the same sizes; `C`, `_OK_` and the other labels keep their meaning.
+
+What is different:
+
+- **No hook, no wire, no arrest proof.** The landing itself is the outcome. It comes from the DCS landing event or, when DCS sends none, from the aircraft resting on the deck for two seconds. A contact followed by a departure is labelled a wave-off and only its groove is graded, `OK` at best.
+- **Another ideal path.** It is 3.0 degrees toward a point 120 feet above the water abeam spot 7.5, not a deck touchdown point. Flying level at 300 feet or more until that slope comes down to the aircraft is not a deviation.
+- **No AOA, and no ramp zone.** The groove ends abeam the spot, or when the hover starts.
+- **The hover, the cross and the descent are graded too**, in metres:
+
+| Part | What is watched | Small | Medium | Large |
+|---|---|---|---|---|
+| Hover | height against 120 ft above the water | 3 m | 6 m | 12 m |
+| Hover | ahead of or behind the spot | 5 m | 10 m | 20 m |
+| Hover | too close to or too far from the ship | 5 m | 10 m | 15 m |
+| Cross | height against 50 ft above the deck | 3 m | 6 m | 12 m |
+| Cross | ahead of or behind the spot | 5 m | 10 m | 20 m |
+| Descent | drift away from the touchdown point | 2 m | 4 m | 8 m |
+
+- **The touchdown is read once, on three values.** Small reads `OK`, medium `(OK)`, large `--`: sink rate (2, 3, 4 m/s), sideways or forward drift (0.5, 1, 2 m/s) and distance from spot 7.5 (1, 3, 5 m). Touching down at 5 m/s or more is a `C`.
+- **`_OK_` has no groove time**, but the landing must be within 1 metre of the spot, soft and without drift.
+- **A part the program did not recognise is not graded.** For example, a hover too restless to be called a hover costs nothing by itself.
+
+Points follow the label, on the same scale as a carrier trap: 5 for `_OK_`, 4 for `OK`, 3 for `(OK)`, 2 for `--`, 1 for an ordered wave-off, 0 for `C`. The spot letter (`A` under 1 metre, `B` under 3, `C` under 5, otherwise `D`) is still printed but no longer adds points.
+
+All these values were chosen by the project. So far they have only been tried on simulated passes and on AI Harriers, never on a human pilot.
 
 ---
 
@@ -377,6 +400,7 @@ The grades and the severity arithmetic in this section are the ones the program 
 | Grade from episodes, perfect pass, touch-and-go cap | `src/grading.rs:1307-1330`, `src/grading.rs:1217-1235`, `src/grading.rs:603-657` |
 | Points per label | `src/grading.rs:328-338` |
 | Points withheld, causes, availability | `src/track.rs:3128-3189`, `src/tasks/record_recovery.rs:1440-1492` |
-| Harrier gate average and spot bonus | `src/grading.rs:345-411`, `src/grading.rs:575-598` |
+| Harrier grade by episodes (commit `95896bd`) | `src/vstol_grading.rs`, `replay_vstol_groove` in `src/track.rs` |
+| Hover, cross, descent and contact of the Harrier (commit `95896bd`) | `src/vstol_phases.rs` |
 | Telemetry health colours | `src/track.rs:2065-2088` |
 | Ten-second post-touchdown cutoff | `src/tasks/record_recovery.rs:2194` |
