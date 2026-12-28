@@ -110,6 +110,10 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- Approach PNG: the reason of the grade is written under the gates, CATOBAR and V/STOL
+  (`shown_reason`, `src/draw.rs`). Why: it was only on Discord (and in the JSON for V/STOL), and on a
+  V/STOL pass decided by the landing nothing on the image told the pilot what cost the grade. It is
+  left out when the DCS mark or missing evidence replaced the grade it explains.
 - V/STOL grading by episodes, computed beside the production grade and written in the JSON
   report as information only (`vstol_assessment`, policy `vstol-episodes-v1`;
   `src/vstol_grading.rs`, `replay_vstol_groove` in `src/track.rs`). The groove, from a Case I
@@ -250,7 +254,7 @@ since the `0.2.0` tag are listed under Unreleased.
 
 - Approach PNG, V/STOL phases panel: a long touchdown line ran past the right edge and was cut
   (seen on the first live `project-derived-v8` run with AI AV-8Bs). The four lines now share the
-  largest size at which the longest one fits (`theme::fitting_size`, `src/draw/theme.rs`).
+  largest size at which the longest one fits (`src/draw.rs`).
 - A gate refused for its lineup, altitude or an invalid sample ended up labelled
   `stale_gate_bracket`: the bracket search is retried on later samples against the same outside
   samples, so it only widens and every retry past 300 ms read as stale. A stale retry no longer

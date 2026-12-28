@@ -62,6 +62,11 @@ const CANVAS_WIDTH: u32 = WIDTH + 2 * PAGE_PAD;
 const HEADER_HEIGHT: u32 = 244;
 /// Optional row of notes under the gates (partial trace, V/STOL spot).
 const NOTES_HEIGHT: u32 = 42;
+/// Reason of the grade, under the notes: a small label, then the wrapped sentence.
+const REASON_TEXT_SIZE: f64 = 21.0;
+const REASON_LABEL_HEIGHT: u32 = 24;
+const REASON_LINE_HEIGHT: u32 = 27;
+const REASON_BOTTOM_GAP: u32 = 12;
 /// AoA legend under the panels, then the bottom padding.
 const FOOTER_HEIGHT: u32 = 58;
 const PANEL_CHAMFER: i32 = 14;
@@ -449,7 +454,11 @@ pub fn draw_chart(
         .as_ref()
         .filter(|_| track.carrier_info.is_vstol());
     let notes = header_notes(track);
-    let plots_top = HEADER_HEIGHT + if notes.is_empty() { 0 } else { NOTES_HEIGHT };
+    let reason_top = HEADER_HEIGHT + if notes.is_empty() { 0 } else { NOTES_HEIGHT };
+    let reason = shown_reason(track).map_or_else(Vec::new, |reason| {
+        wrapped_lines(theme::BODY, reason, WIDTH as i32, REASON_TEXT_SIZE)
+    });
+    let plots_top = reason_top + reason_height(&reason);
     let phases_top = plots_top + root_height + PANEL_GAP;
     let plots_bottom = match phases {
         Some(_) => phases_top + VSTOL_PHASES_PANEL_HEIGHT,
@@ -485,6 +494,7 @@ pub fn draw_chart(
             )?;
         }
         draw_header(&root, track, recovery_label, &notes)?;
+        draw_reason(&root, &reason, (left, reason_top as i32))?;
         let (side, top) = approach_views(&root, plots_top, layout);
         draw_side_view(track, side)?;
         draw_top_view(track, top)?;
@@ -753,6 +763,55 @@ fn header_notes(track: &TrackResult) -> Vec<(String, RGBColor)> {
         }
     }
     notes
+}
+
+/// Why the pass got its grade, the sentence of the Discord embed. Nothing when another grade was
+/// put in its place afterwards (`NC` for lack of evidence, `WO`/`OWO` named by the DCS mark): the
+/// reason explains `approach_grade` and would contradict the badge.
+fn shown_reason(track: &TrackResult) -> Option<&str> {
+    let reason = track.grade_reason.trim();
+    (track.pass_grade == track.approach_grade && !reason.is_empty()).then_some(reason)
+}
+
+fn reason_height(lines: &[String]) -> u32 {
+    if lines.is_empty() {
+        return 0;
+    }
+    REASON_LABEL_HEIGHT + REASON_LINE_HEIGHT * lines.len() as u32 + REASON_BOTTOM_GAP
+}
+
+fn draw_reason(root: &Area, lines: &[String], (x, top): (i32, i32)) -> Result<(), DrawError> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    theme::label(root, "WHY THIS GRADE", 11.0, MINT, (x, top + 2))?;
+    for (index, line) in lines.iter().enumerate() {
+        let cap_top = top + REASON_LABEL_HEIGHT as i32 + REASON_LINE_HEIGHT as i32 * index as i32;
+        theme::text(
+            root,
+            theme::BODY,
+            REASON_TEXT_SIZE,
+            TEXT_MAIN,
+            line,
+            (x, cap_top),
+        )?;
+    }
+    Ok(())
+}
+
+/// `content` cut between words into lines of at most `room` pixels.
+fn wrapped_lines(face: theme::Face, content: &str, room: i32, size: f64) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in content.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if theme::text_width(face, size, &format!("{line} {word}")) <= room => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines
 }
 
 /// The gate reading and its tone: cyan when measured, mint when covered by the continuous
@@ -1370,12 +1429,11 @@ fn draw_vstol_phases(
         (margin + title_width + 14, 18),
     )?;
     let lines = phases.display_lines();
-    let size = theme::fitting_size(
-        theme::BODY,
-        21.0,
-        &lines,
-        WIDTH as i32 - 2 * VSTOL_PHASES_MARGIN_PX as i32,
-    );
+    // One size for the four lines, set by the longest.
+    let room = WIDTH as i32 - 2 * margin;
+    let size = lines.iter().fold(21.0, |size, line| {
+        fitting_size(theme::BODY, line, room, size)
+    });
     for (index, line) in lines.iter().enumerate() {
         theme::text(
             &area,
@@ -1695,10 +1753,42 @@ impl ValueFormatter<f64> for CustomRange {
 #[cfg(test)]
 mod layout_tests {
     use super::{
-        aoa_color, chart_layout, pattern_branch_diagnostic, select_catobar_display_runs,
-        select_catobar_final_datums, select_pattern_branches, select_vstol_final_datums, Datum,
-        PatternDatum, PANEL_GAP, THEME_AOA_SLOW, THEME_AOA_UNKNOWN,
+        aoa_color, chart_layout, fitting_size, pattern_branch_diagnostic,
+        select_catobar_display_runs, select_catobar_final_datums, select_pattern_branches,
+        select_vstol_final_datums, theme, wrapped_lines, Datum, PatternDatum, PANEL_GAP,
+        THEME_AOA_SLOW, THEME_AOA_UNKNOWN,
     };
+
+    #[test]
+    fn a_long_phase_line_shrinks_to_the_panel() {
+        // Cut at the image edge in the capture of 28 December 2026.
+        let line = "Touchdown: sink 1.6 m/s, drift 0.0 m/s forward and 0.0 m/s starboard, nose \
+                    +0\u{00B0} from the ship's heading; read on the deck, no DCS touchdown event";
+        assert!(theme::text_width(theme::BODY, 21.0, line) > 964);
+        let size = fitting_size(theme::BODY, line, 964, 21.0);
+        assert!((15.0..21.0).contains(&size), "{size}");
+        assert!(theme::text_width(theme::BODY, size, line) <= 964);
+    }
+
+    #[test]
+    fn a_long_reason_is_wrapped_between_words_without_losing_any() {
+        let reason = "Grading unavailable: the recorded approach stopped 512 m from the touchdown \
+                      point, before 1/4 NM. A positioning/detection limitation, not a pilot failure.";
+        let lines = wrapped_lines(theme::BODY, reason, 1_000, 21.0);
+        assert!(lines.len() > 1);
+        assert_eq!(lines.join(" "), reason);
+        for line in &lines {
+            assert!(
+                theme::text_width(theme::BODY, 21.0, line) <= 1_000,
+                "{line}"
+            );
+        }
+        assert_eq!(
+            wrapped_lines(theme::BODY, "OK: short.", 1_000, 21.0),
+            ["OK: short."]
+        );
+        assert!(wrapped_lines(theme::BODY, "", 1_000, 21.0).is_empty());
+    }
 
     #[test]
     fn unknown_aoa_is_painted_neutral_not_slow() {

@@ -301,7 +301,7 @@ In the report each episode also carries a number, `effective_severity`: 1.0 for 
 
 ### What the pilot is told
 
-The report and the Discord message carry a one-sentence reason built at the same time as the grade, for example: "--: AoA lent en RAMP, sans retour stable vers la cible après le pic." It names the axis, the maximum severity, the zone of the peak and the correction quality of the deciding episode. When DCS sent a landing quality mark, its text is shown as "LSO Notation" with an English translation of the shorthand; when it did not (every touch-and-go, and traps with no AI LSO), a plain-language list of the program's own measured deviations is shown instead, labelled as measured by the program and not a DCS comment.
+The approach chart and the Discord message carry a one-sentence reason built at the same time as the grade, for example: "--: AoA lent en RAMP, sans retour stable vers la cible après le pic." It names the axis, the maximum severity, the zone of the peak and the correction quality of the deciding episode. When DCS sent a landing quality mark, its text is shown as "LSO Notation" with an English translation of the shorthand; when it did not (every touch-and-go, and traps with no AI LSO), a plain-language list of the program's own measured deviations is shown instead, labelled as measured by the program and not a DCS comment.
 
 ---
 
@@ -359,7 +359,7 @@ All these values were chosen by the project. So far they have only been tried on
 | Where | What it shows |
 |---|---|
 | JSON report | Everything: every sample, every gate, the full trajectory, every episode with its numbers, the wire crossings, the hook timeline, the arrest proofs, the telemetry statistics, the version of the program and server that produced it. |
-| Approach chart (`.png`) | Side view and top view of the groove, coloured by AOA (red fast, green on speed, yellow slow), the grade, the outcome line, the three gate readings including the 3/4 one even when the grading ignored it. |
+| Approach chart (`.png`) | Side view and top view of the groove, coloured by AOA (red fast, green on speed, yellow slow), the grade and the sentence that explains it, the outcome line, the three gate readings including the 3/4 one even when the grading ignored it. |
 | Pattern chart (`-pattern.png`) | The whole circuit from above, with earlier circuits faded. |
 | Discord | Grade, outcome, "Why This Grade", the DCS notation and its translation or the program's own measured notes, wind, groove time. |
 | Database `lso.db` | One row per pass for the dashboard: grade, points, wire (DCS if present, else the estimate), the DCS text, arrest evidence, hook state, telemetry health, and the reason codes. |

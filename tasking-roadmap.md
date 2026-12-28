@@ -81,6 +81,13 @@ n'est tracée. Le défaut historique du cas `g8` est donc clos pour CATOBAR/F-14
 Restent à revalider : pattern compacté jusqu'à sa limite, V/STOL, overhead et waveoff sans LQM. La
 suppression complète des faux départs sans preuve reste le chantier P0 distinct ci-dessus.
 
+### Raison contradictoire sur Discord pour une remise de gaz nommée par DCS (CATOBAR)
+
+Constaté en lisant le code, non corrigé : quand le message de DCS transforme `WO?` en `WO` ou `OWO`,
+`grade_reason` garde la phrase de `WO?` (« can't tell from the data who or what caused it »), et
+« Why This Grade » l'affiche à côté de la note `WO`. Le PNG ne montre pas la raison dans ce cas.
+Le V/STOL a sa propre phrase et n'est pas touché.
+
 ### Relire sur Discord les PNG au style du site
 
 Le style Ouija Board (en-tête, badge de note, halo du symbole de note, polices intégrées) n'a été vu que
@@ -398,8 +405,8 @@ translation, régularité, taux de descente, dérive au toucher, distance au spo
    2026 (JSON, SQLite et PNG concordants, toutes les passes `--` pour un posé loin du spot) ;
    jamais sur un vol humain, ni vue sur un vrai Discord. Reste, avec les vols de l'étape 2 :
    vérifier la note et les points sur Discord, et la cause `insufficient_coverage` en direct sur
-   les quatre surfaces ; décider si la raison de la note doit aussi figurer sur le PNG et en SQLite
-   (pour ces quatre passes, les notes affichées ne citent que le groove, alors que la distance au
+   les quatre surfaces ; décider si la raison de la note, écrite sur Discord et sur le PNG, doit aussi aller en
+   SQLite (pour ces quatre passes, `lso_notes` ne cite que le groove, alors que la distance au
    spot décide) ; régler les seuils en comparant
    `vstol_assessment` et `vstol_gate_grade` (tailles des phases en mètres, lectures du toucher,
    Cut à 5 m/s, délais des phases, critères de `vstol_phases`) ; section V/STOL de `lso.toml` et

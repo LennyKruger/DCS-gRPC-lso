@@ -76,7 +76,7 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 Branche `dev`, 28 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **529 réussis, 0 échec, 1 ignoré** (526 tests du
+- `cargo test --locked --no-fail-fast` : **530 réussis, 0 échec, 1 ignoré** (527 tests du
   binaire + 3 tests de provenance) ;
 - `generate_chart_images` (`src/tests.rs`, cinq ACMI CATOBAR de `tests/recordings`) et
   `generate_vstol_chart_images` (`src/vstol_simulation.rs`, passe V/STOL de référence) écrivent
@@ -177,8 +177,7 @@ Branche `dev`, 28 décembre 2026 :
   vers 1,1-1,2 NM et couvert ; seule la descente verticale est notée, stationnaire et translation
   restant absents loin du spot 7.5. Note, points, éligibilité et cause concordent entre le JSON et
   SQLite, note et points avec le PNG relu de la première passe. Discord n'a pas été exercé (aucun
-  webhook). La raison de la note n'est écrite que dans `vstol_assessment.reason` et sur Discord,
-  ni sur le PNG ni en SQLite ;
+  webhook) ;
 - position brute du porte-avions (`datums[].raw_carrier_position`, 218 rapports locaux) : elle
   avance sans palier entre deux échantillons. La position lissée (`filtered_carrier_position`)
   retarde de 1,5 à 3,6 m en source bufferisée et de 5 à 20 m en unary (médianes par rapport).
@@ -422,7 +421,9 @@ Frontières implémentées (fichiers vérifiés présents) :
   ([src/draw/theme.rs](src/draw/theme.rs)) : page marine à grille, panneaux à coins coupés et
   crochets, en-tête (pilote, avion et cas, issue `pilot_facing_outcome`, badge de note dans la
   couleur du greenie board, points, mention d'évaluation partielle), une carte par porte, notes
-  (trace en fragments, spot V/STOL), légende AoA. Chaque PNG est rendu dans un tampon mémoire ;
+  (trace en fragments, spot V/STOL), « WHY THIS GRADE » avec `grade_reason` coupé entre les mots sur
+  autant de lignes qu'il faut (`shown_reason`, CATOBAR et V/STOL ; absent quand `pass_grade` diffère
+  d'`approach_grade`, la raison expliquant cette dernière), légende AoA. Chaque PNG est rendu dans un tampon mémoire ;
   seul le symbole de note reçoit un halo (dessiné sur noir, trois flous en boîte de rayon 5,
   ajouté avec un gain de 1,35). Les trajectoires n'en ont pas, à la demande de l'utilisateur :
   il gênait la lecture des écarts. Image d'approche de 1 048 px de large, graphiques toujours à 1 000 px (calibration
@@ -1077,7 +1078,7 @@ SQLite ; la notation V/STOL par épisodes les note.
   `before_contact` (taux, dérives, cap relatif) et mention d'un toucher lu sans événement DCS ;
   phase absente : « not identified » et sa raison. Sur le PNG, les quatre lignes partagent la plus
   grande taille de texte, 21 px au plus, à laquelle la plus longue tient dans le panneau
-  (`theme::fitting_size`). Le panneau trace vu de dessus, en mètres et à
+  (`fitting_size`, `src/draw.rs`). Le panneau trace vu de dessus, en mètres et à
   la même échelle sur les deux axes, la série depuis le premier échantillon à 60 m au plus
   au-dessus du pont et 10 m/s au plus par rapport au navire (sans vitesse mesurée : le dernier
   tronçon à 250 m au plus du spot) jusqu'au toucher, coloré par phase, coupé aux trous de capture

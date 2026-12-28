@@ -1374,6 +1374,16 @@ fn generate_vstol_chart_images() {
     let result = fly(CaseOnePass::textbook()).result;
     crate::draw::draw_chart(&out, "vstol_textbook", &result, None).unwrap();
     crate::draw::draw_pattern_chart(&out, "vstol_textbook", &result).unwrap();
+    // The longest phase line (no DCS touchdown event) and a reason the groove does not explain.
+    let far = fly(CaseOnePass {
+        touchdown_past_spot_m: 8.0,
+        touchdown_event: false,
+        on_deck_s: 15.0,
+        ..CaseOnePass::textbook()
+    })
+    .result;
+    assert_eq!(far.pass_grade, far.approach_grade);
+    crate::draw::draw_chart(&out, "vstol_far_from_the_spot", &far, None).unwrap();
 }
 
 fn assessment(flown: &Flown) -> &crate::vstol_grading::VstolAssessment {
