@@ -74,9 +74,9 @@ privée, ou déplacer silencieusement le métier dans Lua.
 
 ## État exécutable vérifié
 
-Branche `dev`, 21 décembre 2026 :
+Branche `dev`, 28 décembre 2026 :
 
-- `cargo test --locked --no-fail-fast` : **528 réussis, 0 échec, 1 ignoré** (525 tests du
+- `cargo test --locked --no-fail-fast` : **529 réussis, 0 échec, 1 ignoré** (526 tests du
   binaire + 3 tests de provenance) ;
 - `generate_chart_images` (`src/tests.rs`, cinq ACMI CATOBAR de `tests/recordings`) et
   `generate_vstol_chart_images` (`src/vstol_simulation.rs`, passe V/STOL de référence) écrivent
@@ -169,6 +169,16 @@ Branche `dev`, 21 décembre 2026 :
   sur le pont ; deux par événement, 2,8 et 5,3 s avant lui) ; B4 est resté en attente à 914 m sans
   approcher, B5 était encore en stationnaire à 33 m au-dessus du pont, suivi, à la fin de la
   mission, sans rapport. `grade-ab .ignore` reste identique (il relit les JSON). Comportement de l'IA DCS : aucun pilote humain n'a exercé ces règles ;
+- capture IA du 28 décembre 2026 (`.ignore/vstol-ia/captures/20261228-204744`, même mission,
+  serveur, DLL et Lua, binaire propre du commit `95896bd`), première exécution en direct de
+  `project-derived-v8`, arrêtée après quatre posés (navire A trois fois, navire B une fois) :
+  trois touchers lus par le repli, un par événement DCS. Les quatre passes sont `Recovered`, `--`,
+  2,0 points, spot D à 141-151 m, raison « posé loin du spot » ; groove reconnu par son roll-out
+  vers 1,1-1,2 NM et couvert ; seule la descente verticale est notée, stationnaire et translation
+  restant absents loin du spot 7.5. Note, points, éligibilité et cause concordent entre le JSON et
+  SQLite, note et points avec le PNG relu de la première passe. Discord n'a pas été exercé (aucun
+  webhook). La raison de la note n'est écrite que dans `vstol_assessment.reason` et sur Discord,
+  ni sur le PNG ni en SQLite ;
 - position brute du porte-avions (`datums[].raw_carrier_position`, 218 rapports locaux) : elle
   avance sans palier entre deux échantillons. La position lissée (`filtered_carrier_position`)
   retarde de 1,5 à 3,6 m en source bufferisée et de 5 à 20 m en unary (médianes par rapport).
@@ -1065,7 +1075,9 @@ SQLite ; la notation V/STOL par épisodes les note.
   plage, débattements ; translation : durée, hauteur contre 50 ft et plage, dérive ; descente :
   durée, hauteur de départ, taux de descente moyen et maximal, dérives ; toucher : lecture
   `before_contact` (taux, dérives, cap relatif) et mention d'un toucher lu sans événement DCS ;
-  phase absente : « not identified » et sa raison. Le panneau trace vu de dessus, en mètres et à
+  phase absente : « not identified » et sa raison. Sur le PNG, les quatre lignes partagent la plus
+  grande taille de texte, 21 px au plus, à laquelle la plus longue tient dans le panneau
+  (`theme::fitting_size`). Le panneau trace vu de dessus, en mètres et à
   la même échelle sur les deux axes, la série depuis le premier échantillon à 60 m au plus
   au-dessus du pont et 10 m/s au plus par rapport au navire (sans vitesse mesurée : le dernier
   tronçon à 250 m au plus du spot) jusqu'au toucher, coloré par phase, coupé aux trous de capture

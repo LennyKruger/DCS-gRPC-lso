@@ -1369,11 +1369,18 @@ fn draw_vstol_phases(
         "measured",
         (margin + title_width + 14, 18),
     )?;
-    for (index, line) in phases.display_lines().iter().enumerate() {
+    let lines = phases.display_lines();
+    let size = theme::fitting_size(
+        theme::BODY,
+        21.0,
+        &lines,
+        WIDTH as i32 - 2 * VSTOL_PHASES_MARGIN_PX as i32,
+    );
+    for (index, line) in lines.iter().enumerate() {
         theme::text(
             &area,
             theme::BODY,
-            21.0,
+            size,
             TEXT_SOFT,
             line,
             (margin, 46 + 27 * index as i32),

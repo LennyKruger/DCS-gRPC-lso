@@ -394,9 +394,13 @@ translation, régularité, taux de descente, dérive au toucher, distance au spo
    21 décembre 2026), avant tout vol humain.** Note, points et raison viennent de
    `vstol_assessment` ; l'ancienne note des portes reste dans `vstol_gate_grade` (voir AGENTS.md,
    « Notation V/STOL par épisodes »). Exercée sur la simulation et, recalculée, sur les 41
-   rapports IA écrits en v7 ; jamais en direct par un binaire v8, ni sur un vol humain, ni vue sur
-   un vrai Discord. Reste, avec les vols de l'étape 2 : vérifier en direct la note, les points et
-   la cause `insufficient_coverage` sur les quatre surfaces ; régler les seuils en comparant
+   rapports IA écrits en v7 ; en direct par un binaire v8 sur quatre posés de l'IA le 28 décembre
+   2026 (JSON, SQLite et PNG concordants, toutes les passes `--` pour un posé loin du spot) ;
+   jamais sur un vol humain, ni vue sur un vrai Discord. Reste, avec les vols de l'étape 2 :
+   vérifier la note et les points sur Discord, et la cause `insufficient_coverage` en direct sur
+   les quatre surfaces ; décider si la raison de la note doit aussi figurer sur le PNG et en SQLite
+   (pour ces quatre passes, les notes affichées ne citent que le groove, alors que la distance au
+   spot décide) ; régler les seuils en comparant
    `vstol_assessment` et `vstol_gate_grade` (tailles des phases en mètres, lectures du toucher,
    Cut à 5 m/s, délais des phases, critères de `vstol_phases`) ; section V/STOL de `lso.toml` et
    de la page de réglages ; notice pilote V/STOL. La correction de la référence de toucher et la

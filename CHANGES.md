@@ -248,6 +248,9 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Fixed
 
+- Approach PNG, V/STOL phases panel: a long touchdown line ran past the right edge and was cut
+  (seen on the first live `project-derived-v8` run with AI AV-8Bs). The four lines now share the
+  largest size at which the longest one fits (`theme::fitting_size`, `src/draw/theme.rs`).
 - A gate refused for its lineup, altitude or an invalid sample ended up labelled
   `stale_gate_bracket`: the bracket search is retried on later samples against the same outside
   samples, so it only widens and every retry past 300 ms read as stale. A stale retry no longer

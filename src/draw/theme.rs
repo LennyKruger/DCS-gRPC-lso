@@ -211,6 +211,22 @@ pub(super) fn text_width(face: Face, size: f64, content: &str) -> i32 {
     layout(face, size, content, (0.0, 0.0), |_, _, _| {}).round() as i32
 }
 
+/// Largest size, at most `size`, at which every line is at most `max_width` pixels wide: one size
+/// for all of them, so that a block of lines keeps the same letters.
+pub(super) fn fitting_size(face: Face, size: f64, lines: &[String], max_width: i32) -> f64 {
+    const STEP: f64 = 0.5;
+    const SMALLEST: f64 = 12.0;
+    let mut fitting = size;
+    while fitting > SMALLEST
+        && lines
+            .iter()
+            .any(|line| text_width(face, fitting, line) > max_width)
+    {
+        fitting -= STEP;
+    }
+    fitting
+}
+
 /// Letter-spaced capitals, the website's small Orbitron labels (`letter-spacing`).
 pub(super) fn label(
     area: &Area,
@@ -407,4 +423,26 @@ pub(super) fn save_png(
         image::ImageFormat::Png,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_of_lines_shrinks_until_its_longest_line_fits() {
+        let short = "Cross: not identified".to_string();
+        // The longest touchdown line, cut at the image edge in the capture of 28 December 2026.
+        let long = "Touchdown: sink 1.6 m/s, drift 0.0 m/s forward and 0.0 m/s starboard, nose \
+                    +0\u{00B0} from the ship's heading; read on the deck, no DCS touchdown event"
+            .to_string();
+        assert_eq!(
+            fitting_size(BODY, 21.0, std::slice::from_ref(&short), 968),
+            21.0
+        );
+        assert!(text_width(BODY, 21.0, &long) > 968);
+        let size = fitting_size(BODY, 21.0, &[short, long.clone()], 968);
+        assert!((15.0..21.0).contains(&size), "{size}");
+        assert!(text_width(BODY, size, &long) <= 968);
+    }
 }
