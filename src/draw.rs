@@ -765,12 +765,14 @@ fn header_notes(track: &TrackResult) -> Vec<(String, RGBColor)> {
     notes
 }
 
-/// Why the pass got its grade, the sentence of the Discord embed. Nothing when another grade was
-/// put in its place afterwards (`NC` for lack of evidence, `WO`/`OWO` named by the DCS mark): the
-/// reason explains `approach_grade` and would contradict the badge.
+/// Why the pass got its grade, the sentence of the Discord embed. Nothing when missing evidence
+/// replaced the grade by `NC` afterwards: the reason would explain a grade the badge does not show.
 fn shown_reason(track: &TrackResult) -> Option<&str> {
+    use crate::grading::PassGrade;
+    let replaced =
+        track.pass_grade == PassGrade::Incomplete && track.approach_grade != PassGrade::Incomplete;
     let reason = track.grade_reason.trim();
-    (track.pass_grade == track.approach_grade && !reason.is_empty()).then_some(reason)
+    (!replaced && !reason.is_empty()).then_some(reason)
 }
 
 fn reason_height(lines: &[String]) -> u32 {

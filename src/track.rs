@@ -2049,7 +2049,8 @@ pub struct TrackResult {
     pub pass_grade: PassGrade,
     /// Final numeric score: the points of `pass_grade`, or `None` when none are awarded.
     pub grade_points: Option<f64>,
-    /// Short, plain-language explanation of the specific rule that produced `approach_grade`
+    /// Short, plain-language explanation of the specific rule that produced `approach_grade`,
+    /// or of the waveoff initiator when the DCS mark named one
     /// (see `grading::grade_from_gates_with_reason`/`compute_pass_grade_with_reason`) -- built
     /// alongside the grade itself, not reconstructed afterward, so it can never disagree with
     /// it. Used for the Discord "Why This Grade" field alongside the telemetry-availability
@@ -3601,7 +3602,7 @@ impl Track {
         });
         // CATOBAR keeps the native wire/groove grading path. AOA is visual information only in
         // V/STOL and is not part of its grade.
-        let (approach_grade, approach_points, grade_reason, grading_episodes) =
+        let (approach_grade, approach_points, mut grade_reason, grading_episodes) =
             if self.carrier_info.is_vstol() {
                 match &vstol_assessment {
                     Some(assessment) => {
@@ -3649,13 +3650,16 @@ impl Track {
         let (mut pass_grade, mut grade_points) = (approach_grade, approach_points);
         // A neutral `WO?` takes the initiator the DCS mark names (`WO` ordered by the LSO,
         // `OWO` by the pilot); with no mark, or on any other grade, nothing changes. The points
-        // follow the grade only when the mark changed it (the V/STOL assessment has already
+        // and the reason follow the grade only when the mark changed it (the V/STOL assessment has already
         // named the initiator itself).
         let grade_before_waveoff_mark = pass_grade;
         pass_grade =
             crate::grading::apply_dcs_waveoff_initiator(pass_grade, self.dcs_grading.as_deref());
         if pass_grade != grade_before_waveoff_mark {
             grade_points = pass_grade.points();
+            if let Some(reason) = crate::grading::dcs_waveoff_reason(pass_grade) {
+                grade_reason = reason.to_string();
+            }
         }
 
         // CATOBAR asks the continuous trajectory to have covered the final
@@ -10050,6 +10054,8 @@ mod tests {
         assert_eq!(own.grading, Grading::WaveoffUnknown);
         assert_eq!(own.pass_grade, PassGrade::OwnWaveoff);
         assert_eq!(own.grade_points, None);
+        // The reason names the initiator too, instead of saying that nobody can tell.
+        assert_eq!(own.grade_reason, "OWO: own waveoff named by the DCS LSO.");
 
         let mut lso = with_groove();
         assert!(lso.set_dcs_grading(
@@ -10059,6 +10065,7 @@ mod tests {
         assert_eq!(lso.grading, Grading::WaveoffUnknown);
         assert_eq!(lso.pass_grade, PassGrade::Waveoff);
         assert_eq!(lso.grade_points, Some(1.0));
+        assert_eq!(lso.grade_reason, "WO: waveoff ordered by the DCS LSO.");
     }
 
     #[test]

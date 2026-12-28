@@ -632,15 +632,12 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         }
         Grading::WaveoffUnknown => {
             let grade = apply_dcs_waveoff_initiator(PassGrade::WaveoffUnknown, dcs_grading);
-            let (reason, cause) = match grade {
-                PassGrade::Waveoff => ("WO: waveoff ordered by the DCS LSO.", "dcs_lso_waveoff"),
-                PassGrade::OwnWaveoff => {
-                    ("OWO: own waveoff named by the DCS LSO.", "dcs_own_waveoff")
-                }
-                _ => (
-                    "WO?: waveoff or go-around, initiator unknown.",
-                    "go_around_initiator_unknown",
-                ),
+            let reason = crate::grading::dcs_waveoff_reason(grade)
+                .unwrap_or("WO?: waveoff or go-around, initiator unknown.");
+            let cause = match grade {
+                PassGrade::Waveoff => "dcs_lso_waveoff",
+                PassGrade::OwnWaveoff => "dcs_own_waveoff",
+                _ => "go_around_initiator_unknown",
             };
             // As in CATOBAR: the cause names the waveoff when nothing else kept it from points.
             let problem =

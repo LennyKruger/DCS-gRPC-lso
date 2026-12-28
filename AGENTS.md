@@ -422,8 +422,8 @@ Frontières implémentées (fichiers vérifiés présents) :
   crochets, en-tête (pilote, avion et cas, issue `pilot_facing_outcome`, badge de note dans la
   couleur du greenie board, points, mention d'évaluation partielle), une carte par porte, notes
   (trace en fragments, spot V/STOL), « WHY THIS GRADE » avec `grade_reason` coupé entre les mots sur
-  autant de lignes qu'il faut (`shown_reason`, CATOBAR et V/STOL ; absent quand `pass_grade` diffère
-  d'`approach_grade`, la raison expliquant cette dernière), légende AoA. Chaque PNG est rendu dans un tampon mémoire ;
+  autant de lignes qu'il faut (`shown_reason`, CATOBAR et V/STOL ; absent quand `NC` a remplacé la note
+  mesurée, que la raison explique encore), légende AoA. Chaque PNG est rendu dans un tampon mémoire ;
   seul le symbole de note reçoit un halo (dessiné sur noir, trois flous en boîte de rayon 5,
   ajouté avec un gain de 1,35). Les trajectoires n'en ont pas, à la demande de l'utilisateur :
   il gênait la lecture des écarts. Image d'approche de 1 048 px de large, graphiques toujours à 1 000 px (calibration
@@ -633,7 +633,8 @@ l'état du code (voir "Règles de vérité" plus haut).
 - Remises de gaz : l'issue et la note sont deux niveaux distincts. L'issue reste
   `Grading::WaveoffUnknown` dans tous les cas ; seule la note (`PassGrade`) nomme l'initiateur, et
   uniquement d'après l'étiquette de note du LQM DCS (`dcs_waveoff_initiator`,
-  `apply_dcs_waveoff_initiator`, `src/grading.rs`), jamais d'après la trajectoire :
+  `apply_dcs_waveoff_initiator`, `src/grading.rs`), jamais d'après la trajectoire. `grade_reason`
+  suit la note : `dcs_waveoff_reason` donne la même phrase en CATOBAR et en V/STOL :
 
   | LQM DCS | Note | Points | `cause` | Issue affichée |
   |---|---|---:|---|---|

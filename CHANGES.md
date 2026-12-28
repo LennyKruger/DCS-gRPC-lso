@@ -113,7 +113,7 @@ since the `0.2.0` tag are listed under Unreleased.
 - Approach PNG: the reason of the grade is written under the gates, CATOBAR and V/STOL
   (`shown_reason`, `src/draw.rs`). Why: it was only on Discord (and in the JSON for V/STOL), and on a
   V/STOL pass decided by the landing nothing on the image told the pilot what cost the grade. It is
-  left out when the DCS mark or missing evidence replaced the grade it explains.
+  left out when missing evidence replaced the grade it explains by `NC`.
 - V/STOL grading by episodes, computed beside the production grade and written in the JSON
   report as information only (`vstol_assessment`, policy `vstol-episodes-v1`;
   `src/vstol_grading.rs`, `replay_vstol_groove` in `src/track.rs`). The groove, from a Case I
@@ -252,6 +252,9 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Fixed
 
+- CATOBAR waveoff named by the DCS mark (`WO`, `OWO`): the reason still said nobody could tell who
+  caused it, next to a grade that named the initiator, on Discord. It now names the initiator, with
+  the V/STOL wording (`dcs_waveoff_reason`, `src/grading.rs`). No grade or point changes.
 - Approach PNG, V/STOL phases panel: a long touchdown line ran past the right edge and was cut
   (seen on the first live `project-derived-v8` run with AI AV-8Bs). The four lines now share the
   largest size at which the longest one fits (`src/draw.rs`).

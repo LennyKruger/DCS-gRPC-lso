@@ -846,6 +846,15 @@ pub fn apply_dcs_waveoff_initiator(grade: PassGrade, dcs_grading: Option<&str>) 
     }
 }
 
+/// The reason of a waveoff whose initiator the DCS mark named, CATOBAR and V/STOL alike.
+pub fn dcs_waveoff_reason(grade: PassGrade) -> Option<&'static str> {
+    match grade {
+        PassGrade::Waveoff => Some("WO: waveoff ordered by the DCS LSO."),
+        PassGrade::OwnWaveoff => Some("OWO: own waveoff named by the DCS LSO."),
+        _ => None,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // V/STOL spot accuracy
 // ---------------------------------------------------------------------------
