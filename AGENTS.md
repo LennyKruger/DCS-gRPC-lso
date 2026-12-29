@@ -1370,7 +1370,11 @@ pas de champ de nom : `profile` est réécrit tel quel s'il existait dans le fic
 (profil `unnamed`). Les autres commentaires du fichier lu ne sont pas réécrits. Les silhouettes
 sont des tracés intégrés : F/A-18 d'après le plan trois-vues NASA du F-18 HARV (domaine public),
 pont de classe Nimitz d'après « Aircraft carrier comparison.svg » (Wikimedia Commons, CC0), profil
-du navire dessiné aux dimensions de la classe.
+du navire dessiné aux dimensions de la classe. Le logo de l'en-tête, commun à cette page et à
+[notation-appontage.html](notation-appontage.html), est l'emblème Albatross de l'Expeditionary
+Strike Force fourni par l'utilisateur, intégré en WebP de 168 px (original local :
+`.ignore/logo-albatross.png`). La notice dessine ses avions avec les mêmes tracés du F/A-18 (dessus,
+profil, arrière), recopiés dans ses symboles `jet`, `profile` et `back`.
 
 Les blocs JSON `schema` et `bench-rules` fournissent les données de l'éditeur et du banc d'essai.
 Les tests de `src/config.rs` comparent les clés, valeurs compilées, plages indépendantes et ordres

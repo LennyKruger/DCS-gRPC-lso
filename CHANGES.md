@@ -8,6 +8,9 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- `tools/reglages-lso.html` and `notation-appontage.html`: the drawn logo of the header is replaced
+  by the Albatross emblem, embedded so that both pages still work offline as single files. The notice
+  now draws its aircraft with the F/A-18 outlines of the settings page.
 - V/STOL: an aircraft that held neither approach axis is read from the one whose slope it followed;
   `GRADING_VERSION` `project-derived-v11`, `VSTOL_GRADING_POLICY` `vstol-episodes-v4`. Why: over the
   stern, 12 m kept to port of the tramline left the port axis nearest, whose higher slope turned the
