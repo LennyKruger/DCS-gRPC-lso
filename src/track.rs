@@ -15,7 +15,7 @@ use crate::telemetry::{
 };
 use crate::transform::Transform;
 use crate::utils::{m_to_ft, m_to_nm};
-use crate::vstol_grading::{ApproachAxisChoice, GrooveSlope, VstolReference};
+use crate::vstol_grading::{within_groove_lineup, ApproachAxisChoice, GrooveSlope, VstolReference};
 use crate::vstol_phases::{
     SettledContact, VstolPhaseReport, VstolRecorder, TOUCHDOWN_SOURCE_DCS_EVENT,
     TOUCHDOWN_SOURCE_SETTLED,
@@ -2052,6 +2052,25 @@ impl TrackResult {
     /// Whether the pass was graded as a V/STOL approach over the stern, on the tramline.
     pub fn graded_over_the_stern(&self) -> bool {
         self.graded_axis_offset_m() != 0.0
+    }
+
+    /// What the pilot flew to the ship (`crate::flown_approach`): a pattern or a straight-in.
+    pub fn flown_approach(&self) -> crate::flown_approach::FlownApproachEvidence {
+        if self.carrier_info.is_vstol() {
+            crate::flown_approach::classify_vstol_flown_approach(
+                &self.datums,
+                self.vstol_assessment
+                    .as_ref()
+                    .and_then(|assessment| assessment.groove.entry.as_ref()),
+            )
+        } else {
+            crate::flown_approach::classify_flown_approach(
+                &self.datums,
+                self.groove_entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.trigger == CASE_I_GROOVE_TRIGGER),
+            )
+        }
     }
 
     /// The slope a pass graded over the stern is read from. `None` on any other approach, read
@@ -5191,11 +5210,16 @@ fn trajectory_deviation_angles_deg(
     x: f64,
 ) -> (f64, f64) {
     (
-        gs_deviation_m
-            .atan2(x.max(NEAR_TOUCHDOWN_ANGLE_REFERENCE_M))
-            .to_degrees(),
+        slope_angle_deg(gs_deviation_m, x),
         lineup_angle_deg(lateral_offset_m, x),
     )
+}
+
+/// The glide slope angle of `trajectory_deviation_angles_deg`.
+pub(crate) fn slope_angle_deg(gs_deviation_m: f64, x: f64) -> f64 {
+    gs_deviation_m
+        .atan2(x.max(NEAR_TOUCHDOWN_ANGLE_REFERENCE_M))
+        .to_degrees()
 }
 
 /// The lineup angle of `trajectory_deviation_angles_deg`.
@@ -5893,6 +5917,12 @@ pub(crate) fn replay_vstol_groove(
             samples.iter().map(|sample| (sample.x, sample.y)),
             reference.tramline_starboard_of_port_axis_m(),
         )
+        .settled_by_slope(
+            samples
+                .iter()
+                .map(|sample| (sample.x, sample.y, sample.alt)),
+            reference,
+        )
     });
     let axis_y = approach_axis
         .as_ref()
@@ -5915,7 +5945,7 @@ pub(crate) fn replay_vstol_groove(
             break;
         }
         let y = sample.y - axis_y;
-        if y.atan2(x).to_degrees().abs() > 10.0 {
+        if !within_groove_lineup(y, x) {
             continue;
         }
         if series.len() >= MAX_TRAJECTORY_SAMPLES {

@@ -8,6 +8,23 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- V/STOL: an aircraft that held neither approach axis is read from the one whose slope it followed;
+  `GRADING_VERSION` `project-derived-v11`, `VSTOL_GRADING_POLICY` `vstol-episodes-v4`. Why: over the
+  stern, 12 m kept to port of the tramline left the port axis nearest, whose higher slope turned the
+  pass into a `C`, while the same error to starboard read `--`. When the lineup error is gross (3°)
+  from both axes, `ApproachAxisChoice::settled_by_slope` (`src/vstol_grading.rs`) keeps the smallest
+  worst slope error up to the ramp. A pass that held one axis reads as before; `grade-ab .ignore` is
+  unchanged. Tried on simulated passes, and read live on three AI approaches that did not land.
+- V/STOL recovery case (no grade reads it): the NATOPS diagnostic of a V/STOL ship follows NAVAIR
+  00-80T-111 (`natops-vstol-minima-v1`, `NatopsRule`, `src/recovery_case.rs`). Why: the carrier rule
+  called every night Case III, while the V/STOL manual does so only without night vision devices,
+  which LSO cannot know. Such a night now reads `indeterminate` with both readings in
+  `natops.night_readings`; below 1,000 ft or 5 NM it stays Case III, and the day reads as before.
+  `recovery_case.flown_approach` and its SQLite column are now filled for V/STOL, from the entry of
+  the graded groove (`classify_vstol_flown_approach`, `src/flown_approach.rs`), and the mismatch
+  diagnostic no longer follows the night alone on that ship. `lso weather --carrier` picks the rule
+  from the ship type, and `lso groove-ab` shows the approach flown for V/STOL. ED's rule, the
+  displayed case and the CATOBAR output are unchanged.
 - V/STOL over the stern: own glide slope and own phases; `GRADING_VERSION` `project-derived-v10`,
   `VSTOL_GRADING_POLICY` `vstol-episodes-v3`. Why: the only slope was 3° to 120 ft abeam the spot, so
   a pass that followed the ship's optical landing system over the stern read `C`, and nothing flown
@@ -281,6 +298,13 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Fixed
 
+- Approach PNG, V/STOL: the trace of a go-around over the deck was stretched down to the deck like a
+  landing. Without a touchdown it now keeps the altitude flown (`terminal_altitude_scale`,
+  `src/draw.rs`). Seen on a live run with AI AV-8Bs.
+- V/STOL approach axis: an aircraft that had turned 60° away was said to be flown over the stern,
+  since the two axes were compared on samples graded from neither. Only samples within the 10° groove
+  limit of one axis now count (`within_groove_lineup`, `src/vstol_grading.rs`). Seen on the same run,
+  on a pass without points.
 - CATOBAR waveoff named by the DCS mark (`WO`, `OWO`): the reason still said nobody could tell who
   caused it, next to a grade that named the initiator, on Discord. It now names the initiator, with
   the V/STOL wording (`dcs_waveoff_reason`, `src/grading.rs`). No grade or point changes.

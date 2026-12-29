@@ -1480,7 +1480,7 @@ fn deciding_axes(flown: &Flown) -> Vec<(GradingAxis, ApproachZone)> {
 fn the_episode_grading_reads_the_textbook_pass_as_perfect() {
     let flown = fly(CaseOnePass::textbook());
     let assessment = assessment(&flown);
-    assert_eq!(assessment.policy, "vstol-episodes-v3");
+    assert_eq!(assessment.policy, "vstol-episodes-v4");
     assert_eq!(assessment.verdict_effect, "production_grade");
     assert_eq!(assessment.grade, "_OK_", "{}", assessment.reason);
     assert_eq!(assessment.points, Some(5.0));
@@ -1978,6 +1978,52 @@ fn a_case_three_pass_offset_to_port_is_graded_like_the_case_one_groove() {
     }
 }
 
+#[test]
+fn the_approach_flown_is_named_from_the_graded_groove() {
+    use crate::flown_approach::FlownApproach;
+    for (case, flown, expected) in [
+        (
+            "Case 1",
+            fly(CaseOnePass::textbook()),
+            FlownApproach::OverheadPattern,
+        ),
+        (
+            "Case 1 over the stern",
+            fly(CaseOnePass {
+                over_the_stern: true,
+                ..CaseOnePass::textbook()
+            }),
+            FlownApproach::OverheadPattern,
+        ),
+        (
+            "Case 3 offset between 1.0 and 0.6 NM",
+            CaseThreePass::offset_between(1.0, 0.6).fly(),
+            FlownApproach::StraightIn,
+        ),
+        (
+            "Case 3 over the stern",
+            CaseThreePass::over_the_stern().fly(),
+            FlownApproach::StraightIn,
+        ),
+    ] {
+        let evidence = flown.result.flown_approach();
+        assert_eq!(evidence.kind, expected, "{case}");
+        let entry = assessment(&flown).groove.entry.as_ref().unwrap();
+        let segment = evidence
+            .longest_straight_segment
+            .expect("the entry lies on a straight segment");
+        assert!(
+            (segment.start_time_dcs..=segment.end_time_dcs).contains(&entry.timestamp_dcs),
+            "{case}: {segment:?}"
+        );
+        assert_eq!(
+            segment.start_distance_m >= 2.0 * NM,
+            expected == FlownApproach::StraightIn,
+            "{case}: {segment:?}"
+        );
+    }
+}
+
 fn axis(flown: &Flown) -> ApproachAxis {
     assessment(flown)
         .approach_axis
@@ -2364,15 +2410,6 @@ fn a_real_lineup_deviation_is_graded_on_either_axis() {
                     ..on_axis
                 }
                 .fly();
-                // Over the stern 12 m to port, the port axis is the nearest: known limit, its
-                // slope is then the reference as well, and 50 ft above the deck at the ramp is
-                // more than 2.5 degrees under it.
-                let read_from_port = name == "tramline" && side * kept_m == -12.0;
-                let grade = if read_from_port {
-                    PassGrade::Cut
-                } else {
-                    grade
-                };
                 assert_grade(&flown, grade, &case);
                 let lineup = assessment(&flown)
                     .episodes
@@ -2380,12 +2417,10 @@ fn a_real_lineup_deviation_is_graded_on_either_axis() {
                     .find(|episode| episode.axis == GradingAxis::Lineup)
                     .unwrap_or_else(|| panic!("{case}: no lineup episode"));
                 assert_eq!(lineup.peak_zone, ApproachZone::InClose, "{case}");
-                // Twelve metres kept towards the other axis leave the aircraft nearer to it: the
-                // pass is then read from there, no better.
-                if kept_m < 12.0 {
-                    assert_eq!(axis(&flown), expected, "{case}");
-                    assert_eq!(lineup.peak_value.signum(), side, "{case}");
-                }
+                // Twelve metres kept towards the other axis leave the aircraft nearer to it, but
+                // gross from both: the slope it followed tells which approach it flew.
+                assert_eq!(axis(&flown), expected, "{case}");
+                assert_eq!(lineup.peak_value.signum(), side, "{case}");
             }
         }
     }
@@ -2414,6 +2449,49 @@ fn an_aircraft_between_the_two_axes_is_graded_from_the_nearest() {
         assert_eq!(axis(&flown), expected, "{case}");
         assert_grade(&flown, grade, &case);
     }
+}
+
+#[test]
+fn the_slope_flown_settles_the_axis_only_when_neither_was_held() {
+    // Metres to starboard of the port axis; the tramline is at 20.71 m, and a lineup error is
+    // gross from 7.86 m.
+    for held_m in [8.0, 9.0, 10.0, 11.0, 12.0, 12.8] {
+        for (slope, expected) in [
+            (Slope::ToAbeamTheSpot, ApproachAxis::PortOffset),
+            (Slope::ToTheRamp { degrees: 3.5 }, ApproachAxis::Tramline),
+            (Slope::ToTheRamp { degrees: 3.0 }, ApproachAxis::Tramline),
+        ] {
+            let case = format!("held {held_m} m, {slope:?}");
+            let flown = CaseThreePass {
+                slope,
+                ..CaseThreePass::straight(CaseThreePass::port_axis_m() + held_m)
+            }
+            .fly();
+            let choice = assessment(&flown).approach_axis.as_ref().expect("an axis");
+            assert_eq!(choice.axis, expected, "{case}");
+            assert_eq!(choice.basis, "nearest_slope_neither_axis_held", "{case}");
+            assert_grade(&flown, PassGrade::NoGrade, &case);
+        }
+    }
+    // Within 3 degrees of the port axis, the lineup decides, whatever the slope: following the
+    // ship's OLS down to the ramp there stays far too low abeam the spot.
+    let low_on_the_port_axis = CaseThreePass {
+        slope: Slope::ToTheRamp { degrees: 3.5 },
+        ..CaseThreePass::straight(CaseThreePass::port_axis_m() + 7.0)
+    }
+    .fly();
+    let choice = assessment(&low_on_the_port_axis)
+        .approach_axis
+        .as_ref()
+        .expect("an axis");
+    assert_eq!(choice.axis, ApproachAxis::PortOffset);
+    assert_eq!(choice.basis, "smallest_worst_lineup");
+    assert_eq!(choice.worst_slope_from_port_deg, None);
+    assert_grade(
+        &low_on_the_port_axis,
+        PassGrade::Cut,
+        "low on the port axis",
+    );
 }
 
 #[test]

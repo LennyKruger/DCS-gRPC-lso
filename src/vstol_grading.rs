@@ -32,15 +32,16 @@ use crate::grading::{
     PassGrade, PerfectLimits,
 };
 use crate::track::{
-    catobar_final_coverage, lineup_angle_deg, replay_vstol_groove, FinalCoverage, GateDeviations,
-    Grading, GrooveEntryEvidence, ReplaySample, TrajectoryDeviation, GATE_QUARTER_NM,
+    catobar_final_coverage, lineup_angle_deg, replay_vstol_groove, slope_angle_deg, FinalCoverage,
+    GateDeviations, Grading, GrooveEntryEvidence, ReplaySample, TrajectoryDeviation,
+    GATE_QUARTER_NM,
 };
 
 /// Name of this grading, written in the report.
 /// v2: the lineup reference is the axis flown, port or tramline.
 /// v3: over the stern, the slope comes down to the ramp, and the level flight over the deck and the
 /// hover over the spot are graded.
-pub const VSTOL_GRADING_POLICY: &str = "vstol-episodes-v3";
+pub const VSTOL_GRADING_POLICY: &str = "vstol-episodes-v4";
 
 const FT: f64 = 0.3048;
 
@@ -165,6 +166,31 @@ const MAX_PHASE_GAP_S: f64 = 0.3;
 /// night, 21 and 36 m astern on the port axis. `PROJECT-DERIVED`.
 const AXIS_JUDGED_FROM_M: f64 = GATE_QUARTER_NM;
 const AXIS_JUDGED_TO_M: f64 = 50.0;
+/// A groove sample farther than this from an axis is not graded from it.
+const GROOVE_MAX_LINEUP_DEG: f64 = 10.0;
+
+/// Whether a sample `x` metres astern of abeam the spot and `y` metres off an axis is graded
+/// from that axis.
+pub(crate) fn within_groove_lineup(y: f64, x: f64) -> bool {
+    y.atan2(x).to_degrees().abs() <= GROOVE_MAX_LINEUP_DEG
+}
+
+/// Whether a sample `y` metres to starboard of the port axis says which axis was flown: where it
+/// is judged, and graded from one axis at least.
+fn judges_the_axis(x: f64, y: f64, tramline_starboard_of_port_axis_m: f64) -> bool {
+    (AXIS_JUDGED_TO_M..=AXIS_JUDGED_FROM_M).contains(&x)
+        && (within_groove_lineup(y, x)
+            || within_groove_lineup(y - tramline_starboard_of_port_axis_m, x))
+}
+
+/// The larger of two signed angles, sign kept.
+fn larger(kept: f64, angle: f64) -> f64 {
+    if angle.abs() > kept.abs() {
+        angle
+    } else {
+        kept
+    }
+}
 
 /// The lateral reference of the V/STOL groove. NAVAIR 00-80T-111 knows both approaches: offset to
 /// port one plane width from the deck edge (§6.3, §6.5.2, §6.6), or over the stern on the tramline
@@ -176,6 +202,15 @@ pub enum ApproachAxis {
     Tramline,
 }
 
+impl ApproachAxis {
+    fn flown(self) -> &'static str {
+        match self {
+            ApproachAxis::PortOffset => "offset to port",
+            ApproachAxis::Tramline => "over the stern on the tramline",
+        }
+    }
+}
+
 /// The axis the groove lineup is measured from, and why. LSO reads it from the trajectory flown:
 /// it cannot know whether the pilot wears NVGs, so neither the night nor the ordered case decides,
 /// and neither axis is penalised (user decision of 28 December 2026).
@@ -183,12 +218,14 @@ pub enum ApproachAxis {
 /// The axis kept is the one the aircraft strayed the least from between `judged_from_m` and
 /// `judged_to_m`: the smallest worst lineup angle, computed as the grade computes it. The port
 /// axis wins a tie, and stands when nothing was measured there. An aircraft that stayed between
-/// the two, or changed axis late, is graded from the nearest one: there is no third reference and
-/// no rule of its own.
+/// the two, or changed axis late, is graded from the nearest one: there is no third reference.
+/// Only when it held neither axis, a gross lineup error from both, does the slope decide
+/// (`settled_by_slope`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ApproachAxisChoice {
     pub axis: ApproachAxis,
-    /// `smallest_worst_lineup`, or `port_by_default_nothing_measured_there`.
+    /// `smallest_worst_lineup`, `nearest_slope_neither_axis_held`, or
+    /// `port_by_default_nothing_measured_there`.
     pub basis: &'static str,
     pub reason: String,
     pub judged_from_m: f64,
@@ -199,6 +236,12 @@ pub struct ApproachAxisChoice {
     pub worst_lineup_from_port_axis_deg: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worst_lineup_from_tramline_deg: Option<f64>,
+    /// Worst slope error from the slope of each approach over that stretch, up to the ramp
+    /// (positive high). Only when neither axis was held.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst_slope_from_port_deg: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst_slope_from_over_the_stern_deg: Option<f64>,
     /// How far the tramline approach is to starboard of the port axis, for the aircraft origin.
     /// The gates, `trajectory_deviations` and `datums` of the report stay measured from the port
     /// axis whatever the axis kept: subtract this to read them from the tramline.
@@ -213,15 +256,8 @@ impl ApproachAxisChoice {
     ) -> Self {
         let mut sample_count = 0;
         let mut worst: Option<(f64, f64)> = None;
-        let larger = |kept: f64, angle: f64| {
-            if angle.abs() > kept.abs() {
-                angle
-            } else {
-                kept
-            }
-        };
         for (x, y) in positions {
-            if !(AXIS_JUDGED_TO_M..=AXIS_JUDGED_FROM_M).contains(&x) {
+            if !judges_the_axis(x, y, tramline_starboard_of_port_axis_m) {
                 continue;
             }
             sample_count += 1;
@@ -241,17 +277,14 @@ impl ApproachAxisChoice {
                 } else {
                     ApproachAxis::PortOffset
                 };
-                let kept = match axis {
-                    ApproachAxis::PortOffset => "offset to port",
-                    ApproachAxis::Tramline => "over the stern on the tramline",
-                };
                 (
                     axis,
                     "smallest_worst_lineup",
                     format!(
-                        "Flown {kept}: from {AXIS_JUDGED_FROM_M:.0} to {AXIS_JUDGED_TO_M:.0} m \
+                        "Flown {}: from {AXIS_JUDGED_FROM_M:.0} to {AXIS_JUDGED_TO_M:.0} m \
                          astern of the spot, at most {:.1}° off the port axis and {:.1}° off the \
                          tramline.",
+                        axis.flown(),
                         from_port.abs(),
                         from_tramline.abs()
                     ),
@@ -261,8 +294,9 @@ impl ApproachAxisChoice {
                 ApproachAxis::PortOffset,
                 "port_by_default_nothing_measured_there",
                 format!(
-                    "Port axis by default: no groove sample from {AXIS_JUDGED_FROM_M:.0} to \
-                     {AXIS_JUDGED_TO_M:.0} m astern of the spot."
+                    "Port axis by default: no groove sample within {GROOVE_MAX_LINEUP_DEG:.0}° of \
+                     either axis from {AXIS_JUDGED_FROM_M:.0} to {AXIS_JUDGED_TO_M:.0} m astern of \
+                     the spot."
                 ),
             ),
         };
@@ -275,8 +309,68 @@ impl ApproachAxisChoice {
             sample_count,
             worst_lineup_from_port_axis_deg: worst.map(|(from_port, _)| from_port),
             worst_lineup_from_tramline_deg: worst.map(|(_, from_tramline)| from_tramline),
+            worst_slope_from_port_deg: None,
+            worst_slope_from_over_the_stern_deg: None,
             tramline_starboard_of_port_axis_m,
         }
+    }
+
+    /// Lets the slope decide for an aircraft that held neither axis. A gross lineup error from
+    /// both does not say which approach was flown, and the slopes are 5 m apart at the ramp: read
+    /// from the wrong one, a pass that followed its own slope was a cut. `samples`: metres astern
+    /// of abeam the spot, metres to starboard of the port axis, altitude of the aircraft origin.
+    /// `PROJECT-DERIVED`, tried on simulated passes only.
+    pub fn settled_by_slope(
+        mut self,
+        samples: impl IntoIterator<Item = (f64, f64, f64)>,
+        reference: &VstolReference,
+    ) -> Self {
+        let (Some(from_port), Some(from_tramline)) = (
+            self.worst_lineup_from_port_axis_deg,
+            self.worst_lineup_from_tramline_deg,
+        ) else {
+            return self;
+        };
+        if from_port.abs().min(from_tramline.abs()) < GROOVE_POLICY.lineup_sizes.gross {
+            return self;
+        }
+        let (port, stern) = (reference.port_slope(), reference.over_the_stern_slope());
+        let mut worst: Option<(f64, f64)> = None;
+        for (x, y, alt) in samples {
+            if x < stern.foot_astern_of_spot_m
+                || !judges_the_axis(x, y, self.tramline_starboard_of_port_axis_m)
+            {
+                continue;
+            }
+            let (kept_port, kept_stern) = worst.unwrap_or((0.0, 0.0));
+            worst = Some((
+                larger(kept_port, slope_angle_deg(port.height_error_m(alt, x), x)),
+                larger(kept_stern, slope_angle_deg(stern.height_error_m(alt, x), x)),
+            ));
+        }
+        let Some((slope_port, slope_stern)) = worst else {
+            return self;
+        };
+        self.axis = if slope_stern.abs() < slope_port.abs() {
+            ApproachAxis::Tramline
+        } else {
+            ApproachAxis::PortOffset
+        };
+        self.basis = "nearest_slope_neither_axis_held";
+        self.reason = format!(
+            "Held neither axis: from {AXIS_JUDGED_FROM_M:.0} to {AXIS_JUDGED_TO_M:.0} m astern of \
+             the spot, up to {:.1}° off the port axis and {:.1}° off the tramline. Read {}, whose \
+             slope was the nearest: at most {:.1}° off the port slope and {:.1}° off the one over \
+             the stern.",
+            from_port.abs(),
+            from_tramline.abs(),
+            self.axis.flown(),
+            slope_port.abs(),
+            slope_stern.abs()
+        );
+        self.worst_slope_from_port_deg = Some(slope_port);
+        self.worst_slope_from_over_the_stern_deg = Some(slope_stern);
+        self
     }
 
     /// How far the axis kept is to starboard of the port axis.
@@ -416,7 +510,7 @@ impl PhaseInput {
     /// End of the groove when a hover, cross or descent began before abeam the spot. The level
     /// flight over the deck is not one of them: over the stern the groove ends at the ramp by
     /// itself (`replay_vstol_groove`), and on the port axis the ramp ends nothing.
-    fn groove_end_time(&self) -> Option<f64> {
+    pub(crate) fn groove_end_time(&self) -> Option<f64> {
         let approach = self.approach.as_ref()?;
         match approach.end_basis.as_str() {
             "hover_start" | "cross_start" | "spot_hover_start" | "descent_start" => {
@@ -1379,6 +1473,26 @@ mod tests {
         // Outside of both, the nearest as well.
         assert_eq!(axis_of(|_| -15.0).axis, ApproachAxis::PortOffset);
         assert_eq!(axis_of(|_| 35.0).axis, ApproachAxis::Tramline);
+    }
+
+    /// Seen live with a DCS AI: a straight final that turned away to starboard, 600 m off both
+    /// axes when it passed the stern, was said to be flown over the stern.
+    #[test]
+    fn an_aircraft_that_left_both_axes_flew_neither() {
+        let turned_away = axis_of(|x| if x > 700.0 { 0.0 } else { 700.0 - x });
+        assert_eq!(turned_away.axis, ApproachAxis::PortOffset);
+        assert_eq!(turned_away.basis, "port_by_default_nothing_measured_there");
+        assert_eq!(turned_away.sample_count, 0);
+        assert_eq!(turned_away.worst_lineup_from_tramline_deg, None);
+        assert_eq!(
+            turned_away.reason,
+            "Port axis by default: no groove sample within 10° of either axis from 463 to 50 m \
+             astern of the spot."
+        );
+        // Turned away inside 1/4 NM: judged on what was flown before.
+        let late = axis_of(|x| TRAMLINE_M + (200.0 - x).max(0.0));
+        assert_eq!(late.axis, ApproachAxis::Tramline);
+        assert!(late.worst_lineup_from_tramline_deg.unwrap() <= 10.0);
     }
 
     #[test]

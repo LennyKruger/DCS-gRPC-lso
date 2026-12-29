@@ -263,7 +263,7 @@ struct ReportCauses<'a> {
 // v9: the V/STOL groove lineup is measured from the axis flown, port or tramline.
 // v10: V/STOL over the stern has its own slope, to the pilot's eye 50 ft above the deck at the
 // ramp, and its own phases, level flight over the deck and hover over the spot.
-const GRADING_VERSION: &str = "project-derived-v10";
+const GRADING_VERSION: &str = "project-derived-v11";
 const GRADING_SOURCE: &str = "PROJECT-DERIVED";
 #[derive(Debug)]
 struct HookPoll {
@@ -435,11 +435,16 @@ fn spawn_case_assessment(
     ch: crate::client::GrpcChannel,
     carrier_lat: f64,
     carrier_lon: f64,
+    natops_rule: crate::recovery_case::NatopsRule,
 ) -> tokio::task::JoinHandle<crate::recovery_case::CaseAssessment> {
     tokio::spawn(async move {
         let mut client = crate::client::CustomClient::new(ch);
         let (query, _) = crate::mission_weather::query_mission_weather(&mut client).await;
-        crate::recovery_case::assess_recovery_case(&query, Some((carrier_lat, carrier_lon)))
+        crate::recovery_case::assess_recovery_case(
+            &query,
+            Some((carrier_lat, carrier_lon)),
+            natops_rule,
+        )
     })
 }
 
@@ -854,6 +859,7 @@ pub async fn record_recovery(
     // Recovery case (docs/CASE_RECOVERY_DETECTION_PLAN_2026-09-26.md): one background weather
     // query when the first carrier position arrives and one at groove entry. Never awaited on
     // the position loop; collected when the report is built.
+    let natops_rule = crate::recovery_case::NatopsRule::for_ship(params.carrier_info);
     let mut case_at_attempt_start = None;
     let mut case_at_groove_entry = None;
 
@@ -1080,6 +1086,7 @@ pub async fn record_recovery(
                                 params.ch.clone(),
                                 carrier.lat,
                                 carrier.lon,
+                                natops_rule,
                             ));
                         }
                         if case_at_groove_entry.is_none() && datums.entered_groove() {
@@ -1087,6 +1094,7 @@ pub async fn record_recovery(
                                 params.ch.clone(),
                                 carrier.lat,
                                 carrier.lon,
+                                natops_rule,
                             ));
                         }
                     }
@@ -1739,21 +1747,11 @@ pub async fn record_recovery(
     let recovery_case = if params.positions_only {
         None
     } else {
-        // V/STOL recoveries have no overhead-pattern/straight-in reading (NAVAIR 00-80T-111
-        // Case I/II/III is a separate task).
-        let flown_approach = (!track.carrier_info.is_vstol()).then(|| {
-            crate::flown_approach::classify_flown_approach(
-                &track.datums,
-                track
-                    .groove_entry
-                    .as_ref()
-                    .is_some_and(|entry| entry.trigger == crate::track::CASE_I_GROOVE_TRIGGER),
-            )
-        });
         Some(crate::recovery_case::RecoveryCaseReport::new(
             join_case_assessment(case_at_attempt_start, "attempt_start").await,
             join_case_assessment(case_at_groove_entry, "groove_entry").await,
-            flown_approach,
+            Some(track.flown_approach()),
+            natops_rule,
         ))
     };
 

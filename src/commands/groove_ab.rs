@@ -30,6 +30,8 @@ struct ReportInput {
     #[serde(default)]
     trajectory_deviations: Vec<TrajectoryInput>,
     datums: Vec<DatumInput>,
+    /// V/STOL only: where the graded groove ends (`crate::vstol_grading`).
+    vstol_phases: Option<crate::vstol_grading::PhaseInput>,
 }
 
 #[derive(serde::Deserialize)]
@@ -138,17 +140,32 @@ fn analyze(path: &Path) -> Result<Option<String>, crate::error::Error> {
             ..crate::track::Datum::default()
         })
         .collect::<Vec<_>>();
-    let samples = input.datums.into_iter().map(|datum| ReplaySample {
-        time: datum.time,
-        x: datum.x,
-        y: datum.y,
-        alt: datum.alt,
-        valid: datum.telemetry_valid,
-        skew_ms: datum.skew_ms,
-        roll_deg: datum.roll_deg,
-    });
+    let samples = || {
+        input.datums.iter().map(|datum| ReplaySample {
+            time: datum.time,
+            x: datum.x,
+            y: datum.y,
+            alt: datum.alt,
+            valid: datum.telemetry_valid,
+            skew_ms: datum.skew_ms,
+            roll_deg: datum.roll_deg,
+        })
+    };
+    // V/STOL: the entry of the graded groove, which the other columns do not show.
+    let vstol_flown_approach =
+        crate::vstol_grading::VstolReference::for_pass(carrier, plane).map(|reference| {
+            let phase_end = input
+                .vstol_phases
+                .as_ref()
+                .and_then(|phases| phases.groove_end_time());
+            let groove = crate::track::replay_vstol_groove(samples(), &reference, phase_end);
+            crate::flown_approach::classify_vstol_flown_approach(
+                &flown_datums,
+                groove.entry.as_ref(),
+            )
+        });
     let (gates, trajectory, entry) = replay_gate_trajectory_and_groove(
-        samples,
+        samples(),
         ideal_base_alt,
         plane.glide_slope,
         carrier.is_vstol(),
@@ -198,18 +215,17 @@ fn analyze(path: &Path) -> Result<Option<String>, crate::error::Error> {
     let added_lineup = added_max(|sample| sample.lineup_deg);
     let added_bank = added_max(|sample| sample.bank_deg);
     let added_track = added_max(|sample| sample.track_angle_deg);
-    let flown_approach = if carrier.is_vstol() {
-        "N/A"
-    } else {
-        crate::flown_approach::classify_flown_approach(
-            &flown_datums,
-            entry
-                .as_ref()
-                .is_some_and(|entry| entry.trigger == crate::track::CASE_I_GROOVE_TRIGGER),
-        )
+    let flown_approach = vstol_flown_approach
+        .unwrap_or_else(|| {
+            crate::flown_approach::classify_flown_approach(
+                &flown_datums,
+                entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.trigger == crate::track::CASE_I_GROOVE_TRIGGER),
+            )
+        })
         .kind
-        .as_str()
-    };
+        .as_str();
     let Some(entry) = entry else {
         return Ok(Some(format!(
             "{report}\t{}\tN/A\t{}\tN/A\t{}\tN/A\tN/A\t{}\t{}\t{}\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\tN/A\t0\tN/A\tN/A\tN/A\t{flown_approach}",

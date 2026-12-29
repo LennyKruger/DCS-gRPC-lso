@@ -100,11 +100,14 @@ night nor the ordered case decides, and neither approach is penalised.
 
 - The axis kept is the one with the smallest worst lineup angle between 463 m and 50 m astern of
   abeam the spot. Farther out the two read alike; nearer, the aircraft may already be crossing. The
-  port axis stands on a tie, or when nothing was measured there.
+  port axis stands on a tie, or when nothing was measured there. A sample more than 10° from both
+  axes is graded from neither, and does not count.
 - The whole groove is then graded from that axis, including the limit of 10° beyond which a sample is
   not graded.
 - An aircraft that stayed between the two, or changed axis late, is graded from the nearest one: the
-  way across reads as a lineup deviation.
+  way across reads as a lineup deviation. When it held neither, 3° or more off both (7.9 to 12.9 m to
+  starboard of the port axis), the lineup no longer tells which approach was flown and the slope it
+  followed best decides (`project-derived-v11`); the lineup alone still reads `--`.
 
 `vstol_assessment.approach_axis` holds the axis, the reason and the worst angle from each axis. The
 gates, `trajectory_deviations` and `datums` of the report, and the former gate grade, stay measured
@@ -127,14 +130,24 @@ The criterion is `PROJECT-DERIVED` and has only been tried on simulated passes.
   the stern.
 
 On simulated passes: on the 3.5° ball or at 3°, `_OK_`; aimed at 120 ft over the spot, 5 m high at the
-ramp, `--`; the eye at 40 ft at the ramp, `(OK)`; at 34 ft, `C`. Known limit: more than about 10 m to
-port of the tramline, the port axis is the nearest and its higher slope becomes the reference, so the
-pass reads `C` instead of `--`. LSO does not know the pitch: with the nose 8° up, the eye is about
+ramp, `--`; the eye at 40 ft at the ramp, `(OK)`; at 34 ft, `C`; 12 m off the tramline all the way,
+`--` on either side. LSO does not know the pitch: with the nose 8° up, the eye is about
 0.5 m higher than it reads.
+
+## Recovery case
+
+The `recovery_case` block of the report grades nothing. On the Tarawa its NATOPS reading follows
+NAVAIR 00-80T-111 (sections 6.3.1, 6.4.1 and 6.5.1): Case 3 below 1,000 ft or 5 NM, or at night
+without night vision devices; otherwise Case 1 from 3,000 ft and 5 NM, Case 2 in between, by day or
+with the devices. LSO cannot know whether the pilot wears them, so a night in better weather reads
+`indeterminate`, with both answers in `natops.night_readings`. `flown_approach` says whether the
+graded groove came from a pattern (`overhead_pattern`) or a long final (`straight_in`); the night by
+itself contradicts neither. The case shown on Discord and the PNG is still ED's rule for the DCS
+Marshal, whatever the ship.
 
 ## Grading by episodes
 
-The JSON report carries `vstol_assessment` (`src/vstol_grading.rs`, policy `vstol-episodes-v3`),
+The JSON report carries `vstol_assessment` (`src/vstol_grading.rs`, policy `vstol-episodes-v4`),
 the production V/STOL grade since `project-derived-v8`. It was switched on by user decision on
 21 December 2026, before any human flight; only AI landings and simulated passes have exercised
 it. `lso grade-ab` replays it for every V/STOL report, in a table of its own, next to the recorded

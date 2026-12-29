@@ -426,6 +426,22 @@ fn select_vstol_translation_datums(track: &TrackResult, final_run: &[Datum]) -> 
     out
 }
 
+/// Display stretch of the altitude flown after the spot's station, so that a landing ends on the
+/// 7.5 marker. Without a touchdown there is no descent to the deck to show: the real altitude.
+fn terminal_altitude_scale(
+    touched_down: bool,
+    start_alt_ft: f64,
+    end_alt_ft: f64,
+    visual_deck_alt_ft: f64,
+) -> f64 {
+    let flown_ft = end_alt_ft - start_alt_ft;
+    if touched_down && flown_ft.abs() > 1.0e-9 {
+        (visual_deck_alt_ft - start_alt_ft) / flown_ft
+    } else {
+        1.0
+    }
+}
+
 fn side_range_y(track: &TrackResult) -> Range<f64> {
     if track.carrier_info.is_vstol() {
         VSTOL_SIDE_RANGE_Y
@@ -1383,12 +1399,12 @@ fn draw_side_view(
                         )
                     });
                 let visual_deck_alt_ft = *target_altitude_ft - VSTOL_TERMINAL_DESCENT_DISPLAY_FT;
-                let denom = physical_touchdown_alt_ft - start_alt_ft;
-                let scale = if denom.abs() > 1.0e-9 {
-                    (visual_deck_alt_ft - start_alt_ft) / denom
-                } else {
-                    1.0
-                };
+                let scale = terminal_altitude_scale(
+                    track.touchdown_time_dcs.is_some(),
+                    start_alt_ft,
+                    physical_touchdown_alt_ft,
+                    visual_deck_alt_ft,
+                );
 
                 combined.extend(translation.into_iter().skip(1).map(|d| {
                     let real_alt_ft = m_to_ft(d.alt);
@@ -1832,8 +1848,8 @@ mod layout_tests {
     use super::{
         aoa_color, chart_layout, fitting_size, pattern_branch_diagnostic,
         select_catobar_display_runs, select_catobar_final_datums, select_pattern_branches,
-        select_vstol_final_datums, theme, wrapped_lines, Datum, PatternDatum, PANEL_GAP,
-        THEME_AOA_SLOW, THEME_AOA_UNKNOWN,
+        select_vstol_final_datums, terminal_altitude_scale, theme, wrapped_lines, Datum,
+        PatternDatum, PANEL_GAP, THEME_AOA_SLOW, THEME_AOA_UNKNOWN,
     };
 
     #[test]
@@ -1975,6 +1991,19 @@ mod layout_tests {
         assert!(selected.iter().all(|datum| datum.time < 100.0));
         assert!(selected.iter().all(|datum| datum.y == 180.0));
         assert_eq!(selected.last().map(|datum| datum.x), Some(0.0));
+    }
+
+    /// A Harrier that flew over the deck at 200 ft and left is not drawn down to the deck.
+    #[test]
+    fn only_a_landing_is_stretched_down_to_the_deck_marker() {
+        let drawn_end = |touched_down, end_alt_ft: f64| {
+            220.0
+                + (end_alt_ft - 220.0)
+                    * terminal_altitude_scale(touched_down, 220.0, end_alt_ft, 70.0)
+        };
+        assert!((drawn_end(true, 72.0) - 70.0).abs() < 1.0e-9);
+        assert_eq!(drawn_end(false, 200.0), 200.0);
+        assert_eq!(drawn_end(true, 220.0), 220.0);
     }
 
     fn pattern_datum(time: f64, astern_m: f64) -> PatternDatum {

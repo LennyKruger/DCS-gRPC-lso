@@ -25,7 +25,8 @@ Case II   otherwise
 Beside it, LSO stores a NATOPS reading for comparison only (`natops-minima-v1`, NAVAIR 00-80T-105
 §4.2): Case III at night (30 minutes after sunset to 30 minutes before sunrise), or with a ceiling
 below 1,000 ft, or visibility below 5 NM; Case I with a ceiling of 3,000 ft or more; Case II in
-between. The NATOPS reading is doctrine and needs no calibration. It is shown in the examples only
+between. On the Tarawa the night alone is not enough (`natops-vstol-minima-v1`, NAVAIR 00-80T-111
+§6.5.1). The NATOPS reading is doctrine and needs no calibration. It is shown in the examples only
 so the two can be told apart.
 
 What the pilot hears: the case is the first thing Marshal says in the check-in reply, for example

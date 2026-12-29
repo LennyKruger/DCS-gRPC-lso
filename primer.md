@@ -636,7 +636,7 @@ télécharge le fichier et pose-le à côté de `lso.exe`. Pour vérifier ce qu'
 passes, utilise `lso.exe --config lso.toml grade-ab <dossier des rapports>`.
 
 > Important à savoir : cette grille de seuils reste une règle **du projet**
-> (`PROJECT-DERIVED`, version `project-derived-v10`), pas une reconstruction certifiée de la
+> (`PROJECT-DERIVED`, version `project-derived-v11`), pas une reconstruction certifiée de la
 > doctrine officielle de l'US Navy — le rapport et la documentation technique le rappellent
 > systématiquement. L'AoA est mesurée comme une distance signée à la bande OnSpeed propre à
 > l'avion. Les zones, délais, bandes d'écart, stabilisation minimale, seuils de tendance et
@@ -675,7 +675,8 @@ navire, pour s'arrêter à côté du point de posé puis glisser au-dessus du po
 l'arrière, comme de nuit sans jumelles de vision nocturne. Le programme regarde lequel des deux
 l'avion a suivi entre ¼ NM et 50 m du point de posé, le retient et juge l'alignement et la pente par
 rapport à lui. Aucun des deux ne coûte de points. Rester entre les deux, ou changer de chemin très
-tard, compte en revanche comme un écart d'alignement. Quand l'arrivée par l'arrière est retenue,
+tard, compte en revanche comme un écart d'alignement. Quand l'avion est resté loin des deux, c'est la
+pente qu'il a suivie qui dit lequel il volait. Quand l'arrivée par l'arrière est retenue,
 Discord et l'image le disent.
 
 Par l'arrière, la pente mène les yeux du pilote à 50 ft au-dessus du pont quand il franchit l'arrière
@@ -797,7 +798,9 @@ haut ; Case II entre les deux. Le message Discord et l'image l'affichent (par ex
 (night) ») ; quand une donnée manque, rien n'est affiché plutôt qu'un cas deviné. Le rapport
 indique aussi ce que le pilote a réellement volé — circuit avec break et virage final, ou longue
 finale droite — et signale quand les deux ne concordent pas, sans jamais retirer de points pour
-cela. Plusieurs réglages (ce que DCS appelle « nuit », la densité d'un nuage prédéfini) sont encore
+cela. Pour un Harrier sur le Tarawa, la nuit seule ne déclenche pas ce signal : avec des jumelles de
+vision nocturne, le manuel permet le circuit normal, et le programme ne peut pas savoir si le pilote
+en porte. Plusieurs réglages (ce que DCS appelle « nuit », la densité d'un nuage prédéfini) sont encore
 des hypothèses à vérifier en mission contre l'annonce réelle du Marshal.
 
 **La finale droite (straight-in) est notée.** Un pilote qui arrive ailes à plat, dans l'axe, depuis

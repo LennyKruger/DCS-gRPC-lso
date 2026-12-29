@@ -295,7 +295,9 @@ spot are then graded in place of the hover abeam and the cross (`project-derived
 between 300 ft and the slope is on reference on both. The lineup reference is the approach axis the
 aircraft flew, offset to port or over the stern on the tramline (both `OFFICIAL`, NAVAIR
 00-80T-111 sections 6.3 and 6.5.2): the one with the smallest worst lineup angle between 463 and 50 m
-astern of the spot, the port one on a tie (`PROJECT-DERIVED`, `vstol_assessment.approach_axis`). Each touchdown value is a single reading: small reads `OK`,
+astern of the spot, the port one on a tie; an aircraft 3 degrees or more off both is read from the one
+whose slope it followed best (`project-derived-v11`) (`PROJECT-DERIVED`,
+`vstol_assessment.approach_axis`). Each touchdown value is a single reading: small reads `OK`,
 moderate `(OK)`, gross `--`. The worst episode or reading decides, and the points follow the grade: `_OK_`
 5.0, `OK` 4.0, `(OK)` 3.0, `--` 2.0, `WO` 1.0, `C` 0.0 (`OFFICIAL` scale, NAVAIR 00-80T-111
 section 16.7).

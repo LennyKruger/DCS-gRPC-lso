@@ -87,11 +87,12 @@ pub struct DbPass {
     /// Case DCS's Marshal is expected to order (ED's rule): `I`, `II`, `III` or
     /// `indeterminate`; `None` when it was not assessed.
     pub ordered_case: Option<String>,
-    /// NATOPS-minima case, diagnostic only.
+    /// NATOPS-minima case, diagnostic only. `indeterminate` on a V/STOL ship at night in Case I or
+    /// II weather: it hangs on night vision devices.
     pub natops_case: Option<String>,
     /// NATOPS night window (sunset + 30 min to sunrise − 30 min) at the carrier; `None` unknown.
     pub night: Option<bool>,
-    /// `overhead_pattern`, `straight_in` or `unknown`; `None` for V/STOL or when not assessed.
+    /// `overhead_pattern`, `straight_in` or `unknown`; `None` when not assessed.
     pub flown_approach: Option<String>,
 }
 

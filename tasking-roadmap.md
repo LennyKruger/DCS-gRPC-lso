@@ -95,14 +95,19 @@ live.
 
 La capture source à 20 Hz et la continuité du lecteur ont été confirmées sur le corpus humain
 `-vv` du 7 septembre, alors que la livraison restait tardive (p95 690–830 ms, max 870–1 020 ms).
-Les évictions du ring ne constituent pas une perte lecteur. La cause du retard reste inconnue et a
+Les évictions du ring ne constituent pas une perte lecteur. La cause du retard reste inconnue. Un
+indice, sur le serveur local avec des avions de l'IA (28-29 décembre 2026, `-vv`) : le retard croît
+avec le nombre de passes enregistrées ensemble. p95 de 90 à 100 ms pour une passe seule, 190 à
+300 ms pour deux (l'appel de lecture lui-même passant de 40 à 230-300 ms), 1 070 ms et 3 000 ms au
+plus pour la seule passe observée avec trois ; jamais de perte ni de trou de capture. Le retard a
 déjà coïncidé, avant la séparation de ces métriques, avec un gap agrégé supérieur à 1 000 ms qui a
 rendu une note indisponible sur un autre run.
 
 À faire :
 
 - mesurer CPU, mémoire, tick DCS, débit disque et files côté serveur dédié pendant un run humain ;
-- comparer le même scénario avec et sans traces `-vv` ;
+- comparer le même scénario avec et sans traces `-vv`, et avec une, deux puis trois passes
+  enregistrées ensemble ;
 - isoler la lecture bufferisée dans une tâche de drain continu vers une queue locale bornée si la
   mesure montre que les autres RPC ou traitements LSO retardent encore l’acquisition ;
 - ne modifier ni la politique unary ni les seuils de fraîcheur sans nouvelle preuve.
@@ -296,7 +301,11 @@ groove de 15 à 18 s (médiane 20 s, 55 au-dessus de 18 s) : à regarder avant d
 - **Estimation Rust du brin.** Sur traps isolés et vérité indépendante, vérifier
   `arrest_deceleration_onset_time`, la corrélation via onset et la fenêtre de 1,2 s. Couvrir les
   câbles 1–4, plusieurs pilotes/types, bolter/T&G et absence de LQM ; le replay ACMI ne peuple pas
-  `plane.velocity` et ne peut pas valider ce chemin.
+  `plane.velocity` et ne peut pas valider ce chemin. Observé avec des F/A-18C de l'IA (cinq traps,
+  28-29 décembre 2026) : aucun brin nommé, parce que le contact DCS précède de 10 à 30 ms l'onset de
+  décélération alors que la règle exige qu'il le suive. Le brin DCS y est chaque fois le dernier
+  franchi avant le contact (174 à 207 ms avant), et non le premier dans la fenêtre de 1,2 s : à
+  vérifier avec des pilotes humains avant de toucher à la règle. La note n'en dépend pas.
 - **Couverture continue de la finale CATOBAR — non revalidée en mission live.** Les portes ne
   décident plus de l'éligibilité quand une trajectoire existe (`catobar_final_coverage`) : la
   trajectoire doit atteindre 463 m sans intervalle de plus de 300 ms. Aucune note locale ne change
@@ -535,7 +544,8 @@ trouvés viennent du script MOOSE `Ops.Airboss`, qui est un précédent logiciel
   aux valeurs CATOBAR pour le groove.
 
 **Chantier approuvé le 28 décembre 2026 : Case III V/STOL (AV-8B/Tarawa). Axe, pente et phases par
-l'arrière codés et essayés sur la seule simulation ; diagnostic NATOPS et vols restent à faire.** Le plan
+l'arrière et diagnostic NATOPS codés, essayés sur la simulation ; cas, axe et pente aussi lus en
+direct sur des avions de l'IA. Les vols humains restent à faire.** Le plan
 de détection du cas l'avait laissé de côté (`docs/CASE_RECOVERY_DETECTION_PLAN_2026-09-26.md`, §7).
 Le Case III CATOBAR se réutilise jusqu'à environ 1 NM du navire ; l'axe d'approche et la fin de
 passe sont propres au V/STOL.
@@ -553,29 +563,27 @@ Doctrine (NAVAIR 00-80T-111, juillet 2004, §6.5 et §6.6) :
 - Nuit avec NVG : décalage à bâbord, pas avant l'appel « Ball ». Jour : décalage permis.
 
 Le groove se note depuis l'axe et la pente de l'approche volée, tramline ou bâbord
-(`project-derived-v10`, règles et résultats dans [AGENTS.md](AGENTS.md), « Notation V/STOL par
-épisodes »). La mise en production de cette version reste à décider par l'utilisateur. Limites
-constatées sur les passes simulées de `src/vstol_simulation.rs` (géométrie supposée) :
+(`project-derived-v11`, règles et résultats dans [AGENTS.md](AGENTS.md), « Notation V/STOL par
+épisodes »). La mise en production de cette version reste à décider par l'utilisateur. Limite
+constatée sur les passes simulées de `src/vstol_simulation.rs` (géométrie supposée) :
 
-- **Par l'arrière, un écart gardé à bâbord de la tramline sort `C` au lieu de `--` à partir d'une
-  dizaine de mètres** (12 m testés) : l'axe bâbord devient le plus proche et sa pente, plus haute, la
-  référence. Le même écart à tribord sort `--`. Une règle pour départager les deux axes avec la
-  hauteur, en plus du lineup, est possible ; à n'écrire qu'après des vols humains.
 - **Décalé à bâbord, suivre l'OLS jusqu'à la rampe sort `C`.** Le §6.3 demande 120 ft par le travers
   du spot, plus haut que là où l'OLS mène : la règle est conservée, à confirmer en vol.
+
+Essais avec l'IA des 28 et 29 décembre 2026 (détail dans AGENTS.md) : de nuit ou sous brouillard,
+l'AV-8B de l'IA ne se pose pas, et de jour il se pose toujours par un circuit, loin devant le spot.
+Aucune passe par l'arrière n'a donc été posée : le palier, le stationnaire au-dessus du spot et la
+note qui en sort ne peuvent être exercés que par un pilote.
 
 MOOSE `Ops.Airboss` a aussi deux références : en Case III, 120 ft au-dessus du spot, au lieu de par
 le travers.
 
-Étapes restantes :
+Étape restante :
 
-4. Corriger le diagnostic NATOPS sur le Tarawa : `natops-minima-v1` applique la règle du porte-avions
-   et classe toute nuit en Case III. Renseigner `flown_approach`, aujourd'hui absent en V/STOL. Aucune
-   note n'en dépend.
 5. Voler les deux approches avec un pilote humain, de préférence après les passes Case 1 de l'étape 2
    du chantier précédent, qui calibrent la descente et le contact. Y vérifier le choix de l'axe
    (`vstol_assessment.approach_axis`) : fenêtre de 463 à 50 m, décalage après l'appel « Ball », cross
-   anticipé. Par l'arrière, y vérifier aussi la pente (`vstol_assessment.groove.slope`, et la ball
+   anticipé, et choix par la pente loin des deux axes (`nearest_slope_neither_axis_held`). Par l'arrière, y vérifier aussi la pente (`vstol_assessment.groove.slope`, et la ball
    vue par le pilote quand LSO le lit sur la pente), le palier et le stationnaire au-dessus du spot
    (`level_over_deck`, `hover_over_spot`), et relire Discord et le PNG.
 
@@ -588,7 +596,9 @@ le travers.
   stationnaire par le travers et de la translation (`PROJECT-DERIVED`, aucune source chiffrée) ;
 - si DCS calcule la ball du Tarawa depuis l'œil du pilote, et l'assiette en approche : à 8° à cabrer,
   l'œil est environ 0,5 m plus haut que LSO ne le lit ;
-- la valeur de `natops_case` de nuit sur le Tarawa, NVG inconnues ;
+- **le cas affiché pour un Harrier de nuit** : Discord et le PNG écrivent « Case III (night) », la
+  règle ED du Marshal, alors qu'un pilote sous NVG peut voler un Case 1 et que rien ne montre que
+  DCS annonce un cas pour le Tarawa. Garder, retirer ou écrire autrement en V/STOL ;
 - le guidage disponible : d'après un fil du forum DCS (topic 186263, DCS 2.5.2), l'AV-8B ne reçoit
   pas l'ICLS du Tarawa et arrive au TACAN ; aucun correctif trouvé, à vérifier sur la version
   actuelle.
@@ -629,7 +639,10 @@ Plan approuvé le 27 septembre 2026 : `docs/CASE_RECOVERY_DETECTION_PLAN_2026-09
   (straight-in de jour, discordance D4 avec sa note et son diagnostic), C9-c (pattern overhead en
   conditions Case III), C9-e (virage de correction > 10° dans la finale), C9-f (finale décalée de
   3°), C9-g (`_OK_` sans temps de groove), plusieurs pilotes et types, et la comparaison à
-  l'appréciation d'un LSO humain.
+  l'appréciation d'un LSO humain. Six Case III de l'IA (28-29 décembre 2026, cinq F/A-18C et un
+  F-14B, de nuit ou sous brouillard) confirment l'entrée et le cas, sans rien dire de la note : aucun
+  pilote ni LSO humain. C9-c n'a pas été obtenu avec l'IA au porte-avions ; la discordance n'a été
+  lue en direct qu'au Tarawa, sur un AV-8B de l'IA.
 
 ## Décisions produit encore ouvertes
 
