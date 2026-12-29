@@ -104,6 +104,9 @@ const MAX_TRACK_SAMPLES: usize = 72_000;
 /// pattern chart, waveoff diagnosis and telemetry-quality accounting, never
 /// for gate/grading evidence.
 const PATTERN_DATUM_STRIDE: u32 = 4;
+/// V/STOL: longest time between two of those samples when the source delivers more of them. It is
+/// what one in four gives at 20 Hz.
+const VSTOL_PATTERN_DATUM_SPACING_S: f64 = 0.2;
 /// Upper bound on `trajectory_deviations`, the continuous groove-to-touchdown GS/lineup
 /// series. A groove is a few tens of seconds at 10-20 Hz, so this is a defensive cap, not
 /// an expected limit.
@@ -706,6 +709,8 @@ enum CaseIGrooveState {
 
 #[derive(Debug, Clone)]
 struct CaseIGrooveDetector {
+    /// The last turn arms, and its roll-out is confirmed, at or below this altitude.
+    last_turn_max_altitude_ft: f64,
     state: CaseIGrooveState,
     last_time_dcs: Option<f64>,
     branch_min_x: f64,
@@ -718,7 +723,14 @@ struct CaseIGrooveDetector {
 
 impl Default for CaseIGrooveDetector {
     fn default() -> Self {
+        Self::with_last_turn_below(CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT)
+    }
+}
+
+impl CaseIGrooveDetector {
+    fn with_last_turn_below(last_turn_max_altitude_ft: f64) -> Self {
         Self {
+            last_turn_max_altitude_ft,
             state: CaseIGrooveState::SearchingPattern,
             last_time_dcs: None,
             branch_min_x: f64::MAX,
@@ -1224,9 +1236,13 @@ pub fn catobar_final_coverage(
     trajectory: &[TrajectoryDeviation],
     groove_entry_time: Option<f64>,
 ) -> FinalCoverage {
-    let Some(first) = trajectory.first() else {
+    let captures: Vec<(f64, f64)> = trajectory
+        .iter()
+        .map(|sample| (sample.timestamp_dcs, sample.distance_m))
+        .collect();
+    trajectory_coverage(&captures).unwrap_or_else(|| {
         let covered = gates.all_valid(groove_entry_time);
-        return FinalCoverage {
+        FinalCoverage {
             covered,
             basis: "gates",
             reason: if covered {
@@ -1238,21 +1254,27 @@ pub fn catobar_final_coverage(
             closest_distance_m: None,
             max_sample_gap_ms: None,
             max_sample_gap_at_distance_m: None,
-        };
-    };
-    let closest = trajectory
+        }
+    })
+}
+
+/// The coverage of a continuous series, given as the capture time and distance of its samples.
+/// `None` when it is empty.
+fn trajectory_coverage(captures: &[(f64, f64)]) -> Option<FinalCoverage> {
+    let (_, from_distance_m) = *captures.first()?;
+    let closest = captures
         .iter()
-        .map(|sample| sample.distance_m)
+        .map(|(_, distance_m)| *distance_m)
         .fold(f64::INFINITY, f64::min);
     let mut max_gap: Option<(f64, f64)> = None;
     let mut time_goes_back = false;
-    for pair in trajectory.windows(2) {
-        let gap_ms = (pair[1].timestamp_dcs - pair[0].timestamp_dcs) * 1_000.0;
+    for pair in captures.windows(2) {
+        let gap_ms = (pair[1].0 - pair[0].0) * 1_000.0;
         // A NaN interval counts as time going back, never as a covered one.
         if gap_ms.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
             time_goes_back = true;
         } else if max_gap.is_none_or(|(longest, _)| gap_ms > longest) {
-            max_gap = Some((gap_ms, pair[1].distance_m));
+            max_gap = Some((gap_ms, pair[1].1));
         }
     }
     let reason = if closest > GATE_QUARTER_NM {
@@ -1264,15 +1286,15 @@ pub fn catobar_final_coverage(
     } else {
         "covered"
     };
-    FinalCoverage {
+    Some(FinalCoverage {
         covered: reason == "covered",
         basis: "continuous_trajectory",
         reason,
-        from_distance_m: Some(first.distance_m),
+        from_distance_m: Some(from_distance_m),
         closest_distance_m: Some(closest),
         max_sample_gap_ms: max_gap.map(|(gap_ms, _)| gap_ms),
         max_sample_gap_at_distance_m: max_gap.map(|(_, distance)| distance),
-    }
+    })
 }
 
 /// GS/lineup deviation computed at one aircraft position along the final approach, using the
@@ -1685,7 +1707,7 @@ impl CaseIGrooveDetector {
     }
 
     fn reset_branch(&mut self) {
-        *self = Self::default();
+        *self = Self::with_last_turn_below(self.last_turn_max_altitude_ft);
     }
 
     fn observe(&mut self, observation: CaseIGrooveObservation) -> CaseIGrooveUpdate {
@@ -1741,7 +1763,7 @@ impl CaseIGrooveDetector {
 
         if self.state == CaseIGrooveState::PatternObserved
             && observation.inbound
-            && observation.altitude_relative_ft <= CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT
+            && observation.altitude_relative_ft <= self.last_turn_max_altitude_ft
             && observation.bank_deg.abs() > GROOVE_ROLLOUT_MAX_BANK_DEG
         {
             self.state = CaseIGrooveState::LastTurnArmed;
@@ -1755,7 +1777,7 @@ impl CaseIGrooveDetector {
         }
 
         if !observation.inbound
-            || observation.altitude_relative_ft > CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT
+            || observation.altitude_relative_ft > self.last_turn_max_altitude_ft
             || observation.capture_gap_ms > SAMPLE_GAP_WARNING_MS
             || observation.bank_deg.abs() > GROOVE_ROLLOUT_MAX_BANK_DEG
         {
@@ -1804,7 +1826,10 @@ impl CaseIGrooveDetector {
             stability_duration_s: observation.time_dcs - rollout_started_at_dcs,
             stability_sample_count: self.rollout_sample_count,
             trigger: CASE_I_GROOVE_TRIGGER,
-            criteria: GrooveEntryCriteria::default(),
+            criteria: GrooveEntryCriteria {
+                last_turn_arm_max_altitude_ft: self.last_turn_max_altitude_ft,
+                ..GrooveEntryCriteria::default()
+            },
             rollout_started_at_dcs,
             altitude_relative_ft: observation.altitude_relative_ft,
             inbound_progress_mps: quality.inbound_progress_mps,
@@ -1812,7 +1837,13 @@ impl CaseIGrooveDetector {
             port_lineup_corridor_reached: self.corridor_reached,
             port_lineup_corridor_crossing_time_dcs: self.corridor_crossing_time_dcs,
             last_turn_arm_state: "last_turn_armed",
-            last_turn_arm_reason: "port_pattern_turn_observed_below_600_ft_while_inbound",
+            last_turn_arm_reason: if self.last_turn_max_altitude_ft
+                > CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT
+            {
+                "port_pattern_turn_above_600_ft"
+            } else {
+                "port_pattern_turn_observed_below_600_ft_while_inbound"
+            },
             decision_semantics:
                 "physical_rollout_bank_and_inbound_only_quality_diagnostics_do_not_block",
         }
@@ -2646,8 +2677,9 @@ impl Track {
         }
         // DCS does not always send a touchdown event for a V/STOL landing (AI AV-8Bs on the
         // Tarawa, 21 December 2026: two events for eight landings). The aircraft resting on the
-        // deck then establishes it.
-        if self.grading.is_none() && self.entered_groove {
+        // deck then establishes it, whether or not the live groove (below 300 ft) was entered and
+        // over a DCS waveoff call, as an event does: an aircraft is only tracked in flight.
+        if matches!(self.grading, None | Some(Grading::WaveoffUnknown)) {
             if let Some(settled) = self
                 .vstol_recorder
                 .as_ref()
@@ -3178,7 +3210,8 @@ impl Track {
         } else {
             let keep = self
                 .pattern_datum_counter
-                .is_multiple_of(PATTERN_DATUM_STRIDE);
+                .is_multiple_of(PATTERN_DATUM_STRIDE)
+                || self.vstol_pattern_datum_due(plane.time);
             self.pattern_datum_counter = self.pattern_datum_counter.wrapping_add(1);
             keep
         };
@@ -3377,6 +3410,16 @@ impl Track {
         );
         tracing::debug!("first correlated touchdown recorded");
         true
+    }
+
+    /// The graded V/STOL groove is rebuilt from `datums`: one sample in four of a 10 Hz source
+    /// would leave 400 ms between two of them, more than a capture gap.
+    fn vstol_pattern_datum_due(&self, time_dcs: f64) -> bool {
+        self.carrier_info.is_vstol()
+            && self
+                .datums
+                .last()
+                .is_some_and(|last| time_dcs - last.time >= VSTOL_PATTERN_DATUM_SPACING_S - 1.0e-6)
     }
 
     /// V/STOL: the aircraft still holds near the deck (`VstolRecorder::holding_near_the_deck`),
@@ -3705,6 +3748,7 @@ impl Track {
                         .telemetry_quality
                         .vstol_episode_blocking_cause()
                         .map(Completeness::as_str),
+                    policy: self.grading_config.vstol_policy(),
                 },
             ))
         });
@@ -5566,6 +5610,7 @@ fn capture_gate(
 /// One sample's worth of input for `replay_gate_and_trajectory`: an already-converted
 /// approach-frame position, matching a persisted `Datum`'s `time`/`x`/`y`/`alt`/`roll_deg`/
 /// `telemetry_valid`/`skew_ms` fields exactly.
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ReplaySample {
     pub time: f64,
     pub x: f64,
@@ -5860,8 +5905,11 @@ pub(crate) struct VstolGrooveReplay {
     pub series: Vec<TrajectoryDeviation>,
     /// The slope reference of the approach flown.
     pub slope: GrooveSlope,
-    /// The aircraft stayed above `VSTOL_GROOVE_CEILING_FT` for the whole groove: `series` then holds
-    /// those samples.
+    /// Whether the groove was observed well enough, from every valid sample captured between the
+    /// first and the last graded one: a sample left out of `series` for what the pilot flew is
+    /// not a hole in the recording. `None` without a graded sample.
+    pub coverage: Option<FinalCoverage>,
+    /// The aircraft stayed above `VSTOL_GROOVE_CEILING_FT` for the whole groove.
     pub above_ceiling: bool,
     pub end_time_dcs: Option<f64>,
     /// `abeam_the_spot`, `ramp` (over the stern: level flight over the deck begins there),
@@ -5870,12 +5918,15 @@ pub(crate) struct VstolGrooveReplay {
     pub end_basis: &'static str,
 }
 
-/// Highest altitude above the water of a graded V/STOL groove sample, that of the live trajectory:
-/// it keeps the overhead pattern (600 to 1 000 ft) out of the series.
+/// A V/STOL groove flown above this altitude over the water all the way is not a final that can be
+/// graded better than `--`: it is the highest altitude of the live trajectory.
 pub(crate) const VSTOL_GROOVE_CEILING_FT: f64 = 500.0;
 
-/// One groove sample before the approach axis is known: every guard of the graded series but the
-/// lineup one, which is measured from that axis, and the ceiling, which is only named.
+/// Highest last turn looked for when none was found under `CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT`:
+/// the altitude above which nothing is recorded (`Track::next_sample`).
+const VSTOL_HIGH_LAST_TURN_MAX_ALTITUDE_FT: f64 = 1_100.0;
+
+/// One valid groove sample before the approach axis is known.
 #[derive(Debug, Clone, Copy)]
 struct VstolGrooveSample {
     time: f64,
@@ -5885,16 +5936,14 @@ struct VstolGrooveSample {
     alt: f64,
     roll_deg: f64,
     track_angle_deg: f64,
-    above_ceiling: bool,
+    inbound: bool,
 }
 
 /// A groove found in the recording, before its axis is chosen and its deviations are measured.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct VstolGrooveSamples {
     entry: Option<GrooveEntryEvidence>,
     samples: Vec<VstolGrooveSample>,
-    /// The aircraft flew away from the ship afterwards: this was a pass over it, not the final.
-    flown_away_since: bool,
     end_time_dcs: Option<f64>,
     end_basis: &'static str,
 }
@@ -5902,66 +5951,60 @@ struct VstolGrooveSamples {
 /// The V/STOL groove of `crate::vstol_grading`, from samples in the approach frame (V/STOL: `x`
 /// astern of abeam the spot along the deck axis, `y` from the approach axis, `alt` above the
 /// water). Same pure Case I roll-out and Case III straight-in detectors as the CATOBAR groove
-/// (`replay_gate_trajectory_and_groove`); a branch reset (the aircraft flew away from the ship)
-/// starts the search again. The series keeps the guards of the V/STOL trajectory (valid,
-/// inbound, at most 500 ft, within 10° of the approach axis, at least
-/// `TRAJECTORY_MIN_DISTANCE_M`), its lineup and the 10° guard measured from the axis the groove
-/// was flown on (`ApproachAxisChoice`: the port axis, or the tramline), its slope from the one of
-/// that approach (`VstolReference::slope`), and ends abeam the spot, over the stern at the ramp,
-/// or at `phase_end_time_dcs` when the hover, the cross or the descent began before. A groove that
-/// passed abeam the spot is put aside and the search starts again: a later groove replaces it, so
-/// that a first pass over the ship (AI AV-8Bs, 21 December 2026: straight over it at 800 ft
-/// before the pattern) does not stand for the final. A groove without two samples at or below the
-/// ceiling is measured on what was flown above it, unless the aircraft flew away from the ship
-/// afterwards: a final seen from end to end is graded, however high. The detectors read the lineup from the port
-/// axis on either approach: they decide outside 3/4 NM or on the bank, where 21 m change nothing.
-/// Nothing is interpolated.
+/// (`replay_gate_trajectory_and_groove`). A last turn finished above 600 ft is looked for only
+/// when nothing else was found, so that it is graded as the high final it is instead of not at
+/// all.
+///
+/// The series holds the inbound samples within 10° of the approach axis and at least
+/// `TRAJECTORY_MIN_DISTANCE_M` out, at whatever altitude, from the groove entry on. Its lineup and
+/// the 10° guard are measured from the axis the groove was flown on (`ApproachAxisChoice`: the
+/// port axis, or the tramline), its slope from the one of that approach (`VstolReference::slope`).
+/// It ends abeam the spot, over the stern at the ramp, or at `phase_end_time_dcs` when the hover,
+/// the cross or the descent began before. The detectors read the lineup from the port axis on
+/// either approach: they decide outside 3/4 NM or on the bank, where 21 m change nothing. Nothing
+/// is interpolated.
 pub(crate) fn replay_vstol_groove(
     samples: impl IntoIterator<Item = ReplaySample>,
     reference: &VstolReference,
     phase_end_time_dcs: Option<f64>,
 ) -> VstolGrooveReplay {
-    let found = find_vstol_groove(samples, phase_end_time_dcs);
-    let below_ceiling: Vec<VstolGrooveSample> = found
-        .samples
-        .iter()
-        .copied()
-        .filter(|sample| !sample.above_ceiling)
-        .collect();
-    let measured = measure_vstol_groove(&found, &below_ceiling, reference);
-    // One sample alone is the noise forgiven everywhere else: it says nothing of a final.
-    if measured.series.len() >= 2 || found.flown_away_since {
-        return measured;
-    }
-    let whole = measure_vstol_groove(&found, &found.samples, reference);
-    if whole.series.len() <= measured.series.len() {
-        return measured;
-    }
-    VstolGrooveReplay {
-        above_ceiling: true,
-        ..whole
-    }
+    let samples: Vec<ReplaySample> = samples.into_iter().collect();
+    let found = [
+        CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT,
+        VSTOL_HIGH_LAST_TURN_MAX_ALTITUDE_FT,
+    ]
+    .into_iter()
+    .find_map(|last_turn_max_altitude_ft| {
+        find_vstol_groove(&samples, phase_end_time_dcs, last_turn_max_altitude_ft)
+    })
+    .unwrap_or(VstolGrooveSamples {
+        entry: None,
+        samples: Vec::new(),
+        end_time_dcs: None,
+        end_basis: "no_groove_entry",
+    });
+    measure_vstol_groove(found, reference)
 }
 
-/// Axis, slope and deviations of the groove `found`, from `samples`, all of its samples or those
-/// at or below the ceiling.
+/// Axis, slope and deviations of the groove `found`.
 fn measure_vstol_groove(
-    found: &VstolGrooveSamples,
-    samples: &[VstolGrooveSample],
+    found: VstolGrooveSamples,
     reference: &VstolReference,
 ) -> VstolGrooveReplay {
-    let entry = found.entry.clone();
-    let mut end_time_dcs = found.end_time_dcs;
-    let mut end_basis = found.end_basis;
+    let VstolGrooveSamples {
+        entry,
+        samples,
+        mut end_time_dcs,
+        mut end_basis,
+    } = found;
     let approach_axis = entry.is_some().then(|| {
+        let inbound = || samples.iter().filter(|sample| sample.inbound);
         ApproachAxisChoice::from_positions(
-            samples.iter().map(|sample| (sample.x, sample.y)),
+            inbound().map(|sample| (sample.x, sample.y)),
             reference.tramline_starboard_of_port_axis_m(),
         )
         .settled_by_slope(
-            samples
-                .iter()
-                .map(|sample| (sample.x, sample.y, sample.alt)),
+            inbound().map(|sample| (sample.x, sample.y, sample.alt)),
             reference,
         )
     });
@@ -5977,8 +6020,12 @@ fn measure_vstol_groove(
         reference.port_slope()
     };
     let mut series: Vec<TrajectoryDeviation> = Vec::new();
+    // Time and distance of the samples captured so far, from the first graded one on, and how many
+    // of them come up to the last graded one.
+    let mut captures: Vec<(f64, f64)> = Vec::new();
+    let mut captures_to_last_graded = 0;
     for sample in samples {
-        let VstolGrooveSample { time, x, alt, .. } = *sample;
+        let VstolGrooveSample { time, x, alt, .. } = sample;
         // Over the stern, what follows the ramp is level flight over the deck, graded as a phase.
         if over_the_stern && x < slope.foot_astern_of_spot_m {
             end_time_dcs = Some(time);
@@ -5986,12 +6033,17 @@ fn measure_vstol_groove(
             break;
         }
         let y = sample.y - axis_y;
-        if !within_groove_lineup(y, x) {
+        let graded = sample.inbound && within_groove_lineup(y, x);
+        if graded || !series.is_empty() {
+            captures.push((time, x));
+        }
+        if !graded {
             continue;
         }
         if series.len() >= MAX_TRAJECTORY_SAMPLES {
             break;
         }
+        captures_to_last_graded = captures.len();
         let (gs_deviation_deg, lineup_deg) =
             trajectory_deviation_angles_deg(slope.height_error_m(alt, x), y, x);
         let sink_rate_mps = sink_rate_since(series.last(), alt, time);
@@ -6007,30 +6059,45 @@ fn measure_vstol_groove(
             sink_rate_mps,
         });
     }
+    captures.truncate(captures_to_last_graded);
+    // One sample alone below the ceiling is the noise forgiven everywhere else.
+    let below_ceiling = series
+        .iter()
+        .filter(|sample| m_to_ft(sample.alt_m) <= VSTOL_GROOVE_CEILING_FT)
+        .count();
     VstolGrooveReplay {
         entry,
         approach_axis,
+        coverage: trajectory_coverage(&captures),
+        above_ceiling: below_ceiling < 2 && series.len() > below_ceiling,
         series,
         slope,
-        above_ceiling: false,
         end_time_dcs,
         end_basis,
     }
 }
 
-/// The groove `replay_vstol_groove` grades: its entry, its samples and its end.
+/// The groove `replay_vstol_groove` grades, its last turn finished no higher than
+/// `last_turn_max_altitude_ft`.
+///
+/// A groove that passed abeam the spot is put aside and the search starts again: a later groove
+/// replaces it, and an aircraft that flew away from the ship afterwards discards it. A pass over
+/// the ship (AI AV-8Bs, 21 December 2026: straight over it at 800 ft before the pattern) never
+/// stands for the final. The search is over once the hover, the cross or the descent has begun.
 fn find_vstol_groove(
-    samples: impl IntoIterator<Item = ReplaySample>,
+    samples: &[ReplaySample],
     phase_end_time_dcs: Option<f64>,
-) -> VstolGrooveSamples {
+    last_turn_max_altitude_ft: f64,
+) -> Option<VstolGrooveSamples> {
     let mut groove: Vec<VstolGrooveSample> = Vec::new();
     let mut gate_samples: VecDeque<ApproachSample> = VecDeque::new();
     let mut previous_x = f64::MAX;
     let mut previous_time: Option<f64> = None;
-    let mut case_i = CaseIGrooveDetector::default();
+    let mut case_i = CaseIGrooveDetector::with_last_turn_below(last_turn_max_altitude_ft);
     let mut case_iii = CaseIIIGrooveDetector::default();
     let mut entry: Option<GrooveEntryEvidence> = None;
     let mut finished: Option<VstolGrooveSamples> = None;
+    let mut phase_end = None;
 
     for ReplaySample {
         time,
@@ -6040,31 +6107,28 @@ fn find_vstol_groove(
         valid,
         skew_ms,
         roll_deg,
-    } in samples
+    } in samples.iter().copied()
     {
+        // A sample no later than the one before it says nothing new, and must not start the
+        // search again.
+        if previous_time.is_some_and(|previous| time <= previous) {
+            continue;
+        }
+        phase_end = phase_end_time_dcs.filter(|phase_end| time >= *phase_end);
+        if phase_end.is_some() {
+            break;
+        }
         let capture_gap_ms = previous_time.map_or(0.0, |previous| (time - previous) * 1_000.0);
         previous_time = Some(time);
-        if entry.is_some() {
-            if let Some(phase_end) = phase_end_time_dcs.filter(|phase_end| time >= *phase_end) {
-                return VstolGrooveSamples {
-                    entry,
-                    samples: groove,
-                    flown_away_since: false,
-                    end_time_dcs: Some(phase_end),
-                    end_basis: "phase_start",
-                };
-            }
-            if valid && x < TRAJECTORY_MIN_DISTANCE_M {
-                finished = Some(VstolGrooveSamples {
-                    entry: entry.take(),
-                    samples: std::mem::take(&mut groove),
-                    flown_away_since: false,
-                    end_time_dcs: Some(time),
-                    end_basis: "abeam_the_spot",
-                });
-                case_i = CaseIGrooveDetector::default();
-                case_iii = CaseIIIGrooveDetector::default();
-            }
+        if entry.is_some() && valid && x < TRAJECTORY_MIN_DISTANCE_M {
+            finished = Some(VstolGrooveSamples {
+                entry: entry.take(),
+                samples: std::mem::take(&mut groove),
+                end_time_dcs: Some(time),
+                end_basis: "abeam_the_spot",
+            });
+            case_i = CaseIGrooveDetector::with_last_turn_below(last_turn_max_altitude_ft);
+            case_iii = CaseIIIGrooveDetector::default();
         }
         if x <= 0.0 {
             previous_x = x;
@@ -6073,16 +6137,14 @@ fn find_vstol_groove(
 
         let is_inbound = x < previous_x;
         let lineup_deg = y.atan2(x).to_degrees();
-        let in_approach = m_to_ft(alt) <= VSTOL_GROOVE_CEILING_FT;
-        let lined_up = lineup_deg.abs() <= 10.0;
         gate_samples.push_back(ApproachSample {
             time,
             x,
             y,
             alt,
             valid: valid && is_inbound,
-            in_approach,
-            lined_up,
+            in_approach: m_to_ft(alt) <= VSTOL_GROOVE_CEILING_FT,
+            lined_up: lineup_deg.abs() <= 10.0,
             skew_ms,
         });
         while gate_samples
@@ -6118,13 +6180,12 @@ fn find_vstol_groove(
                 ));
                 groove.clear();
             }
+            // The aircraft flew away from the ship.
             CaseIGrooveUpdate::BranchReset => {
                 entry = None;
+                finished = None;
                 case_iii = CaseIIIGrooveDetector::default();
                 groove.clear();
-                if let Some(finished) = &mut finished {
-                    finished.flown_away_since = true;
-                }
             }
             _ => {}
         }
@@ -6152,7 +6213,7 @@ fn find_vstol_groove(
             groove.clear();
         }
 
-        if entry.is_some() && valid && is_inbound && x >= TRAJECTORY_MIN_DISTANCE_M {
+        if entry.is_some() && valid && x >= TRAJECTORY_MIN_DISTANCE_M {
             groove.push(VstolGrooveSample {
                 time,
                 x,
@@ -6161,26 +6222,25 @@ fn find_vstol_groove(
                 roll_deg,
                 track_angle_deg: groove_quality_measurement(&gate_samples)
                     .map_or(0.0, |quality| quality.track_angle_deg),
-                above_ceiling: !in_approach,
+                inbound: is_inbound,
             });
         }
         previous_x = x;
     }
 
-    match (entry, finished) {
-        (Some(entry), _) => VstolGrooveSamples {
-            entry: Some(entry),
-            samples: groove,
-            flown_away_since: false,
-            end_time_dcs: previous_time,
-            end_basis: "end_of_recording",
+    let Some(entry) = entry else {
+        return finished;
+    };
+    Some(VstolGrooveSamples {
+        entry: Some(entry),
+        samples: groove,
+        end_time_dcs: phase_end.or(previous_time),
+        end_basis: if phase_end.is_some() {
+            "phase_start"
+        } else {
+            "end_of_recording"
         },
-        (None, Some(finished)) => finished,
-        (None, None) => VstolGrooveSamples {
-            end_basis: "no_groove_entry",
-            ..VstolGrooveSamples::default()
-        },
-    }
+    })
 }
 
 /// Whether a DCS LQM comment opens with a `GRADE:WO` waveoff/go-around grade (e.g. `LSO:

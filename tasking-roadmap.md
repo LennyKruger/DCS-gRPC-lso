@@ -169,14 +169,15 @@ fichier d'essai aux valeurs compilées. Les réglages existants sont `correction
 `aoa.cap_at_ok_parentheses` (éteint par défaut), les tailles d'écart de pente et de lineup
 (`small_deg`/`moderate_deg`/`gross_deg`), `aoa.gross_deg`, les quatre délais de correction
 (`corrections.deadlines`), les limites du Cut et de `_OK_` (`cut`, `perfect`), les durées minimales
-d'AoA et les amplitudes d'oscillation. Ce socle n'a jamais tourné en mission live : vérifier au premier
+d'AoA et les amplitudes d'oscillation, ainsi que les tolérances du Harrier (`[grading.vstol]`).
+Ce socle n'a jamais tourné en mission live : vérifier au premier
 déploiement la ligne de démarrage « grading configuration », le bloc `grading_config` d'un rapport
 et les colonnes `grading_profile`/`grading_config_sha256` de la base.
 
 Reste à faire :
 
 - externaliser, par petits lots et seulement si un besoin apparaît, détection de groove,
-  grading V/STOL, seuil de tendance et, dans des sections avancées, outcomes/estimation de brin ; les leviers
+  seuil de tendance et, dans des sections avancées, outcomes/estimation de brin ; les leviers
   qui déplacent le plus de notes sur le corpus local sont la colonne des 150 derniers mètres,
   l'AoA et les écarts encore ouverts au toucher ;
 - garder compilés les invariants de télémétrie, distances de gates, géométries, capacités mémoire,
@@ -410,29 +411,20 @@ translation, régularité, taux de descente, dérive au toucher, distance au spo
    les quatre surfaces ; faire afficher par la page LSO du site la colonne `grade_reason` de
    `lso.db` (`lso_notes` ne cite que le groove, alors que c'est souvent le posé qui décide) ; régler les seuils en comparant
    `vstol_assessment` et `vstol_gate_grade` (tailles des phases en mètres, lectures du toucher,
-   Cut à 5 m/s, délais des phases, critères de `vstol_phases`) ; section V/STOL de `lso.toml` et
-   de la page de réglages ; notice pilote V/STOL. La correction de la référence de toucher et la
+   Cut à 5 m/s, délais des phases, critères de `vstol_phases`), les tables `[grading.vstol]` de
+   `lso.toml` et `grade-ab --config` permettant de renoter les vols enregistrés ; notice pilote
+   V/STOL, une fois les valeurs réglées. La correction de la référence de toucher et la
    recalibration du spot restent hors de ce chantier.
 
 Points ouverts de la notation par épisodes, passée en production sans les trancher :
 
-- **Finale au-dessus de 500 ft : notée `--`, vue sur la seule simulation.** Restent : une finale de
-  circuit au-dessus de 600 ft, où aucun roll-out n'est reconnu, sort toujours `NC` ; sans événement
-  de toucher DCS, une finale jamais descendue sous 300 ft n'a pas de toucher de repli et n'est pas
-  publiée.
-- **Groove qui repasse au-dessus de 500 ft.** Les échantillons au-dessus de 500 ft étant écartés,
-  un avion qui y remonte plus de 0,3 s puis redescend laisse un trou dans la série : la passe perd
-  ses points pour `capture_gap_over_300_ms`, alors que rien n'a manqué à la capture (constaté sur une
-  série simulée ; aucun rapport local n'est touché). La pente passe 500 ft vers 1,2 NM du spot :
-  un groove plus long, volé juste, est exposé.
-- **Échantillons de circuit espacés.** Avant la zone notée de production (3/4 NM et 500 ft), un
-  `datum` sur quatre est gardé : 0,2 s à 20 Hz en source bufferisée, mais 0,4 s en unary à
-  10 Hz, où un roll-out au-delà de 3/4 NM ne serait ni confirmé ni couvert.
+- **Corrections vues sur la seule simulation.** Finale au-dessus de 500 ft ou qui y remonte, dernier
+  virage fini au-dessus de 600 ft, posé sans événement DCS après une finale haute ou un appel waveoff,
+  source à 10 Hz, stationnaire agité ou loin de sa place : tout cela est désormais noté, sans aucun
+  essai en direct.
 - **Pente près du travers.** Sous 100 m, un écart de pente est mesuré en hauteur à 100 m : 0,87 m
   suffit pour un petit écart, ce qui peut être serré pour un avion qui ralentit vers le
   stationnaire.
-- **Stationnaire non reconnu.** Un stationnaire trop agité pour les critères de `hover_abeam`
-  n'est pas noté du tout (simulation : 15 m d'aller-retour en 8 s).
 - **Distance au spot et référence de toucher.** Sur la simulation, un nez décalé de 20° lit 1,2 m
   du spot à cause du décalage latéral de `AV8B.landing_reference` (point plus bas) : cette passe
   perd `_OK_`.
@@ -503,8 +495,8 @@ notation ne s'en tire. Le corpus étant sous `.ignore/`, il entre désormais dan
 - **Phases ancrées sur le spot 7.5.** L'IA arrive tout droit sur une ligne 27 à 37 m à bâbord du
   spot, quelle que soit sa position d'apparition, remonte jusqu'à 110-155 m en avant du spot
   7.5, y ralentit sous ~2,5 m/s à ~53 ft, fait une translation de ~20 m vers tribord puis une
-  descente verticale de 35 à 45 s. Stationnaire et translation existent, mais par le travers
-  d'un spot avant : `hover_abeam` et `cross` sont déclarés absents. Ancrer les phases sur le
+  descente verticale de 35 à 45 s. Stationnaire et translation sont reconnus là où ils sont volés,
+  mais mesurés depuis le spot 7.5 : ils se lisent gros. Ancrer les phases sur le
   point de toucher réel ou sur le spot le plus proche est à décider. D'après l'utilisateur (de
   mémoire), les pilotes humains posent à tour de rôle sur le spot 7.5 : l'ancrage actuel leur
   correspond, et seul le posé de l'IA sur un spot avant le met en défaut. À confirmer au premier
@@ -545,8 +537,7 @@ trouvés viennent du script MOOSE `Ops.Airboss`, qui est un précédent logiciel
   avion en palier dans la plage du manuel est sous la droite par construction. La lecture « basse »
   de la porte 3/4 NM et sa lecture en virage relèvent donc du même défaut de mesure, pas du
   pilotage. La notation par épisodes, en production, ne lit plus les portes : ses bandes sont des
-  constantes distinctes (`GROOVE_POLICY` et tailles des phases, `src/vstol_grading.rs`), égales
-  aux valeurs CATOBAR pour le groove.
+  réglages distincts (`[grading.vstol]`), égaux par défaut aux valeurs CATOBAR pour le groove.
 
 **Chantier approuvé le 28 décembre 2026 : Case III V/STOL (AV-8B/Tarawa). Axe, pente et phases par
 l'arrière et diagnostic NATOPS codés, essayés sur la simulation ; cas, axe et pente aussi lus en
@@ -568,7 +559,7 @@ Doctrine (NAVAIR 00-80T-111, juillet 2004, §6.5 et §6.6) :
 - Nuit avec NVG : décalage à bâbord, pas avant l'appel « Ball ». Jour : décalage permis.
 
 Le groove se note depuis l'axe et la pente de l'approche volée, tramline ou bâbord
-(`project-derived-v11`, règles et résultats dans [AGENTS.md](AGENTS.md), « Notation V/STOL par
+(règles et résultats dans [AGENTS.md](AGENTS.md), « Notation V/STOL par
 épisodes »). La mise en production de cette version reste à décider par l'utilisateur. Limite
 constatée sur les passes simulées de `src/vstol_simulation.rs` (géométrie supposée) :
 

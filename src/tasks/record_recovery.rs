@@ -264,7 +264,9 @@ struct ReportCauses<'a> {
 // v10: V/STOL over the stern has its own slope, to the pilot's eye 50 ft above the deck at the
 // ramp, and its own phases, level flight over the deck and hover over the spot.
 // v12: a V/STOL final flown above 500 ft all the way reads `--` instead of `NC`.
-const GRADING_VERSION: &str = "project-derived-v12";
+// v13: the whole V/STOL groove is graded whatever its height, a last turn finished above 600 ft is
+// found, and an unsteady hover, or one held away from its station, is graded.
+const GRADING_VERSION: &str = "project-derived-v13";
 const GRADING_SOURCE: &str = "PROJECT-DERIVED";
 #[derive(Debug)]
 struct HookPoll {

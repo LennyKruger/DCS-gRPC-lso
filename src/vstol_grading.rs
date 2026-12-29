@@ -32,16 +32,20 @@ use crate::grading::{
     PassGrade, PerfectLimits,
 };
 use crate::track::{
-    catobar_final_coverage, lineup_angle_deg, replay_vstol_groove, slope_angle_deg, FinalCoverage,
-    GateDeviations, Grading, GrooveEntryEvidence, ReplaySample, TrajectoryDeviation,
-    GATE_QUARTER_NM, VSTOL_GROOVE_CEILING_FT,
+    lineup_angle_deg, replay_vstol_groove, slope_angle_deg, FinalCoverage, GateDeviations, Grading,
+    GrooveEntryEvidence, ReplaySample, TrajectoryDeviation, GATE_QUARTER_NM,
+    VSTOL_GROOVE_CEILING_FT,
 };
 
 /// Name of this grading, written in the report.
 /// v2: the lineup reference is the axis flown, port or tramline.
 /// v3: over the stern, the slope comes down to the ramp, and the level flight over the deck and the
 /// hover over the spot are graded.
-pub const VSTOL_GRADING_POLICY: &str = "vstol-episodes-v5";
+/// v4: the slope flown settles the axis of an aircraft that held neither.
+/// v5: a final flown above 500 ft all the way is graded, `--` at best.
+/// v6: the whole groove is graded whatever its height, a last turn finished above 600 ft is found,
+/// and an unsteady hover, or one held away from its station, is graded.
+pub const VSTOL_GRADING_POLICY: &str = "vstol-episodes-v6";
 
 const FT: f64 = 0.3048;
 
@@ -126,14 +130,6 @@ pub const DESCENT_DRIFT_SIZES_M: DeviationSizes = DeviationSizes {
     moderate: 4.0,
     gross: 8.0,
 };
-/// Over the stern, the two phases take the sizes of the two they replace, so that the same error
-/// reads the same on either approach: the heights those of the cross and of the hover abeam, the
-/// distances from the tramline and from the spot those of the lateral position of the hover abeam.
-/// No new value.
-pub const LEVEL_HEIGHT_SIZES_M: DeviationSizes = CROSS_HEIGHT_SIZES_M;
-pub const LEVEL_LATERAL_SIZES_M: DeviationSizes = HOVER_LATERAL_SIZES_M;
-pub const SPOT_HOVER_HEIGHT_SIZES_M: DeviationSizes = HOVER_HEIGHT_SIZES_M;
-pub const SPOT_HOVER_DRIFT_SIZES_M: DeviationSizes = HOVER_LATERAL_SIZES_M;
 
 /// Touchdown readings, `PROJECT-DERIVED`: sink rate at the contact (m/s), drift over the deck at
 /// the contact (m/s), distance from the spot (m, the steps of the spot letters A/B/C/D).
@@ -155,6 +151,101 @@ pub const SPOT_DISTANCE_SIZES_M: DeviationSizes = DeviationSizes {
 /// A landing this hard is a Cut (decision 7). `PROJECT-DERIVED`, to be set on human flights.
 pub const HARD_LANDING_CUT_SINK_RATE_MPS: f64 = 5.0;
 
+/// Every V/STOL tolerance: the compiled ones above, or those of the `[grading.vstol]` tables of
+/// `lso.toml`. What decides the phases (`crate::vstol_phases`), the approach axis and the
+/// references of height and slope is compiled, and so are the deadlines, the Cut and the `_OK_`
+/// limits of the groove.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VstolGradingPolicy {
+    pub groove: CatobarGradingPolicy,
+    /// Hover and cross, and over the stern level flight and hover over the spot.
+    pub hold: CatobarGradingPolicy,
+    pub descent: CatobarGradingPolicy,
+    pub hover_height_m: DeviationSizes,
+    pub hover_fore_aft_m: DeviationSizes,
+    pub hover_lateral_m: DeviationSizes,
+    pub cross_height_m: DeviationSizes,
+    pub cross_fore_aft_m: DeviationSizes,
+    pub descent_drift_m: DeviationSizes,
+    pub contact_sink_rate_mps: DeviationSizes,
+    pub contact_drift_mps: DeviationSizes,
+    pub spot_distance_m: DeviationSizes,
+    pub hard_landing_cut_mps: f64,
+}
+
+impl VstolGradingPolicy {
+    pub const COMPILED: Self = Self {
+        groove: GROOVE_POLICY,
+        hold: HOLD_PHASE_POLICY,
+        descent: DESCENT_POLICY,
+        hover_height_m: HOVER_HEIGHT_SIZES_M,
+        hover_fore_aft_m: HOVER_FORE_AFT_SIZES_M,
+        hover_lateral_m: HOVER_LATERAL_SIZES_M,
+        cross_height_m: CROSS_HEIGHT_SIZES_M,
+        cross_fore_aft_m: CROSS_FORE_AFT_SIZES_M,
+        descent_drift_m: DESCENT_DRIFT_SIZES_M,
+        contact_sink_rate_mps: CONTACT_SINK_RATE_SIZES_MPS,
+        contact_drift_mps: CONTACT_DRIFT_SIZES_MPS,
+        spot_distance_m: SPOT_DISTANCE_SIZES_M,
+        hard_landing_cut_mps: HARD_LANDING_CUT_SINK_RATE_MPS,
+    };
+
+    /// With the compiled settings this is exactly `COMPILED`.
+    pub fn from_settings(settings: &crate::config::VstolSettings) -> Self {
+        let correction_deadlines = CorrectionDeadlines {
+            start: settings.corrections.hold_deadline_s,
+            middle: settings.corrections.hold_deadline_s,
+            in_close: settings.corrections.descent_deadline_s,
+            ramp: settings.corrections.descent_deadline_s,
+        };
+        let oscillation_min_swing_deg = settings.corrections.oscillation_swing_m;
+        Self {
+            groove: CatobarGradingPolicy {
+                glideslope_sizes: settings.glideslope.sizes(),
+                lineup_sizes: settings.lineup.sizes(),
+                ..GROOVE_POLICY
+            },
+            hold: CatobarGradingPolicy {
+                correction_deadlines,
+                oscillation_min_swing_deg,
+                ..HOLD_PHASE_POLICY
+            },
+            descent: CatobarGradingPolicy {
+                correction_deadlines,
+                oscillation_min_swing_deg,
+                ..DESCENT_POLICY
+            },
+            hover_height_m: settings.hover_height.sizes(),
+            hover_fore_aft_m: settings.hover_fore_aft.sizes(),
+            hover_lateral_m: settings.hover_lateral.sizes(),
+            cross_height_m: settings.cross_height.sizes(),
+            cross_fore_aft_m: settings.cross_fore_aft.sizes(),
+            descent_drift_m: settings.descent_drift.sizes(),
+            contact_sink_rate_mps: settings.touchdown_sink_rate.sizes(),
+            contact_drift_mps: settings.touchdown_drift.sizes(),
+            spot_distance_m: settings.spot_distance.sizes(),
+            hard_landing_cut_mps: settings.cut.touchdown_sink_rate_mps,
+        }
+    }
+
+    // Over the stern, the two phases take the sizes of the two they replace, so that the same
+    // error reads the same on either approach: the heights those of the cross and of the hover
+    // abeam, the distances from the tramline and from the spot those of the lateral position of
+    // the hover abeam. No value of their own.
+    fn level_height_m(&self) -> DeviationSizes {
+        self.cross_height_m
+    }
+    fn level_lateral_m(&self) -> DeviationSizes {
+        self.hover_lateral_m
+    }
+    fn spot_hover_height_m(&self) -> DeviationSizes {
+        self.hover_height_m
+    }
+    fn spot_hover_drift_m(&self) -> DeviationSizes {
+        self.hover_lateral_m
+    }
+}
+
 /// The longest capture gap inside a graded phase: the 300 ms of a gate bracket and of the
 /// groove coverage. `crate::vstol_phases` already drops a phase holding a gap over 1 s.
 const MAX_PHASE_GAP_S: f64 = 0.3;
@@ -168,6 +259,9 @@ const AXIS_JUDGED_FROM_M: f64 = GATE_QUARTER_NM;
 const AXIS_JUDGED_TO_M: f64 = 50.0;
 /// A groove sample farther than this from an axis is not graded from it.
 const GROOVE_MAX_LINEUP_DEG: f64 = 10.0;
+/// An axis this far off at worst was not held: a gross lineup error as compiled, whatever
+/// `lso.toml` calls gross, so that a tolerance never changes the approach read.
+const AXIS_NOT_HELD_DEG: f64 = DeviationSizes::LINEUP.gross;
 
 /// Whether a sample `x` metres astern of abeam the spot and `y` metres off an axis is graded
 /// from that axis.
@@ -331,7 +425,7 @@ impl ApproachAxisChoice {
         ) else {
             return self;
         };
-        if from_port.abs().min(from_tramline.abs()) < GROOVE_POLICY.lineup_sizes.gross {
+        if from_port.abs().min(from_tramline.abs()) < AXIS_NOT_HELD_DEG {
             return self;
         }
         let (port, stern) = (reference.port_slope(), reference.over_the_stern_slope());
@@ -631,6 +725,8 @@ pub struct VstolGradingInput<'a> {
     /// A telemetry cause that makes the pass ungradable (`telemetry_gap`, `invalid_telemetry`,
     /// `buffer_limit`); the production `insufficient_gates` is not one here.
     pub blocking_cause: Option<&'static str>,
+    /// `EffectiveConfig::vstol_policy` of the pass, or `VstolGradingPolicy::COMPILED`.
+    pub policy: VstolGradingPolicy,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -813,6 +909,7 @@ fn phase_episodes(
     phases: &PhaseInput,
     reference: &VstolReference,
     over_the_stern: bool,
+    policy: &VstolGradingPolicy,
 ) -> (Vec<GradingEpisode>, Vec<&'static str>) {
     let series = &phases.series;
     let mut episodes = Vec::new();
@@ -821,8 +918,8 @@ fn phase_episodes(
         .into_iter()
         .filter_map(|(name, phase)| phase.map(|_| name))
         .collect();
-    let mut add = |axis: GradingAxis, observations: Vec<AxisObservation>, policy| {
-        episodes.extend(build_axis_episodes(axis, &observations, true, None, policy));
+    let mut add = |axis: GradingAxis, observations: Vec<AxisObservation>, engine| {
+        episodes.extend(build_axis_episodes(axis, &observations, true, None, engine));
     };
     // Height error of the pilot's eye over the stern.
     let eye_height_error_m = |sample: &PhaseSample| {
@@ -837,12 +934,12 @@ fn phase_episodes(
                 series,
                 level,
                 zone,
-                LEVEL_HEIGHT_SIZES_M,
+                policy.level_height_m(),
                 eye_height_error_m,
                 "high",
                 "low",
             ),
-            &HOLD_PHASE_POLICY,
+            &policy.hold,
         );
         add(
             GradingAxis::LevelLateral,
@@ -850,12 +947,12 @@ fn phase_episodes(
                 series,
                 level,
                 zone,
-                LEVEL_LATERAL_SIZES_M,
+                policy.level_lateral_m(),
                 |sample| sample.starboard_of_spot_m,
                 "right",
                 "left",
             ),
-            &HOLD_PHASE_POLICY,
+            &policy.hold,
         );
     }
     if let Some(hover) = phases.hover_over_spot.as_ref().filter(|_| over_the_stern) {
@@ -866,12 +963,12 @@ fn phase_episodes(
                 series,
                 hover,
                 zone,
-                SPOT_HOVER_HEIGHT_SIZES_M,
+                policy.spot_hover_height_m(),
                 eye_height_error_m,
                 "high",
                 "low",
             ),
-            &HOLD_PHASE_POLICY,
+            &policy.hold,
         );
         add(
             GradingAxis::SpotHoverDrift,
@@ -879,12 +976,12 @@ fn phase_episodes(
                 series,
                 hover,
                 zone,
-                SPOT_HOVER_DRIFT_SIZES_M,
+                policy.spot_hover_drift_m(),
                 |sample| sample.forward_of_spot_m.hypot(sample.starboard_of_spot_m),
                 "off_spot",
                 "off_spot",
             ),
-            &HOLD_PHASE_POLICY,
+            &policy.hold,
         );
     }
     if let Some(hover) = phases.hover_abeam.as_ref().filter(|_| !over_the_stern) {
@@ -895,12 +992,12 @@ fn phase_episodes(
                 series,
                 hover,
                 zone,
-                HOVER_HEIGHT_SIZES_M,
+                policy.hover_height_m,
                 |sample| sample.altitude_msl_m - reference.hover_altitude_m,
                 "high",
                 "low",
             ),
-            &HOLD_PHASE_POLICY,
+            &policy.hold,
         );
         add(
             GradingAxis::HoverForeAft,
@@ -908,12 +1005,12 @@ fn phase_episodes(
                 series,
                 hover,
                 zone,
-                HOVER_FORE_AFT_SIZES_M,
+                policy.hover_fore_aft_m,
                 |sample| sample.forward_of_spot_m,
                 "forward",
                 "aft",
             ),
-            &HOLD_PHASE_POLICY,
+            &policy.hold,
         );
         add(
             GradingAxis::HoverLateral,
@@ -921,13 +1018,13 @@ fn phase_episodes(
                 series,
                 hover,
                 zone,
-                HOVER_LATERAL_SIZES_M,
+                policy.hover_lateral_m,
                 // Positive further to port than the approach axis, away from the ship.
                 |sample| reference.approach_axis_starboard_of_spot_m - sample.starboard_of_spot_m,
                 "wide",
                 "close",
             ),
-            &HOLD_PHASE_POLICY,
+            &policy.hold,
         );
     }
     if let Some(cross) = phases.cross.as_ref().filter(|_| !over_the_stern) {
@@ -938,12 +1035,12 @@ fn phase_episodes(
                 series,
                 cross,
                 zone,
-                CROSS_HEIGHT_SIZES_M,
+                policy.cross_height_m,
                 |sample| sample.height_above_deck_m - CROSS_HEIGHT_ABOVE_DECK_FT * FT,
                 "high",
                 "low",
             ),
-            &HOLD_PHASE_POLICY,
+            &policy.hold,
         );
         add(
             GradingAxis::CrossForeAft,
@@ -951,12 +1048,12 @@ fn phase_episodes(
                 series,
                 cross,
                 zone,
-                CROSS_FORE_AFT_SIZES_M,
+                policy.cross_fore_aft_m,
                 |sample| sample.forward_of_spot_m,
                 "forward",
                 "aft",
             ),
-            &HOLD_PHASE_POLICY,
+            &policy.hold,
         );
     }
     if let (Some(descent), Some(touchdown)) = (&phases.vertical_descent, &phases.touchdown) {
@@ -968,7 +1065,7 @@ fn phase_episodes(
                 series,
                 descent,
                 ApproachZone::Descent,
-                DESCENT_DRIFT_SIZES_M,
+                policy.descent_drift_m,
                 |sample| {
                     (sample.forward_of_spot_m - landing.forward_of_spot_m)
                         .hypot(sample.starboard_of_spot_m - landing.starboard_of_spot_m)
@@ -976,7 +1073,7 @@ fn phase_episodes(
                 "off_spot",
                 "off_spot",
             ),
-            &DESCENT_POLICY,
+            &policy.descent,
         );
     }
     (episodes, graded)
@@ -1014,6 +1111,7 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         phases,
         spot_distance_m,
         blocking_cause,
+        policy,
     } = input;
     let groove = replay_vstol_groove(
         samples,
@@ -1024,10 +1122,8 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         .approach_axis
         .as_ref()
         .is_some_and(ApproachAxisChoice::over_the_stern);
-    let entry_time = groove.entry.as_ref().map(|entry| entry.timestamp_dcs);
     let series: &[TrajectoryDeviation] = &groove.series;
-    let coverage = (!series.is_empty())
-        .then(|| catobar_final_coverage(&GateDeviations::default(), series, entry_time));
+    let coverage = groove.coverage;
     let summary = VstolGrooveSummary {
         entry: groove.entry.clone(),
         end_time_dcs: groove.end_time_dcs,
@@ -1113,20 +1209,21 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         );
         return assessment;
     }
-    // Nothing of the groove was measured (off the approach axis all the way, or a pass over the
-    // ship above 500 ft instead of a final): no grade can be read from it, favourable or not.
+    // Nothing of the groove was measured (off the approach axis all the way): no grade can be read
+    // from it, favourable or not.
     if series.is_empty() {
         finish(
             PassGrade::Incomplete,
-            "NC: no groove sample inside the approach guards (500 ft, 10° off the axis)."
-                .to_string(),
+            format!(
+                "NC: no groove sample within {GROOVE_MAX_LINEUP_DEG:.0}° of the approach axis."
+            ),
             groove_problem,
         );
         return assessment;
     }
 
-    let mut episodes = classify_catobar_episodes(series, &[], None, false, &GROOVE_POLICY);
-    let cut = danger_cut_reason(&GateDeviations::default(), series, &GROOVE_POLICY.cut);
+    let mut episodes = classify_catobar_episodes(series, &[], None, false, &policy.groove);
+    let cut = danger_cut_reason(&GateDeviations::default(), series, &policy.groove.cut);
     let recovered = matches!(grading, Grading::Recovered { .. });
     let mut problem = groove_problem;
     let mut readings = Vec::new();
@@ -1134,7 +1231,8 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
     if recovered {
         match &phases {
             Some(phases) => {
-                let (phase_episodes, graded) = phase_episodes(phases, &reference, over_the_stern);
+                let (phase_episodes, graded) =
+                    phase_episodes(phases, &reference, over_the_stern, &policy);
                 episodes.extend(phase_episodes);
                 assessment.graded_phases = graded;
                 if problem.is_none() {
@@ -1150,7 +1248,7 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
                             "contact_sink_rate",
                             contact.sink_rate_mps,
                             "m/s",
-                            CONTACT_SINK_RATE_SIZES_MPS,
+                            policy.contact_sink_rate_mps,
                         ));
                         // A rolling landing has no descent: its forward speed at the contact is
                         // the landing it is, not a drift (decision 5).
@@ -1161,10 +1259,10 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
                                     .drift_along_tramline_mps
                                     .hypot(contact.drift_across_tramline_mps),
                                 "m/s",
-                                CONTACT_DRIFT_SIZES_MPS,
+                                policy.contact_drift_mps,
                             ));
                         }
-                        if contact.sink_rate_mps >= HARD_LANDING_CUT_SINK_RATE_MPS {
+                        if contact.sink_rate_mps >= policy.hard_landing_cut_mps {
                             hard_landing = Some(format!(
                                 "C: landed at {:.1} m/s of sink rate — a hard landing.",
                                 contact.sink_rate_mps
@@ -1185,7 +1283,7 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
                 "spot_distance",
                 distance_m,
                 "m",
-                SPOT_DISTANCE_SIZES_M,
+                policy.spot_distance_m,
             )),
             None => {
                 problem.get_or_insert_with(|| "spot_distance_not_measured".to_string());
@@ -1249,30 +1347,28 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         && recovered
         && !scoring_episode
         && readings_clean
-        && is_amplitude_perfect(&GateDeviations::default(), series, &GROOVE_POLICY.perfect)
+        && is_amplitude_perfect(&GateDeviations::default(), series, &policy.groove.perfect)
         && trend_worsening_detail(series).is_none()
-        && oscillation_detail(series, GROOVE_POLICY.oscillation_min_swing_deg).is_none()
+        && oscillation_detail(series, policy.groove.oscillation_min_swing_deg).is_none()
     {
         grade = PassGrade::Perfect;
-        // Over the stern, only what was recognised over the deck is named.
-        let graded = |phase: &str| assessment.graded_phases.contains(&phase);
-        reason = if over_the_stern {
-            format!(
-                "_OK_: groove over the stern{}{} and landing without any deviation, on the spot.",
-                if graded("level_over_deck") {
-                    ", level flight over the deck"
-                } else {
-                    ""
-                },
-                if graded("hover_over_spot") {
-                    ", hover over the spot"
-                } else {
-                    ""
-                },
-            )
+        // Only the phases recognised are named: a rolling landing has neither hover nor cross.
+        let mut flown = if over_the_stern {
+            "groove over the stern".to_string()
         } else {
-            "_OK_: groove, hover, cross and landing without any deviation, on the spot.".to_string()
+            "groove".to_string()
         };
+        for (phase, words) in [
+            ("hover_abeam", ", hover"),
+            ("cross", ", cross"),
+            ("level_over_deck", ", level flight over the deck"),
+            ("hover_over_spot", ", hover over the spot"),
+        ] {
+            if assessment.graded_phases.contains(&phase) {
+                flown.push_str(words);
+            }
+        }
+        reason = format!("_OK_: {flown} and landing without any deviation, on the spot.");
     }
     match grading {
         Grading::TouchAndGo { .. } | Grading::Bolter => {
@@ -1395,24 +1491,33 @@ mod tests {
             .iter()
             .all(|sample| sample.timestamp_dcs > 200.0));
 
-        // The first pass, then a downwind whose final was not recognised: entered, but above
-        // 500 ft all the way, and the aircraft flew away since.
-        let mut samples = straight_run(0.0, 800.0 * FT, 100.0);
-        samples.extend((0..200).map(|step| ReplaySample {
-            time: 100.0 + f64::from(step) * 0.05,
-            x: 10.0 + 3.5 * f64::from(step),
-            y: -1_600.0,
-            alt: 600.0 * FT,
-            valid: true,
-            skew_ms: 0.0,
-            roll_deg: 0.0,
-        }));
-        let first_only = replay_vstol_groove(samples, &tarawa(), None);
-        assert!(first_only.entry.is_some());
-        assert!(first_only.series.is_empty());
-        assert!(!first_only.above_ceiling);
-        // Nothing to judge the axis on: the port one stands, and says so.
-        let choice = first_only.approach_axis.expect("a groove has an axis");
+        // The first pass, low or high, then a downwind whose final was not recognised: the
+        // aircraft flew away since, so nothing stands for the final.
+        for alt_ft in [300.0, 800.0] {
+            let mut samples = straight_run(0.0, alt_ft * FT, 100.0);
+            assert!(replay_vstol_groove(samples.clone(), &tarawa(), None)
+                .entry
+                .is_some());
+            samples.extend((0..200).map(|step| ReplaySample {
+                time: 100.0 + f64::from(step) * 0.05,
+                x: 10.0 + 3.5 * f64::from(step),
+                y: -1_600.0,
+                alt: 600.0 * FT,
+                valid: true,
+                skew_ms: 0.0,
+                roll_deg: 0.0,
+            }));
+            let first_only = replay_vstol_groove(samples, &tarawa(), None);
+            assert_eq!(first_only.end_basis, "no_groove_entry", "{alt_ft} ft");
+            assert!(first_only.entry.is_none());
+            assert!(first_only.approach_axis.is_none());
+            assert!(first_only.series.is_empty() && first_only.coverage.is_none());
+        }
+    }
+
+    #[test]
+    fn without_a_sample_where_the_axis_is_judged_the_port_one_stands() {
+        let choice = ApproachAxisChoice::from_positions([(1_000.0, 0.0)], TRAMLINE_M);
         assert_eq!(choice.axis, ApproachAxis::PortOffset);
         assert_eq!(choice.basis, "port_by_default_nothing_measured_there");
         assert_eq!(choice.sample_count, 0);
@@ -1420,14 +1525,57 @@ mod tests {
     }
 
     #[test]
-    fn a_final_above_the_ceiling_is_measured_unless_it_came_down_to_it() {
+    fn a_sample_captured_twice_does_not_start_the_search_again() {
+        let mut samples = straight_run(0.0, 300.0 * FT, 60.0);
+        let whole = replay_vstol_groove(samples.clone(), &tarawa(), None);
+        let middle = samples.iter().position(|sample| sample.x < 600.0).unwrap();
+        samples.insert(middle, samples[middle]);
+        let repeated = replay_vstol_groove(samples, &tarawa(), None);
+        assert_eq!(repeated.series, whole.series);
+        assert!(repeated.coverage.unwrap().covered);
+    }
+
+    #[test]
+    fn only_what_was_not_captured_is_a_hole_in_the_groove() {
+        let run = || straight_run(0.0, 300.0 * FT, 60.0);
+        // Half a second more than 10 degrees off the axis, and half a second going back: the
+        // samples are there, they are not graded.
+        let mut wide = run();
+        for sample in wide.iter_mut().filter(|sample| sample.x < 60.0) {
+            sample.y = if sample.x > 30.0 { 15.0 } else { 0.0 };
+        }
+        let groove = replay_vstol_groove(wide, &tarawa(), None);
+        let jump_s = groove
+            .series
+            .windows(2)
+            .map(|pair| pair[1].timestamp_dcs - pair[0].timestamp_dcs)
+            .fold(0.0, f64::max);
+        assert!(jump_s > 0.3, "{jump_s}");
+        assert!(groove.coverage.unwrap().covered);
+        // The same half second never captured.
+        let holed = run()
+            .into_iter()
+            .filter(|sample| !(30.0..60.0).contains(&sample.x));
+        let coverage = replay_vstol_groove(holed, &tarawa(), None).coverage;
+        assert_eq!(coverage.unwrap().reason, "capture_gap_over_300_ms");
+        // Nor when they were captured but invalid.
+        let mut invalid = run();
+        for sample in &mut invalid {
+            sample.valid = !(30.0..60.0).contains(&sample.x);
+        }
+        let coverage = replay_vstol_groove(invalid, &tarawa(), None).coverage;
+        assert_eq!(coverage.unwrap().reason, "capture_gap_over_300_ms");
+    }
+
+    #[test]
+    fn a_final_is_above_the_ceiling_unless_it_came_down_to_it() {
         let high = replay_vstol_groove(straight_run(0.0, 520.0 * FT, 60.0), &tarawa(), None);
         assert!(high.above_ceiling);
         assert_eq!(high.end_basis, "abeam_the_spot");
         assert!(high.series.len() > 400, "{}", high.series.len());
-        assert!(catobar_final_coverage(&GateDeviations::default(), &high.series, None).covered);
+        assert!(high.coverage.unwrap().covered);
 
-        // One sample below the ceiling is noise; from two on, only those below are graded.
+        // One sample below the ceiling is noise. Either way the whole groove is graded.
         let last_ones_low = |count: usize| {
             let mut samples = straight_run(0.0, 520.0 * FT, 60.0);
             let abeam = samples.iter().position(|sample| sample.x < 3.0).unwrap();
@@ -1438,7 +1586,7 @@ mod tests {
         };
         assert!(last_ones_low(1).above_ceiling);
         assert!(!last_ones_low(2).above_ceiling);
-        assert_eq!(last_ones_low(2).series.len(), 2);
+        assert_eq!(last_ones_low(2).series.len(), high.series.len());
     }
 
     #[test]

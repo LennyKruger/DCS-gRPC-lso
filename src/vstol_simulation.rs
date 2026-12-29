@@ -83,6 +83,8 @@ struct CaseOnePass {
     /// As DCS did with AI AV-8Bs: once on the deck, the aircraft falls 48 m through it for this
     /// long, then is put back on it for `on_deck_s`.
     fall_through_s: Option<f64>,
+    /// The tracker is given one sample in this many: 2 is the 10 Hz of the unary source.
+    sample_every: usize,
 }
 
 impl CaseOnePass {
@@ -108,6 +110,7 @@ impl CaseOnePass {
             touchdown_event: true,
             on_deck_s: 3.0,
             fall_through_s: None,
+            sample_every: 1,
         }
     }
 }
@@ -335,6 +338,14 @@ fn fly(pass: CaseOnePass) -> Flown {
 
 /// Fly `path` with the ship, the touchdown events and the DCS calls of `pass`.
 fn fly_path(pass: CaseOnePass, path: Vec<ShipRelative>) -> Flown {
+    fly_path_under(pass, path, crate::config::EffectiveConfig::compiled())
+}
+
+fn fly_path_under(
+    pass: CaseOnePass,
+    path: Vec<ShipRelative>,
+    config: crate::config::EffectiveConfig,
+) -> Flown {
     let carrier_info = CarrierInfo::by_type("LHA_Tarawa").unwrap();
     let plane_info = AirplaneInfo::by_type("AV8BNA").unwrap();
 
@@ -408,9 +419,10 @@ fn fly_path(pass: CaseOnePass, path: Vec<ShipRelative>) -> Flown {
         .map(|before| contact - samples(before));
 
     let mut track = Track::new("pilot", carrier_info, plane_info);
+    track.set_grading_config(config);
     let mut duplicate_land_accepted = false;
     let mut ended_at_s = None;
-    for index in 0..path.len() {
+    for index in (0..path.len()).step_by(pass.sample_every) {
         let time = index as f64 * SAMPLE_PERIOD_S;
         let carrier = ship_at(time);
         let plane = plane_at(index);
@@ -1481,7 +1493,7 @@ fn deciding_axes(flown: &Flown) -> Vec<(GradingAxis, ApproachZone)> {
 fn the_episode_grading_reads_the_textbook_pass_as_perfect() {
     let flown = fly(CaseOnePass::textbook());
     let assessment = assessment(&flown);
-    assert_eq!(assessment.policy, "vstol-episodes-v5");
+    assert_eq!(assessment.policy, "vstol-episodes-v6");
     assert_eq!(assessment.verdict_effect, "production_grade");
     assert_eq!(assessment.grade, "_OK_", "{}", assessment.reason);
     assert_eq!(assessment.points, Some(5.0));
@@ -1754,17 +1766,294 @@ fn a_final_flown_above_500_ft_all_the_way_is_graded() {
     assert!(!self::assessment(&textbook).groove.flown_above_ceiling);
 }
 
+/// `path` changed by `change`, given how far astern of the spot station the aircraft is, over the
+/// approach alone: from the approach turn to the hover.
+fn approach_changed(
+    mut path: Vec<ShipRelative>,
+    change: impl Fn(f64, &mut ShipRelative),
+) -> Vec<ShipRelative> {
+    let carrier_info = CarrierInfo::by_type("LHA_Tarawa").unwrap();
+    let CarrierRecovery::Vstol { landing_point, .. } = &carrier_info.recovery else {
+        unreachable!()
+    };
+    let turn = path.iter().position(|state| state.roll_deg != 0.0);
+    for state in &mut path[turn.expect("the simulated pass has an approach turn")..] {
+        if state.nose_on_ship_heading {
+            break;
+        }
+        change(landing_point.z - state.forward_m, state);
+    }
+    path
+}
+
+fn case_one_path(pass: &CaseOnePass) -> Vec<ShipRelative> {
+    ship_relative_path(
+        pass,
+        CarrierInfo::by_type("LHA_Tarawa").unwrap(),
+        AirplaneInfo::by_type("AV8BNA").unwrap(),
+    )
+}
+
 #[test]
-fn a_phase_that_is_not_recognised_is_not_graded() {
-    // A hover that wanders 15 m fore and aft is too fast to be recognised as a hover.
-    let flown = fly(CaseOnePass {
+fn an_unsteady_hover_and_a_hover_far_from_its_station_are_graded() {
+    // Fifteen metres fore and aft in eight seconds: never two seconds slow. Each excursion is
+    // moderate and corrected at once.
+    let unsteady = fly(CaseOnePass {
         hover_wander_m: 15.0,
         hover_s: 8.0,
         ..CaseOnePass::textbook()
     });
+    assert_eq!(
+        assessment(&unsteady).graded_phases,
+        ["hover_abeam", "cross", "vertical_descent"]
+    );
+    let hover = phases(&unsteady).phases.hover_abeam.as_ref().unwrap();
+    assert_eq!(
+        hover.interval.start_basis,
+        "slowed_down_abeam_without_keeping_still"
+    );
+    assert_grade(&unsteady, PassGrade::Ok, "unsteady hover");
+    assert!(
+        assessment(&unsteady).reason.contains("stationnaire"),
+        "{}",
+        assessment(&unsteady).reason
+    );
+
+    // Beyond 30 m the hover is no longer abeam the spot, but it is still the hover flown, whether
+    // the aircraft slid there after stopping abeam the spot or stopped nowhere else.
+    for hover_ahead_m in [30.0, 45.0, 90.0] {
+        let slid = CaseOnePass {
+            hover_ahead_m,
+            ..CaseOnePass::textbook()
+        };
+        let overshot = fly_path(CaseOnePass::textbook(), overshot(hover_ahead_m));
+        for (what, flown) in [("slid", fly(slid)), ("overshot", overshot)] {
+            let what = format!("{what} {hover_ahead_m} m ahead");
+            let assessment = assessment(&flown);
+            assert_eq!(assessment.graded_phases.len(), 3, "{what}");
+            assert_grade(&flown, PassGrade::NoGrade, &what);
+            assert!(
+                assessment.reason.contains("en avant"),
+                "{what}: {}",
+                assessment.reason
+            );
+        }
+    }
+}
+
+/// The textbook pass going past the station without slowing down there, stopping `ahead_m` ahead of
+/// it, then crossing back to the spot.
+fn overshot(ahead_m: f64) -> Vec<ShipRelative> {
+    let pass = CaseOnePass::textbook();
+    let groove_m = pass.groove_length_nm * NM;
+    let mut path = approach_changed(case_one_path(&pass), |astern_m, state| {
+        state.forward_m += ahead_m * (1.0 - astern_m / groove_m).max(0.0);
+    });
+    let hover = path.iter().position(|state| state.nose_on_ship_heading);
+    let hover_samples = pass.hover_s / SAMPLE_PERIOD_S;
+    let cross_samples = 8.0 / SAMPLE_PERIOD_S;
+    for (step, state) in path[hover.unwrap()..].iter_mut().enumerate() {
+        let crossed = (step as f64 - hover_samples) / cross_samples;
+        state.forward_m += ahead_m * (1.0 - smoothstep(crossed));
+    }
+    path
+}
+
+#[test]
+fn the_vstol_settings_change_the_grade_of_a_flown_pass() {
+    // A hover 8 m too far ahead, brought back during the cross.
+    let pass = CaseOnePass {
+        hover_ahead_m: 8.0,
+        ..CaseOnePass::textbook()
+    };
+    let under = |pass: CaseOnePass, settings: &str| {
+        let config = crate::config::EffectiveConfig::from_toml_str(settings).unwrap();
+        fly_path_under(pass, case_one_path(&pass), config)
+    };
+    let compiled = fly(pass).result.pass_grade;
+    assert_ne!(compiled, PassGrade::NoGrade);
+    assert_eq!(under(pass, "").result.pass_grade, compiled);
+    // The CATOBAR tables leave it alone.
+    let catobar = "[grading.catobar.lineup]\nsmall_deg = 0.1\nmoderate_deg = 0.2\n";
+    assert_eq!(under(pass, catobar).result.pass_grade, compiled);
+
+    let strict = under(
+        pass,
+        "[grading.vstol.hover_fore_aft]\nsmall_m = 1\nmoderate_m = 2\ngross_m = 4\n",
+    );
+    assert_eq!(strict.result.pass_grade, PassGrade::NoGrade);
+    assert!(assessment(&strict).reason.contains("en avant"));
+
+    // A landing the compiled values call a cut, and the limit that lets it through.
+    let hard = CaseOnePass {
+        descent_s: 2.5,
+        ..CaseOnePass::textbook()
+    };
+    assert_eq!(fly(hard).result.pass_grade, PassGrade::Cut);
+    let spared = under(hard, "[grading.vstol.cut]\ntouchdown_sink_rate_mps = 8\n");
+    assert_eq!(spared.result.pass_grade, PassGrade::NoGrade);
+}
+
+#[test]
+fn over_the_deck_too_a_poor_hover_is_graded() {
+    // Stopped 40 m short of the spot, then moved up to it.
+    let short = CaseThreePass {
+        hover_short_m: 40.0,
+        ..CaseThreePass::over_the_stern()
+    }
+    .fly();
+    assert_grade(&short, PassGrade::NoGrade, "40 m short of the spot");
+    assert!(
+        assessment(&short)
+            .reason
+            .contains("stationnaire décalé du spot"),
+        "{}",
+        assessment(&short).reason
+    );
+
+    // Twelve metres fore and aft over the spot instead of three seconds still.
+    let mut path = CaseThreePass::over_the_stern().path();
+    let hover = path
+        .iter()
+        .position(|state| state.nose_on_ship_heading)
+        .unwrap();
+    let still = path[hover];
+    let swaying = (0..240).map(|step| {
+        let cycle = 2.0 * PI * f64::from(step) / 120.0;
+        ShipRelative {
+            forward_m: still.forward_m + 12.0 * cycle.sin(),
+            ..still
+        }
+    });
+    path.splice(hover..hover + 60, swaying);
+    let swaying = fly_path(CaseOnePass::textbook(), path);
+    let phases = &phases(&swaying).phases;
+    assert_eq!(
+        phases
+            .hover_over_spot
+            .as_ref()
+            .unwrap()
+            .interval
+            .start_basis,
+        "stopped_without_keeping_still"
+    );
+    assert!(assessment(&swaying)
+        .graded_phases
+        .contains(&"hover_over_spot"));
+    assert_ne!(swaying.result.pass_grade, PassGrade::Perfect);
+}
+
+#[test]
+fn nothing_the_pilot_flies_makes_a_capture_gap() {
+    // Rolled out at 1.3 NM on the slope, which passes 500 ft at 1.2 NM, then 60 ft high for a
+    // while: the aircraft goes back above 500 ft.
+    let long = CaseOnePass {
+        groove_length_nm: 1.3,
+        groove_altitude_ft: 600.0,
+        ..CaseOnePass::textbook()
+    };
+    let on_the_slope = fly(long);
+    assert_eq!(assessment(&on_the_slope).cause, "graded");
+    assert_grade(&on_the_slope, PassGrade::Perfect, "1.3 NM on the slope");
+    let bump = |astern_m: f64| (PI * ((1.2 * NM - astern_m) / (0.25 * NM)).clamp(0.0, 1.0)).sin();
+    let back_above = fly_path(
+        long,
+        approach_changed(case_one_path(&long), |astern_m, state| {
+            state.altitude_m += 60.0 * FT * bump(astern_m);
+        }),
+    );
+    assert_eq!(
+        assessment(&back_above).cause,
+        "graded",
+        "back above 500 ft: {}",
+        assessment(&back_above).reason
+    );
+    assert_eq!(back_above.result.pass_grade, PassGrade::Ok);
+
+    // Four metres either side of the axis in the last 25 m, more than 10 degrees off it.
+    let textbook = CaseOnePass::textbook();
+    let swaying = fly_path(
+        textbook,
+        approach_changed(case_one_path(&textbook), |astern_m, state| {
+            let ratio = ((25.0 - astern_m) / 20.0).clamp(0.0, 1.0);
+            state.starboard_m += 4.0 * (2.0 * PI * ratio).sin();
+        }),
+    );
+    assert_eq!(assessment(&swaying).cause, "graded");
+    assert_eq!(swaying.result.pass_grade, PassGrade::Ok);
+}
+
+#[test]
+fn a_final_turn_finished_above_600_ft_is_graded() {
+    let pass = CaseOnePass {
+        groove_length_nm: 1.0,
+        ..CaseOnePass::textbook()
+    };
+    // Held at 700 ft to the roll-out, then down to the slope at 1/4 NM, or not at all.
+    let high_until = |to_nm: f64| {
+        fly_path(
+            pass,
+            approach_changed(case_one_path(&pass), |astern_m, state| {
+                let kept = ((astern_m - to_nm * NM) / ((0.95 - to_nm) * NM)).clamp(0.0, 1.0);
+                state.altitude_m += (700.0 * FT - state.altitude_m).max(0.0) * kept;
+            }),
+        )
+    };
+    let corrected = high_until(0.25);
+    let entry = assessment(&corrected).groove.entry.as_ref();
+    let entry = entry.expect("a roll-out above 600 ft is a roll-out");
+    assert_eq!(entry.last_turn_arm_reason, "port_pattern_turn_above_600_ft");
+    assert_eq!(assessment(&corrected).cause, "graded");
+    assert_grade(&corrected, PassGrade::NoGrade, "high all along the groove");
+    assert_eq!(corrected.result.grade_points, Some(2.0));
+
+    let never = fly_path(pass, held_high(case_one_path(&pass), 700.0));
+    assert!(assessment(&never).groove.flown_above_ceiling);
+    assert_grade(&never, PassGrade::NoGrade, "700 ft to abeam the spot");
+    assert_eq!(never.result.grade_points, Some(2.0));
+}
+
+#[test]
+fn a_landing_dcs_did_not_report_is_read_whatever_came_before() {
+    let silent = CaseOnePass {
+        touchdown_event: false,
+        on_deck_s: 15.0,
+        ..CaseOnePass::textbook()
+    };
+    // The live groove starts below 300 ft: at 400 ft to abeam the spot it never did.
+    let high = fly_path(silent, held_high(case_one_path(&silent), 400.0));
+    assert!(matches!(high.result.grading, Grading::Recovered { .. }));
+    assert_grade(&high, PassGrade::NoGrade, "400 ft, no event");
+    assert_eq!(high.result.grade_points, Some(2.0));
+    assert!(high.ended_at_s.is_some());
+
+    // DCS called a waveoff and the pilot landed: the landing is the outcome, as with an event.
+    let called = fly(CaseOnePass {
+        waveoff_call_before_contact_s: Some(15.0),
+        ..silent
+    });
+    assert!(matches!(called.result.grading, Grading::Recovered { .. }));
+    assert_grade(&called, PassGrade::Perfect, "landed after the call");
+    assert!(called
+        .result
+        .grade_reason
+        .contains("DCS called a waveoff on this pass"));
+}
+
+#[test]
+fn a_roll_out_beyond_three_quarter_nm_is_found_at_ten_samples_a_second() {
+    let flown = fly(CaseOnePass {
+        groove_length_nm: 1.0,
+        sample_every: 2,
+        touchdown_event: false,
+        on_deck_s: 15.0,
+        ..CaseOnePass::textbook()
+    });
     let assessment = assessment(&flown);
-    assert_eq!(assessment.graded_phases, ["cross", "vertical_descent"]);
-    assert_eq!(assessment.grade, "_OK_");
+    let entry = assessment.groove.entry.as_ref().expect("a groove entry");
+    assert!(entry.distance_m > 1_500.0, "{}", entry.distance_m);
+    assert_eq!(assessment.cause, "graded");
+    assert_grade(&flown, PassGrade::Perfect, "10 Hz");
 }
 
 /// One simulated Case 3 pass. Lateral positions are those of the aircraft origin, in metres to

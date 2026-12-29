@@ -426,9 +426,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 </header>
 <div class="page">
  <div class="intro" id="accueil" role="region" aria-labelledby="titre">
-  <div><p class="kicker">Notation CATOBAR · F/A-18C, F-14 et T-45</p>
+  <div><p class="kicker">F/A-18C, F-14 et T-45 · AV-8B sur le Tarawa</p>
   <h1 id="titre">Régler la note d’appontage</h1>
-  <p>Choisis un seuil, essaie une passe dans le <a href="#bench">banc d’essai</a>, puis enregistre <code>lso.toml</code>. LSO lit ce fichier une seule fois, à son démarrage. L’AV-8B garde son propre barème.</p></div>
+  <p>Choisis un seuil, essaie une passe dans le <a href="#bench">banc d’essai</a>, puis enregistre <code>lso.toml</code>. LSO lit ce fichier une seule fois, à son démarrage. Le <a href="#harrier">Harrier</a> a ses propres réglages, que le banc d’essai ne couvre pas.</p></div>
   <div class="lso" id="lso" role="region" aria-labelledby="lso-title" tabindex="-1">
    <h2 id="lso-title">LSO et ton fichier</h2>
    <p class="state" id="lso-state"></p>
@@ -444,10 +444,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <span id="live" class="sr" role="status" aria-atomic="true"></span>
 <script type="application/json" id="bench-rules">{
  "orders":[
-  {"keys":["glideslope.small_deg","glideslope.moderate_deg","glideslope.gross_deg"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
-  {"keys":["lineup.small_deg","lineup.moderate_deg","lineup.gross_deg"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
-  {"keys":["corrections.deadlines.start_s","corrections.deadlines.middle_s","corrections.deadlines.in_close_s","corrections.deadlines.ramp_s"],"rule":"nonincreasing","message":"En approchant du pont, garde le même délai ou raccourcis-le."},
-  {"keys":["perfect.groove_time_min_s","perfect.groove_time_max_s"],"rule":"ascending","message":"Choisis une durée minimale plus courte que la durée maximale."}
+  {"keys":["grading.catobar.glideslope.small_deg","grading.catobar.glideslope.moderate_deg","grading.catobar.glideslope.gross_deg"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.catobar.lineup.small_deg","grading.catobar.lineup.moderate_deg","grading.catobar.lineup.gross_deg"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.catobar.corrections.deadlines.start_s","grading.catobar.corrections.deadlines.middle_s","grading.catobar.corrections.deadlines.in_close_s","grading.catobar.corrections.deadlines.ramp_s"],"rule":"nonincreasing","message":"En approchant du pont, garde le même délai ou raccourcis-le."},
+  {"keys":["grading.catobar.perfect.groove_time_min_s","grading.catobar.perfect.groove_time_max_s"],"rule":"ascending","message":"Choisis une durée minimale plus courte que la durée maximale."}
+,
+  {"keys":["grading.vstol.glideslope.small_deg","grading.vstol.glideslope.moderate_deg","grading.vstol.glideslope.gross_deg"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.vstol.lineup.small_deg","grading.vstol.lineup.moderate_deg","grading.vstol.lineup.gross_deg"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.vstol.hover_height.small_m","grading.vstol.hover_height.moderate_m","grading.vstol.hover_height.gross_m"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.vstol.hover_fore_aft.small_m","grading.vstol.hover_fore_aft.moderate_m","grading.vstol.hover_fore_aft.gross_m"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.vstol.hover_lateral.small_m","grading.vstol.hover_lateral.moderate_m","grading.vstol.hover_lateral.gross_m"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.vstol.cross_height.small_m","grading.vstol.cross_height.moderate_m","grading.vstol.cross_height.gross_m"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.vstol.cross_fore_aft.small_m","grading.vstol.cross_fore_aft.moderate_m","grading.vstol.cross_fore_aft.gross_m"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.vstol.descent_drift.small_m","grading.vstol.descent_drift.moderate_m","grading.vstol.descent_drift.gross_m"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.vstol.touchdown_sink_rate.small_mps","grading.vstol.touchdown_sink_rate.moderate_mps","grading.vstol.touchdown_sink_rate.gross_mps"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.vstol.touchdown_drift.small_mps","grading.vstol.touchdown_drift.moderate_mps","grading.vstol.touchdown_drift.gross_mps"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."},
+  {"keys":["grading.vstol.spot_distance.small_m","grading.vstol.spot_distance.moderate_m","grading.vstol.spot_distance.gross_m"],"rule":"ascending","message":"Garde le petit seuil en dessous du moyen, et le moyen en dessous du gros."}
  ],
  "early":[[0,0,1],[0,1,2],[1,2,2]],
  "late":[[0,1,1],[1,1,2],[2,2,2]],
@@ -483,7 +495,44 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 {"key":"grading.catobar.perfect.glideslope_low_deg","def":0.3,"min":0.1,"max":1,"alone":true},
 {"key":"grading.catobar.perfect.lineup_deg","def":0.5,"min":0.1,"max":1,"alone":true},
 {"key":"grading.catobar.perfect.groove_time_min_s","def":15.0,"min":5,"max":40},
-{"key":"grading.catobar.perfect.groove_time_max_s","def":18.0,"min":5,"max":40}
+{"key":"grading.catobar.perfect.groove_time_max_s","def":18.0,"min":5,"max":40},
+{"key":"grading.vstol.glideslope.small_deg","def":0.5,"min":0.1,"max":20},
+{"key":"grading.vstol.glideslope.moderate_deg","def":1.0,"min":0.1,"max":20},
+{"key":"grading.vstol.glideslope.gross_deg","def":2.5,"min":0.1,"max":20},
+{"key":"grading.vstol.lineup.small_deg","def":1.0,"min":0.1,"max":20},
+{"key":"grading.vstol.lineup.moderate_deg","def":2.0,"min":0.1,"max":20},
+{"key":"grading.vstol.lineup.gross_deg","def":3.0,"min":0.1,"max":20},
+{"key":"grading.vstol.hover_height.small_m","def":3.0,"min":0.5,"max":50},
+{"key":"grading.vstol.hover_height.moderate_m","def":6.0,"min":0.5,"max":50},
+{"key":"grading.vstol.hover_height.gross_m","def":12.0,"min":0.5,"max":50},
+{"key":"grading.vstol.hover_fore_aft.small_m","def":5.0,"min":0.5,"max":50},
+{"key":"grading.vstol.hover_fore_aft.moderate_m","def":10.0,"min":0.5,"max":50},
+{"key":"grading.vstol.hover_fore_aft.gross_m","def":20.0,"min":0.5,"max":50},
+{"key":"grading.vstol.hover_lateral.small_m","def":5.0,"min":0.5,"max":50},
+{"key":"grading.vstol.hover_lateral.moderate_m","def":10.0,"min":0.5,"max":50},
+{"key":"grading.vstol.hover_lateral.gross_m","def":15.0,"min":0.5,"max":50},
+{"key":"grading.vstol.cross_height.small_m","def":3.0,"min":0.5,"max":50},
+{"key":"grading.vstol.cross_height.moderate_m","def":6.0,"min":0.5,"max":50},
+{"key":"grading.vstol.cross_height.gross_m","def":12.0,"min":0.5,"max":50},
+{"key":"grading.vstol.cross_fore_aft.small_m","def":5.0,"min":0.5,"max":50},
+{"key":"grading.vstol.cross_fore_aft.moderate_m","def":10.0,"min":0.5,"max":50},
+{"key":"grading.vstol.cross_fore_aft.gross_m","def":20.0,"min":0.5,"max":50},
+{"key":"grading.vstol.descent_drift.small_m","def":2.0,"min":0.5,"max":50},
+{"key":"grading.vstol.descent_drift.moderate_m","def":4.0,"min":0.5,"max":50},
+{"key":"grading.vstol.descent_drift.gross_m","def":8.0,"min":0.5,"max":50},
+{"key":"grading.vstol.touchdown_sink_rate.small_mps","def":2.0,"min":0.1,"max":20},
+{"key":"grading.vstol.touchdown_sink_rate.moderate_mps","def":3.0,"min":0.1,"max":20},
+{"key":"grading.vstol.touchdown_sink_rate.gross_mps","def":4.0,"min":0.1,"max":20},
+{"key":"grading.vstol.touchdown_drift.small_mps","def":0.5,"min":0.1,"max":20},
+{"key":"grading.vstol.touchdown_drift.moderate_mps","def":1.0,"min":0.1,"max":20},
+{"key":"grading.vstol.touchdown_drift.gross_mps","def":2.0,"min":0.1,"max":20},
+{"key":"grading.vstol.spot_distance.small_m","def":1.0,"min":0.5,"max":50},
+{"key":"grading.vstol.spot_distance.moderate_m","def":3.0,"min":0.5,"max":50},
+{"key":"grading.vstol.spot_distance.gross_m","def":5.0,"min":0.5,"max":50},
+{"key":"grading.vstol.corrections.hold_deadline_s","def":5.0,"min":0,"max":60,"alone":true},
+{"key":"grading.vstol.corrections.descent_deadline_s","def":3.0,"min":0,"max":60,"alone":true},
+{"key":"grading.vstol.corrections.oscillation_swing_m","def":1.0,"min":0.3,"max":10,"alone":true},
+{"key":"grading.vstol.cut.touchdown_sink_rate_mps","def":5.0,"min":4,"max":10,"alone":true}
 ]</script>
 
 <script>
@@ -1304,9 +1353,14 @@ ${codeblock}`, options);
 "use strict";
 // ---------- Settings ----------
 const PREFIX="grading.catobar.",D="corrections.deadlines.";
-const SCHEMA=Object.fromEntries(JSON.parse(document.getElementById("schema").textContent).map(e=>[e.key.slice(PREFIX.length),e]));
+// Short names used in this page: "glideslope.small_deg" for [grading.catobar], and
+// "vstol.spot_distance.small_m" for [grading.vstol].
+const short=key=>key.startsWith(PREFIX)?key.slice(PREFIX.length):key.slice("grading.".length);
+const full=k=>(k.startsWith("vstol.")?"grading.":PREFIX)+k;
+const SCHEMA=Object.fromEntries(JSON.parse(document.getElementById("schema").textContent).map(e=>[short(e.key),e]));
 const RULES=JSON.parse(document.getElementById("bench-rules").textContent);
-const KEYS=Object.keys(SCHEMA);
+for(const order of RULES.orders)order.keys=order.keys.map(short);
+const KEYS=Object.keys(SCHEMA),SHORT=new Map(KEYS.map(k=>[full(k),k]));
 const isNum=k=>typeof SCHEMA[k].def==="number";
 const defaults=()=>Object.fromEntries(KEYS.map(k=>[k,SCHEMA[k].def]));
 // V always holds values the program accepts: a value being typed stays in its field until it fits.
@@ -1340,24 +1394,54 @@ const C={
 "perfect.glideslope_low_deg":["Trop bas : tolérance","Plus serrée d’origine, car être bas est plus risqué.","°","lenient","target"],
 "perfect.lineup_deg":["À côté de l’axe : tolérance","La même à gauche et à droite.","°","lenient","target"],
 "perfect.groove_time_min_s":["Finale : durée minimale","En Case I, de la sortie du dernier virage au toucher.","s","strict"],
-"perfect.groove_time_max_s":["Finale : durée maximale","Cette durée concerne le circuit en Case I. En longue finale directe Case III, seule la précision compte pour ce critère.","s","lenient"]
+"perfect.groove_time_max_s":["Finale : durée maximale","Cette durée concerne le circuit en Case I. En longue finale directe Case III, seule la précision compte pour ce critère.","s","lenient"],
+"vstol.corrections.hold_deadline_s":["Harrier, temps pour corriger en stationnaire et en translation","Du pire moment de l’écart au début du retour.","s","lenient"],
+"vstol.corrections.descent_deadline_s":["Harrier, temps pour corriger pendant la descente","Un écart encore là au toucher n’a pas eu le temps d’être corrigé : il compte comme une correction moyenne.","s","lenient"],
+"vstol.corrections.oscillation_swing_m":["Harrier, ignorer les va-et-vient plus petits que","Deux changements de sens de cette taille ou plus, et la correction est mauvaise. Vaut du stationnaire au toucher.","m","lenient"],
+"vstol.cut.touchdown_sink_rate_mps":["Harrier, posé dangereux à partir de","Descente au contact qui donne C, quelle que soit l’approche.","m/s","lenient","large"]
 };
+// The Harrier tables of three sizes: table → [unit, what is measured, help of the small size].
+const HARRIER={
+glideslope:["°","de hauteur en finale","Compté depuis la pente de l’approche volée. Dans la finale en palier, rien n’est compté jusqu’à 300 ft."],
+lineup:["°","d’alignement en finale","Compté depuis l’axe volé : décalé à bâbord, ou droit par l’arrière."],
+hover_height:["m","de hauteur en stationnaire","Compté depuis 120 ft au-dessus de l’eau. Par l’arrière : l’œil du pilote à 50 ft au-dessus du pont."],
+hover_fore_aft:["m","avant ou arrière en stationnaire","Compté depuis le travers du spot. Sans effet par l’arrière."],
+hover_lateral:["m","de côté en stationnaire","Compté depuis l’axe d’approche. Par l’arrière : distance à la tramline, puis au spot."],
+cross_height:["m","de hauteur en translation","Compté depuis 50 ft entre les roues et le pont. Par l’arrière : l’œil à 50 ft pendant le palier."],
+cross_fore_aft:["m","avant ou arrière en translation","Compté depuis le spot. Sans effet par l’arrière."],
+descent_drift:["m","de dérive pendant la descente","Compté depuis l’endroit où l’avion se pose."],
+touchdown_sink_rate:["m/s","de descente au contact","Vitesse verticale juste avant de toucher."],
+touchdown_drift:["m/s","de glissade au contact","Vitesse sur le pont au moment de toucher, après une descente verticale."],
+spot_distance:["m","de distance au spot","Endroit du posé, compté depuis le spot 7.5."]
+};
+const SIZES=["small","moderate","gross"];
+const triple=t=>KEYS.filter(k=>k.startsWith(`vstol.${t}.`));
+for(const [t,[u,what,help]] of Object.entries(HARRIER)){
+ const read=/^(touchdown|spot)_/.test(t);
+ triple(t).forEach((k,i)=>{
+  const late=read||t==="descent_drift";
+  C[k]=[`Harrier, ${["petit écart","écart moyen","gros écart"][i]} ${what} à partir de`,
+   [help,read?"Un écart moyen donne (OK).":late?"Un écart moyen enlève toujours le OK.":"Bien corrigé, un écart moyen laisse le OK.",read?"Un gros écart donne --.":late?"Un gros écart donne -- même bien corrigé.":"Un gros écart enlève toujours le OK."][i],
+   u,"lenient",["small","medium","large"][i]];
+ });
+}
 const LABEL=Object.fromEntries(KEYS.map(k=>[k,C[k][0]]));
 const unit=k=>C[k][2];
 const val=(k,x)=>fr(x)+(unit(k)==="°"?"°":"\u00a0"+unit(k));
 // How a neighbouring setting is named in a message: ["le …", "du …"].
 const NAME={};
-for(const axis of ["glideslope","lineup"]){
- NAME[axis+".small_deg"]=["le petit écart","du petit écart"];
- NAME[axis+".moderate_deg"]=["l’écart moyen","de l’écart moyen"];
- NAME[axis+".gross_deg"]=["le gros écart","du gros écart"];
+for(const k of KEYS){
+ if(/\.small_(deg|m|mps)$/.test(k))NAME[k]=["le petit écart","du petit écart"];
+ if(/\.moderate_(deg|m|mps)$/.test(k))NAME[k]=["l’écart moyen","de l’écart moyen"];
+ if(/\.gross_(deg|m|mps)$/.test(k))NAME[k]=["le gros écart","du gros écart"];
 }
 NAME[D+"start_s"]=["le temps loin du bateau"];NAME[D+"middle_s"]=["le temps au milieu"];
 NAME[D+"in_close_s"]=["le temps près du bateau"];NAME[D+"ramp_s"]=["le temps tout près du pont"];
 NAME["perfect.groove_time_min_s"]=["la durée minimale","de la durée minimale"];
 NAME["perfect.groove_time_max_s"]=["la durée maximale","de la durée maximale"];
 
-// Same rules as CatobarSettings::validate (src/config.rs). Checks a whole file.
+// Same rules as CatobarSettings::validate and VstolSettings::validate (src/config.rs). Checks a
+// whole file.
 const profileOk=p=>typeof p==="string" && p.length>=1 && p.length<=64 && p.trim()===p && !/[^A-Za-z0-9 ._-]/.test(p);
 const PROFILE_HELP="Son nom « profile » doit faire 1 à 64 caractères : lettres sans accent, chiffres, espaces, points, - et _, sans espace au début ni à la fin.";
 function problems(v){
@@ -1383,9 +1467,9 @@ function problems(v){
 
 // ---------- What one setting may take, given its neighbours ----------
 const round2=x=>Math.round(x*100)/100;
-const STEP=k=>k==="cut.bank_deg"?1:k.startsWith("perfect.groove_time")?0.5:k==="cut.sink_rate_mps"?0.1:0.05;
+const STEP=k=>k==="cut.bank_deg"?1:/^vstol\..*_m$/.test(k) && !k.endsWith("swing_m")?0.5:/^vstol\..*_(m|mps|s)$/.test(k)?0.1:k.startsWith("perfect.groove_time")?0.5:k==="cut.sink_rate_mps"?0.1:0.05;
 // Slider scale: 1 is linear. A wide range is stretched around its small, useful values.
-const CURVE=k=>/^(glideslope|lineup)\./.test(k)?3:k.startsWith(D)?4:k==="aoa.gross_deg"?2.5:/duration_s$|swing_deg$/.test(k)?2:1;
+const CURVE=k=>/^(vstol\.)?(glideslope|lineup)\./.test(k)?3:/^vstol\..*_mps$/.test(k) && !k.startsWith("vstol.cut")?2.5:/^vstol\..*_(m|s)$/.test(k)?2:k.startsWith(D)?4:k==="aoa.gross_deg"?2.5:/duration_s$|swing_deg$/.test(k)?2:1;
 const toPos=(k,x)=>{const {min,max}=SCHEMA[k];return Math.pow(Math.min(1,Math.max(0,(x-min)/(max-min))),1/CURVE(k));};
 const fromPos=(k,p)=>{const {min,max}=SCHEMA[k];return min+(max-min)*Math.pow(p,CURVE(k));};
 const snap=(k,x)=>round2(Math.round(x/STEP(k))*STEP(k));
@@ -1430,12 +1514,12 @@ function hold(k,want){
 const SIGNED="écrits par reglages-lso.html";
 function toToml(v,name){
  const num=x=>Number.isInteger(x)?x.toFixed(1):String(x),show=x=>typeof x==="boolean"?String(x):num(x),tables=new Map();
- const short=k=>k.slice(k.lastIndexOf(".")+1),line=k=>`${short(k)} = ${show(v[k])}`;
+ const line=k=>`${k.slice(k.lastIndexOf(".")+1)} = ${show(v[k])}`;
  for(const k of KEYS){const t=k.slice(0,k.lastIndexOf("."));if(!tables.has(t))tables.set(t,[]);tables.get(t).push(k);}
  const width=Math.max(...KEYS.map(k=>line(k).length))+2;
  let s=`# Réglages de la notation DCS-gRPC-lso, ${SIGNED}.\n# LSO lit ce fichier une seule fois, à son démarrage : relance-le après un changement.\n# Chaque ligne rappelle la valeur d’origine, celle du programme sans fichier.\n\nschema_version = 1\n${name?`profile = "${name}"\n`:""}`;
  for(const [t,keys] of tables){
-  s+=`\n[${PREFIX}${t}]\n`;
+  s+=`\n[${full(t)}]\n`;
   for(const k of keys)s+=`# ${LABEL[k]}\n${line(k).padEnd(width)}# origine : ${show(SCHEMA[k].def)}${v[k]!==SCHEMA[k].def?" · modifié":""}\n`;
  }
  return s;
@@ -1447,11 +1531,11 @@ function fromToml(text){
  const v=defaults(),name=doc.profile ?? null,ignored=[];
  // Serde also accepts struct fields by position in a TOML array. Leaf order follows the
  // settings schema. CatobarSettings has a different group order than the editor.
- const tables=["grading","grading.catobar",...new Set(KEYS.map(k=>PREFIX+k.slice(0,k.lastIndexOf("."))))];
- function positionalKeys(full){
-  if(full==="grading.catobar")return ["corrections","aoa","glideslope","lineup","cut","perfect"];
-  return [...new Set(KEYS.map(k=>PREFIX+k).filter(k=>k.startsWith(full+"."))
-   .map(k=>k.slice(full.length+1).split(".")[0]))];
+ const tables=["grading","grading.catobar","grading.vstol",...new Set(KEYS.map(k=>full(k.slice(0,k.lastIndexOf(".")))))];
+ function positionalKeys(table){
+  if(table==="grading.catobar")return ["corrections","aoa","glideslope","lineup","cut","perfect"];
+  return [...new Set(KEYS.map(full).filter(k=>k.startsWith(table+"."))
+   .map(k=>k.slice(table.length+1).split(".")[0]))];
  }
  if(Object.hasOwn(doc,"schema_version") && doc.schema_version!==1n)throw new Error("La version du fichier doit être le nombre entier 1.");
  if(name!==null && !profileOk(name))throw new Error(PROFILE_HELP);
@@ -1459,23 +1543,23 @@ function fromToml(text){
   for(const [key,value] of Object.entries(obj)){
    if(!path && (key==="profile" || key==="schema_version"))continue;
    if(key.includes("."))throw new Error(`Clé inconnue « ${key} ».`);
-   const full=path+key,setting=full.slice(PREFIX.length);
-   if(full.startsWith(PREFIX) && Object.hasOwn(SCHEMA,setting)){
+   const name=path+key,setting=SHORT.get(name);
+   if(setting){
     const numeric=isNum(setting);
     if(numeric ? !["number","bigint"].includes(typeof value) : typeof value!=="boolean")
      throw new Error(`Pour « ${LABEL[setting]} », entre ${numeric?"un nombre":"true ou false"}.`);
     v[setting]=numeric?Number(value):value;
-   }else if(tables.includes(full)){
+   }else if(tables.includes(name)){
     if(Array.isArray(value)){
-     const fields=positionalKeys(full);
-     if(value.length>fields.length)ignored.push(full);
-     readTable(Object.fromEntries(fields.slice(0,value.length).map((field,i)=>[field,value[i]])),full+".");
+     const fields=positionalKeys(name);
+     if(value.length>fields.length)ignored.push(name);
+     readTable(Object.fromEntries(fields.slice(0,value.length).map((field,i)=>[field,value[i]])),name+".");
      continue;
     }
     if(!value || typeof value!=="object" || value instanceof Date)
-     throw new Error(`[${full}] doit contenir des réglages.`);
-    readTable(value,full+".");
-   }else throw new Error(`Clé inconnue « ${full} ». Vérifie son nom.`);
+     throw new Error(`[${name}] doit contenir des réglages.`);
+    readTable(value,name+".");
+   }else throw new Error(`Clé inconnue « ${name} ». Vérifie son nom.`);
   }
  }
  readTable(doc,"");
@@ -1559,9 +1643,26 @@ const SECTIONS=[
 {id:"parfaite",t:"Passe parfaite",p:"La note _OK_ vaut 5 points. Il faut une passe sans aucun écart, qui reste dans cette petite fenêtre, avec une finale de la bonne durée. Un simple toucher (touch-and-go) ne peut pas l’avoir.",
  fig:perfectFig,cap:"En pointillés, la limite où un écart commence à compter. Élargir la fenêtre verte au-delà ne change rien.",
  m:"Aucune passe ne l’a obtenue, même avec des limites très larges. La finale dure le plus souvent autour de 20 s : seulement 10 passes sur 84 tiennent entre 15 et 18 s.",
- k:["perfect.glideslope_high_deg","perfect.glideslope_low_deg","perfect.lineup_deg","perfect.groove_time_min_s","perfect.groove_time_max_s"]}
+ k:["perfect.glideslope_high_deg","perfect.glideslope_low_deg","perfect.lineup_deg","perfect.groove_time_min_s","perfect.groove_time_max_s"]},
+{id:"harrier",nav:"harrier",t:"Harrier : finale",p:"L’AV-8B se pose à la verticale sur le Tarawa. Sa note suit les mêmes idées, avec ses propres réglages. En finale, il descend comme les autres vers le bateau, décalé à bâbord ou droit par l’arrière. Les temps de correction, le C et la passe parfaite de cette finale gardent les valeurs du programme.",
+ fig:()=>bandFig([["Hauteur","glideslope"],["Alignement","lineup"]]),cap:"Chaque barre part de zéro écart, à gauche. Dans les cent derniers mètres, 1° de hauteur vaut 1,75 m. Dans les 150 derniers mètres, 1° d’alignement vaut 2,6 m.",
+ k:[...triple("glideslope"),...triple("lineup")]},
+{id:"harrier-stationnaire",nav:"harrier",t:"Harrier : stationnaire",p:"L’avion s’arrête à côté du bateau, par le travers du spot, à 120 ft au-dessus de l’eau. Par l’arrière, il s’arrête au-dessus du spot.",
+ fig:hoverFig,cap:"À gauche, vu du dessus : le pont à l’échelle, le spot en cercle, la place de l’avion en point. À droite, la hauteur. Un stationnaire tenu loin de sa place est noté avec ces mêmes écarts.",
+ k:[...triple("hover_height"),...triple("hover_fore_aft"),...triple("hover_lateral")]},
+{id:"harrier-translation",nav:"harrier",t:"Harrier : translation",p:"L’avion glisse de côté jusqu’au-dessus du spot, avec 50 ft entre ses roues et le pont.",
+ fig:()=>bandFig([["Hauteur","cross_height"],["Avant ou arrière","cross_fore_aft"]]),cap:"Chaque barre part de zéro écart, à gauche.",
+ k:[...triple("cross_height"),...triple("cross_fore_aft")]},
+{id:"harrier-pose",nav:"harrier",t:"Harrier : descente et posé",p:"L’avion descend droit et se pose sur le spot 7.5. Le toucher se lit en une fois : un petit écart laisse le OK, un écart moyen donne (OK), un gros écart donne --. Le posé dangereux donne C.",
+ fig:()=>bandFig([["Dérive en descente","descent_drift"],["Descente au contact","touchdown_sink_rate","vstol.cut.touchdown_sink_rate_mps"],["Glissade au contact","touchdown_drift"],["Distance au spot","spot_distance"]]),cap:"Chaque barre part de zéro écart, à gauche. Le trait marqué C est le posé dangereux.",
+ k:[...triple("descent_drift"),...triple("touchdown_sink_rate"),"vstol.cut.touchdown_sink_rate_mps",...triple("touchdown_drift"),...triple("spot_distance")]},
+{id:"harrier-corrections",nav:"harrier",t:"Harrier : corrections",p:"Comme pour les autres avions, un écart vite corrigé coûte moins cher. En stationnaire et en translation, un écart encore là quand la phase se termine n’a pas été corrigé.",
+ fig:holdFig,cap:"En vert, le temps laissé pour réussir une bonne correction.",
+ k:["vstol.corrections.hold_deadline_s","vstol.corrections.descent_deadline_s","vstol.corrections.oscillation_swing_m"]}
 ];
-const SECTION_OF=Object.fromEntries(SECTIONS.flatMap(s=>s.k.map(k=>[k,s.id])));
+// The Harrier sections share one link of the menu.
+const navOf=id=>SECTIONS.find(s=>s.id===id)?.nav??id;
+const SECTION_OF=Object.fromEntries(SECTIONS.flatMap(s=>s.k.map(k=>[k,navOf(s.id)])));
 
 // ---------- Drawings, redrawn from the current values ----------
 // Each returns [drawing, sentence with the current values]. "hot" is the setting being
@@ -1659,11 +1760,60 @@ function perfectFig(){
  return [`<div class="draw-parts perfect-parts">${svg(360,220,p1,"Fenêtre de hauteur et d’alignement")}${svg(360,220,p2,"Fenêtre de durée")}</div>`,
   `Parfaite : de ${val(kw,l)} sous la pente à ${val(kh,h)} au-dessus, à ${val(ku,u)} de l’axe au plus, finale de ${fr(a)} à ${fr(b)} s.`];
 }
+// ---- Harrier ----
+// One bar per measure, from no deviation to a fifth past the gross limit.
+function bandFig(rows){
+ const X0=230,W=470,H=46;
+ let s="";
+ const said=rows.map(([name,table,cut],i)=>{
+  const keys=triple(table),vals=keys.map(k=>V[k]),y=8+i*H,limit=cut?V[cut]:0,top=Math.max(vals[2],limit)*1.2,X=v=>X0+v/top*W;
+  s+=`<text class="b" x="0" y="${y+20}">${name}</text>`;
+  [0,...vals].forEach((v,n)=>{s+=`<rect x="${X(v)}" y="${y}" width="${X(n<3?vals[n]:top)-X(v)}" height="26" fill="${FILL[["target","small","medium","large"][n]]}"/>`;});
+  keys.forEach((k,n)=>{if(hot===k)s+=`<path d="M${X(vals[n])} ${y-4}V${y+30}" stroke="var(--navy)" stroke-width="3.5"/>`;});
+  if(cut)s+=`<path d="M${X(limit)} ${y-4}V${y+30}" stroke="var(--navy)" stroke-width="${thick(cut)}"/><text class="b" x="${X(limit)+6}" y="${y+19}">C</text>`;
+  return `${name} : ${vals.map((v,n)=>sw(["small","medium","large"][n])+["petit","moyen","gros"][n]+" dès "+val(keys[n],v)).join(" · ")}${cut?` · C dès ${val(cut,limit)}`:""}.`;
+ });
+ return [`<div class="fan">${svg(720,8+rows.length*H,s,"Tailles des écarts : "+rows.map(r=>r[0].toLowerCase()).join(", "))}</div>`,said.join("<br>")];
+}
+// The station seen from above, 27.24 m to port of the deck's centreline (src/data.rs), and its
+// height seen from the side. The ship goes up the drawing.
+function hoverFig(){
+ const [fa,la,hi]=["hover_fore_aft","hover_lateral","hover_height"].map(triple);
+ const r=Math.max(V[fa[2]],V[la[2]],15),S=92/r,cx=122,cy=110,colors=["target","small","medium"];
+ let p1=`<clipPath id="hover-top"><rect width="360" height="220"/></clipPath><g clip-path="url(#hover-top)"><rect width="360" height="220" fill="${FILL.large}"/>`;
+ for(const n of [2,1,0])p1+=`<rect x="${cx-V[la[n]]*S}" y="${cy-V[fa[n]]*S}" width="${2*V[la[n]]*S}" height="${2*V[fa[n]]*S}" fill="${FILL[colors[n]]}"/>`;
+ for(const n of [0,1,2]){
+  const x=V[la[n]]*S,y=V[fa[n]]*S;
+  if(hot===fa[n])p1+=`<path d="M${cx-x} ${cy-y}H${cx+x}M${cx-x} ${cy+y}H${cx+x}" stroke="var(--navy)" stroke-width="3.5"/>`;
+  if(hot===la[n])p1+=`<path d="M${cx-x} ${cy-y}V${cy+y}M${cx+x} ${cy-y}V${cy+y}" stroke="var(--navy)" stroke-width="3.5"/>`;
+ }
+ const deck=cx+9.24*S,spot=cx+24.14*S;
+ p1+=`<rect x="${deck}" width="720" height="220" fill="var(--sea)"/><rect x="${deck}" y="-10" width="${36*S}" height="240" fill="var(--navy)"/><circle cx="${spot}" cy="${cy}" r="${Math.max(3,2*S)}" fill="none" stroke="#fff" stroke-width="2"/><circle cx="${cx}" cy="${cy}" r="4" fill="var(--navy)"/></g><text class="b" x="12" y="22">En avant</text><text class="b" x="12" y="212">En arrière</text>`;
+ const Z=92/Math.max(V[hi[2]],10);
+ let p2=`<rect x="60" y="4" width="60" height="212" fill="${FILL.large}"/>`;
+ for(const n of [2,1,0])p2+=`<rect x="60" y="${cy-V[hi[n]]*Z}" width="60" height="${2*V[hi[n]]*Z}" fill="${FILL[colors[n]]}"/>`;
+ hi.forEach((k,n)=>{if(hot===k)p2+=`<path d="M54 ${cy-V[k]*Z}H126M54 ${cy+V[k]*Z}H126" stroke="var(--navy)" stroke-width="3.5"/>`;});
+ p2+=`<path d="M50 ${cy}H130" stroke="var(--navy)" stroke-width="2" stroke-dasharray="6 5"/><text class="b" x="138" y="${cy+5}">120 ft</text><text x="138" y="22">Trop haut</text><text x="138" y="212">Trop bas</text>`;
+ const said=(name,keys)=>`${name} : ${keys.map((k,n)=>sw(["small","medium","large"][n])+["petit","moyen","gros"][n]+" dès "+val(k,V[k])).join(" · ")}.`;
+ return [`<div class="draw-parts perfect-parts">${svg(360,220,p1,"Place du stationnaire vue du dessus, à côté du pont")}${svg(360,220,p2,"Hauteur du stationnaire")}</div>`,
+  [said("Hauteur",hi),said("Avant ou arrière",fa),said("De côté",la)].join("<br>")];
+}
+function holdFig(){
+ const rows=[["Stationnaire, translation","vstol.corrections.hold_deadline_s"],["Descente","vstol.corrections.descent_deadline_s"]],max=Math.max(8,...rows.map(r=>V[r[1]]))*1.12;
+ let s="";
+ rows.forEach(([n,k],i)=>{
+  const y=6+i*40,w=V[k]/max*396;
+  s+=`<text class="b" x="0" y="${y+20}">${n}</text><rect x="260" y="${y}" width="450" height="28" rx="4" fill="${FILL.small}"/><rect x="260" y="${y}" width="${w}" height="28" rx="4" fill="${FILL.target}"${hot===k?` stroke="var(--navy)" stroke-width="3"`:""}/><text x="${266+w}" y="${y+20}">${fr(V[k])} s</text>`;
+ });
+ return [`<div class="time-chart">${svg(720,84,s,"Temps laissé pour corriger, Harrier")}</div>`,`Va-et-vient retenu dès ${val("vstol.corrections.oscillation_swing_m",V["vstol.corrections.oscillation_swing_m"])}.`];
+}
 
 // ---------- Page ----------
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],id=k=>"k-"+k.replace(/\./g,"-");
 function control(k){
  const [label,help,u,up,color]=C[k],i=id(k),bool=!isNum(k);
+ // The Harrier sections already say "Harrier".
+ const shown=label.replace(/^Harrier, (.)/,(_,first)=>first.toUpperCase());
  const origin=bool?"Revenir au choix d’origine":`Revenir à ${val(k,SCHEMA[k].def)}`;
  const status=`<div class="status"><span class="tag" id="${i}-tag"></span><button class="link back" data-back="${k}" aria-label="${origin} · ${label}">${origin}</button></div>`;
  let set;
@@ -1676,16 +1826,16 @@ function control(k){
    <div class="slide"><i class="origin"></i><input type="range" data-k="${k}" min="0" max="1000" step="1" aria-labelledby="${i}-title" aria-describedby="${i}-help ${i}-hint"></div>
    <div class="ends"><span>${ends[0]}</span><span>${ends[1]}</span></div>`;
  }
- return `<div class="ctl" data-ctl="${k}"><div class="what"><${bool?"h3":"label"} id="${i}-title"${bool?"":` for="${i}"`}>${color?sw(color):""}${label}</${bool?"h3":"label"}><p id="${i}-help">${help}</p></div><div class="set">${set}</div>${bool?"":`<p class="hint" id="${i}-hint"></p>`}</div>`;
+ return `<div class="ctl" data-ctl="${k}"><div class="what"><${bool?"h3":"label"} id="${i}-title"${bool?"":` for="${i}"`}>${color?sw(color):""}${shown}</${bool?"h3":"label"}><p id="${i}-help">${help}</p></div><div class="set">${set}</div>${bool?"":`<p class="hint" id="${i}-hint"></p>`}</div>`;
 }
-$("#nav").innerHTML=SECTIONS.map(s=>`<a href="#${s.id}">${s.t}</a>`).join("")+`<a href="#fichier">Ton fichier</a><a href="#bench">Banc d’essai</a>`;
+$("#nav").innerHTML=SECTIONS.filter(s=>!s.nav).map(s=>`<a href="#${s.id}">${s.t}</a>`).join("")+`<a href="#harrier">Harrier</a>`+`<a href="#fichier">Ton fichier</a><a href="#bench">Banc d’essai</a>`;
 $("#main").innerHTML=`<p class="legend" aria-hidden="true"><span><i class="k-origin"></i>valeur d’origine</span><span><i class="k-free"></i>plage possible</span><span><i class="k-blocked"></i>retenu par un réglage voisin</span></p>`+
 SECTIONS.map(s=>`<section id="${s.id}"><h2>${s.t}</h2><p>${s.p}</p>
 <figure>${s.id==="vitesse"?`<div class="pick" role="group" aria-label="Avion du dessin et du banc">${Object.keys(PLANES).map(p=>`<button data-plane="${p}">${p}</button>`).join("")}</div>`:""}<div data-fig="${s.id}"></div><figcaption data-sum="${s.id}"></figcaption></figure>
-<p class="cap">${s.cap}</p><div>${s.k.map(control).join("")}</div><p class="measured"><b>Mesuré sur 84 passes.</b> ${s.m}</p></section>`).join("")+
+<p class="cap">${s.cap}</p><div>${s.k.map(control).join("")}</div><p class="measured">${s.m?`<b>Mesuré sur 84 passes.</b> ${s.m}`:"<b>Pas encore mesuré.</b> Ces valeurs n’ont été essayées que sur des passes simulées et sur l’IA de DCS, jamais sur un pilote."}</p></section>`).join("")+
 `<section id="fichier"><h2>Ton fichier</h2>
 <h3 id="changes-title" tabindex="-1"></h3><ul id="changes"></ul>
-<p>Les mesures de cette page viennent de 84 passes humaines de septembre 2026, surtout sur F-14, et pour les deux tiers d’un seul pilote. Elles montrent l’effet d’un réglage changé seul. Elles ne disent pas quelle valeur est la bonne.</p>
+<p>Les mesures de cette page viennent de 84 passes humaines avec crosse, de septembre 2026, surtout sur F-14, et pour les deux tiers d’un seul pilote. Elles montrent l’effet d’un réglage changé seul. Elles ne disent pas quelle valeur est la bonne.</p>
 <ol><li>Relie le dossier de LSO en haut de la page et enregistre. Sinon, télécharge le fichier et pose-le à côté de <code>lso.exe</code> sous son nom exact : <code>lso.toml</code>.</li>
 <li>Pour voir son effet sur tes vraies passes sans rien modifier, lance :<br><code>lso.exe --config lso.toml grade-ab &lt;dossier des rapports&gt;</code></li>
 <li>Relance LSO : il lit le fichier une seule fois, au démarrage. Les passes déjà notées ne changent pas.</li></ol>
@@ -1709,7 +1859,7 @@ const say={gs:d=>d===0?"pile sur la pente":`${fr(Math.abs(d),1)}° trop ${d>0?"h
 function bench(){
  const ax=(k,n,r,more="")=>`<fieldset><legend>${n}</legend><div class="row"><span id="b-${k}"></span></div><input type="range" data-b="${k}.dev" min="${-r}" max="${r}" step="0.1" value="${P[k].dev}" aria-label="${n} : écart"><div id="on-${k}" class="hold"><div class="two"><select data-b="${k}.zone" aria-label="${n} : à quel endroit">${opts(ZONES,P[k].zone)}</select><select data-b="${k}.corr" aria-label="${n} : correction">${opts(CORR,P[k].corr)}</select></div>${more}</div></fieldset>`;
  const one=(k,n,a,b,st)=>`<div class="row"><span>${n}</span><span id="b-${k}"></span></div><input type="range" data-b="${k}" min="${a}" max="${b}" step="${st}" value="${P[k]}" aria-label="${n}">`;
- $("#bench").innerHTML=`<h2>Banc d’essai</h2><p>Essaie une passe inventée en Case I, avec un brin pris et des mesures complètes. Chaque axe a un seul écart. Au plus près du pont, le banc place cet écart à 150 m. Le délai part du pire écart et s’arrête au début de la correction. L’avion revient ensuite dans la cible et y reste.</p>
+ $("#bench").innerHTML=`<h2>Banc d’essai</h2><p>Essaie une passe inventée en Case I, avec un brin pris et des mesures complètes. Le Harrier n’y est pas. Chaque axe a un seul écart. Au plus près du pont, le banc place cet écart à 150 m. Le délai part du pire écart et s’arrête au début de la correction. L’avion revient ensuite dans la cible et y reste.</p>
  <div class="notes"><div class="note" id="n0"><span>Règles d’origine</span><b></b><span></span></div><div class="note" id="n1"><span>Tes réglages</span><b></b><span></span></div></div>
  <p class="why" id="why"></p><p id="versus"></p><span id="bench-status" class="sr" role="status" aria-atomic="true"></span>
  <div class="pick">${Object.keys(EX).map(n=>`<button data-ex="${n}" aria-pressed="${n===activeExample}">${n}</button>`).join("")}</div>
@@ -1974,7 +2124,7 @@ function readWitness(bytes){
  try{
   const w=JSON.parse(utf8(bytes)),v={},time=x=>{if(!Number.isFinite(x))throw 0;return x;};
   for(const k of KEYS){
-   v[k]=(PREFIX+k).split(".").reduce((o,p)=>o[p],w.grading_config.settings);
+   v[k]=full(k).split(".").reduce((o,p)=>o[p],w.grading_config.settings);
    if(typeof v[k]!==typeof SCHEMA[k].def)throw 0;
   }
   const file=w.config_file_name,plain=typeof file==="string" && /^[^\\/:*?"<>|]+$/.test(file) && !/^\.+$/.test(file);
@@ -2177,7 +2327,7 @@ function markSection(){
  const benchTop=$("#bench").getBoundingClientRect().top;
  const benchActive=matchMedia("(max-width:1080px)").matches && benchTop<=top;
  for(const a of $$("#nav a")){
-  if(a.hash==="#"+(benchActive?"bench":active))a.setAttribute("aria-current","location");
+  if(a.hash==="#"+(benchActive?"bench":navOf(active)))a.setAttribute("aria-current","location");
   else a.removeAttribute("aria-current");
  }
 }

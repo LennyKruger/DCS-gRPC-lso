@@ -92,3 +92,96 @@ lineup_deg = 0.5
 # Seconds from the roll-out to the touchdown (5 to 40). Ignored for a Case III straight-in.
 groove_time_min_s = 15.0
 groove_time_max_s = 18.0
+
+# ---------------------------------------------------------------------------------------------
+# The Harrier (AV-8B on the Tarawa) has its own settings. The tables above do not change its
+# grade, and the ones below do not change the other aircraft. Its final keeps the built-in
+# correction times, dangerous approach (C) and perfect pass (_OK_) of the other aircraft.
+# These values have only been tried on simulated passes and on the AI of DCS, never on a pilot.
+#
+# Each table needs small < moderate < gross. Degrees go from 0.1 to 20, metres from 0.5 to 50,
+# metres per second from 0.1 to 20. A bigger number is more lenient.
+
+[grading.vstol.glideslope]
+# Final: too high or too low, in degrees, from the slope of the approach flown.
+small_deg = 0.5
+moderate_deg = 1.0
+gross_deg = 2.5
+
+[grading.vstol.lineup]
+# Final: left or right, in degrees, from the axis flown (offset to port, or over the stern).
+small_deg = 1.0
+moderate_deg = 2.0
+gross_deg = 3.0
+
+[grading.vstol.hover_height]
+# Hover beside the ship: metres from 120 ft above the water.
+# Over the stern: hover over the spot, metres from the pilot's eye at 50 ft above the deck.
+small_m = 3.0
+moderate_m = 6.0
+gross_m = 12.0
+
+[grading.vstol.hover_fore_aft]
+# Hover beside the ship: metres ahead of or behind the spot.
+small_m = 5.0
+moderate_m = 10.0
+gross_m = 20.0
+
+[grading.vstol.hover_lateral]
+# Hover beside the ship: metres from the approach axis, towards the ship or away from it.
+# Over the stern: metres from the tramline, then from the spot.
+small_m = 5.0
+moderate_m = 10.0
+gross_m = 15.0
+
+[grading.vstol.cross_height]
+# Cross: metres from 50 ft between the wheels and the deck.
+# Over the stern: level flight over the deck, metres from the pilot's eye at 50 ft.
+small_m = 3.0
+moderate_m = 6.0
+gross_m = 12.0
+
+[grading.vstol.cross_fore_aft]
+# Cross: metres ahead of or behind the spot.
+small_m = 5.0
+moderate_m = 10.0
+gross_m = 20.0
+
+[grading.vstol.descent_drift]
+# Vertical descent: metres from where the aircraft lands.
+small_m = 2.0
+moderate_m = 4.0
+gross_m = 8.0
+
+# The three readings of the landing. They are read once: small keeps the OK, moderate gives (OK),
+# gross gives --.
+
+[grading.vstol.touchdown_sink_rate]
+# Descent just before the contact, in m/s.
+small_mps = 2.0
+moderate_mps = 3.0
+gross_mps = 4.0
+
+[grading.vstol.touchdown_drift]
+# Speed over the deck at the contact, in m/s, after a vertical descent.
+small_mps = 0.5
+moderate_mps = 1.0
+gross_mps = 2.0
+
+[grading.vstol.spot_distance]
+# Metres from the spot (7.5).
+small_m = 1.0
+moderate_m = 3.0
+gross_m = 5.0
+
+[grading.vstol.corrections]
+# Same as the deadlines above, in seconds (0 to 60), for the hover and the cross, then for the
+# descent.
+hold_deadline_s = 5.0
+descent_deadline_s = 3.0
+# Same as oscillation_swing_deg above, in metres (0.3 to 10), from the hover to the landing.
+oscillation_swing_m = 1.0
+
+[grading.vstol.cut]
+# The hard landing: C, 0 points. Descent at the contact, in m/s (4 to 10).
+touchdown_sink_rate_mps = 5.0

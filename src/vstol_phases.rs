@@ -132,9 +132,11 @@ pub struct VstolPhaseCriteria {
     pub max_sustained_gap_s: f64,
     /// A phase containing a longer capture gap is not reported.
     pub max_phase_gap_s: f64,
-    /// "Abeam the spot" is within this distance fore and aft of it...
+    /// The hover is held no farther astern of the spot than this (ahead of it, as far as
+    /// `holding_max_distance_m`), and an early cross is flown within this distance of it...
     pub abeam_max_fore_aft_m: f64,
-    /// ...and between these two distances to port of it.
+    /// ...and between these two distances to port of it. A hover farther to port counts when
+    /// there is no other.
     pub abeam_min_port_m: f64,
     pub abeam_max_port_m: f64,
     /// The hover is recognised by a horizontal speed relative to the ship at or below this...
@@ -149,8 +151,9 @@ pub struct VstolPhaseCriteria {
     /// Over the stern: the level flight over the deck starts at the last crossing of the ramp, no
     /// farther than this from the tramline, half way to the port approach axis...
     pub level_max_lateral_at_ramp_m: f64,
-    /// ...and ends at the hover over the spot. That hover is held within this distance of the
-    /// spot, at or below `hover_max_relative_speed_mps` for `hover_min_duration_s`...
+    /// ...and ends at the hover over the spot: the first stop over the deck, held at or below
+    /// `hover_max_relative_speed_mps` for `hover_min_duration_s`. An aircraft that never stopped
+    /// has its hover within this distance of the spot...
     pub spot_hover_max_distance_m: f64,
     /// ...and starts once the aircraft has all but stopped: a slow creep up to the spot is still
     /// level flight. Without such a sample, at the slowest one.
@@ -227,6 +230,15 @@ impl Default for VstolPhaseCriteria {
             holding_max_distance_m: 600.0,
             contact_window_s: 0.5,
         }
+    }
+}
+
+impl VstolPhaseCriteria {
+    /// Within `holding_max_height_m` of the deck and `holding_max_distance_m` of the spot.
+    fn near_the_deck(&self, sample: &VstolSample) -> bool {
+        sample.height_above_deck_m <= self.holding_max_height_m
+            && sample.forward_of_spot_m.hypot(sample.starboard_of_spot_m)
+                <= self.holding_max_distance_m
     }
 }
 
@@ -664,7 +676,7 @@ impl VstolRecorder {
     /// velocities. Each sample of the rest follows the one before it within
     /// `max_sustained_gap_s`.
     pub fn settled_contact(&self) -> Option<SettledContact> {
-        if !self.recording || self.touchdown.is_some() {
+        if self.touchdown.is_some() {
             return None;
         }
         let criteria = VstolPhaseCriteria::default();
@@ -737,11 +749,11 @@ impl VstolRecorder {
     /// drifting slowly beside or over the ship, coming back towards the spot, or sitting on its
     /// deck, is not leaving it. The
     /// speed comes from the latest positions, kept after the touchdown too, so it also works
-    /// without velocities. `false` before groove entry, without a recent sample or without a
-    /// measurable speed, which leaves the departure rule as it is.
+    /// without velocities. `false` without a recent sample or without a measurable speed, which
+    /// leaves the departure rule as it is.
     pub fn holding_near_the_deck(&self, time_dcs: f64) -> bool {
         let criteria = VstolPhaseCriteria::default();
-        let Some(newest) = self.recent.back().filter(|_| self.recording) else {
+        let Some(newest) = self.recent.back() else {
             return false;
         };
         if time_dcs - newest.time_dcs > criteria.max_sustained_gap_s {
@@ -766,15 +778,11 @@ impl VstolRecorder {
             && self.near_the_deck()
     }
 
-    /// Whether the latest sample is within `holding_max_height_m` of the deck and
-    /// `holding_max_distance_m` of the spot, at any speed.
+    /// Whether the latest sample is near the deck, at any speed.
     fn near_the_deck(&self) -> bool {
-        let criteria = VstolPhaseCriteria::default();
-        self.recent.back().is_some_and(|sample| {
-            sample.height_above_deck_m <= criteria.holding_max_height_m
-                && sample.forward_of_spot_m.hypot(sample.starboard_of_spot_m)
-                    <= criteria.holding_max_distance_m
-        })
+        self.recent
+            .back()
+            .is_some_and(|sample| VstolPhaseCriteria::default().near_the_deck(sample))
     }
 
     /// Whether the source has delivered an aircraft velocity yet: an ACMI replay never does.
@@ -1213,13 +1221,27 @@ fn find_cross(
     let to_port = |index: usize| airborne[index].starboard_of_spot_m < -criteria.abeam_min_port_m;
     let near_station =
         |index: usize| airborne[index].forward_of_spot_m.abs() <= criteria.abeam_max_fore_aft_m;
-    let boundary = (1..airborne.len())
-        .rev()
-        .find(|index| to_port(index - 1) && !to_port(*index) && near_station(*index))
-        .ok_or("no_movement_from_abeam_to_over_the_deck")?;
+    // Flown past the station, it is still the cross, and a long way from the spot. An early cross
+    // is flown astern of it, from the approach: it is left out.
+    let past_station = |index: usize| {
+        landed
+            && airborne[index].forward_of_spot_m > 0.0
+            && criteria.near_the_deck(&airborne[index])
+    };
+    let boundary_at = |there: &dyn Fn(usize) -> bool| {
+        (1..airborne.len())
+            .rev()
+            .find(|index| to_port(index - 1) && !to_port(*index) && there(*index))
+    };
+    let there: &dyn Fn(usize) -> bool = if boundary_at(&near_station).is_some() {
+        &near_station
+    } else {
+        &past_station
+    };
+    let boundary = boundary_at(there).ok_or("no_movement_from_abeam_to_over_the_deck")?;
     let port_run_start = (0..boundary)
         .rev()
-        .take_while(|index| to_port(*index) && near_station(*index))
+        .take_while(|index| to_port(*index) && there(*index))
         .last()
         .ok_or("no_movement_from_abeam_to_over_the_deck")?;
     let pauses = |range| {
@@ -1271,8 +1293,11 @@ fn find_cross(
     Ok(Span { start, end })
 }
 
-/// The first sustained slow stretch abeam the spot, up to the cross or, without a cross, to the
-/// last slow stretch there.
+/// The first sustained slow stretch beside the ship, no farther astern than abeam the spot, up to
+/// the cross or, without a cross, to the last slow stretch there. Held ahead of the spot, it is
+/// still the hover flown, and graded as such. Without one, the aircraft slowed down there but never
+/// kept still, or it held farther out: a poor hover, not a missing one. A stop farther astern is
+/// still the approach.
 fn find_hover(
     airborne: &[VstolSample],
     cross_start: Option<usize>,
@@ -1287,48 +1312,99 @@ fn find_hover(
             .last()
             .unwrap_or(cross)
     });
+    let slow = |sample: &VstolSample| {
+        sample
+            .horizontal_mps()
+            .is_some_and(|speed| speed <= criteria.hover_max_relative_speed_mps)
+    };
+    let slow_beside_the_ship = |sample: &VstolSample| {
+        sample.forward_of_spot_m >= -criteria.abeam_max_fore_aft_m
+            && sample.starboard_of_spot_m < -criteria.abeam_min_port_m
+            && criteria.near_the_deck(sample)
+            && slow(sample)
+    };
+    let slow_abeam = |sample: &VstolSample| {
+        sample.starboard_of_spot_m >= -criteria.abeam_max_port_m && slow_beside_the_ship(sample)
+    };
+    // A run opens while the aircraft is still decelerating. The slowest sample of its first
+    // stretch is the arrival, so the deceleration does not count as an excursion of the hover.
+    let arrival = |first: usize, end: usize| {
+        (first..=end)
+            .take_while(|index| {
+                airborne[*index].time_dcs - airborne[first].time_dcs
+                    <= criteria.hover_min_duration_s
+            })
+            .min_by(|left, right| {
+                let speed =
+                    |index: usize| airborne[index].horizontal_mps().unwrap_or(f64::INFINITY);
+                speed(*left).total_cmp(&speed(*right))
+            })
+            .unwrap_or(first)
+    };
+    let to_the_cross = |last: Bound| {
+        cross_start.map_or(last, |index| Bound {
+            index,
+            basis: "cross_start",
+        })
+    };
     let mut slow_runs = sustained_runs(
         airborne,
         from..limit,
         criteria.hover_min_duration_s,
         criteria.max_sustained_gap_s,
-        |sample| {
-            sample.forward_of_spot_m.abs() <= criteria.abeam_max_fore_aft_m
-                && sample.starboard_of_spot_m < -criteria.abeam_min_port_m
-                && sample.starboard_of_spot_m >= -criteria.abeam_max_port_m
-                && sample
-                    .horizontal_mps()
-                    .is_some_and(|speed| speed <= criteria.hover_max_relative_speed_mps)
-        },
+        slow_abeam,
     );
-    let (first, first_end) = slow_runs.next().ok_or("never_held_slow_abeam_the_spot")?;
-    let last_end = slow_runs.next_back().map_or(first_end, |(_, end)| end);
-    // The run opens while the aircraft is still decelerating. The slowest sample of its first
-    // stretch is the arrival, so the deceleration does not count as an excursion of the hover.
-    let start = (first..=first_end)
-        .take_while(|index| {
-            airborne[*index].time_dcs - airborne[first].time_dcs <= criteria.hover_min_duration_s
-        })
-        .min_by(|left, right| {
-            let speed = |index: usize| airborne[index].horizontal_mps().unwrap_or(f64::INFINITY);
-            speed(*left).total_cmp(&speed(*right))
-        })
-        .unwrap_or(first);
+    if let Some((first, first_end)) = slow_runs.next() {
+        return Ok(Span {
+            start: Bound {
+                index: arrival(first, first_end),
+                basis: "slowest_sample_on_arrival_abeam",
+            },
+            end: to_the_cross(Bound {
+                index: slow_runs.next_back().map_or(first_end, |(_, end)| end),
+                basis: "last_slow_sample_abeam",
+            }),
+        });
+    }
+    let mut slow_samples = (from..limit).filter(|index| slow_abeam(&airborne[*index]));
+    if let Some(first) = slow_samples.next() {
+        let start = arrival(first, limit - 1);
+        let end = to_the_cross(Bound {
+            index: slow_samples.next_back().unwrap_or(first),
+            basis: "last_slow_sample_abeam",
+        });
+        if end.index > start
+            && airborne[end.index].time_dcs - airborne[start].time_dcs
+                >= criteria.hover_min_duration_s - 1.0e-6
+        {
+            return Ok(Span {
+                start: Bound {
+                    index: start,
+                    basis: "slowed_down_abeam_without_keeping_still",
+                },
+                end,
+            });
+        }
+    }
+    // Farther to port, the last place it held at, from which it went to the deck.
+    let (first, end) = sustained_runs(
+        airborne,
+        from..limit,
+        criteria.hover_min_duration_s,
+        criteria.max_sustained_gap_s,
+        slow_beside_the_ship,
+    )
+    .next_back()
+    .ok_or("never_held_slow_abeam_the_spot")?;
     Ok(Span {
         start: Bound {
-            index: start,
-            basis: "slowest_sample_on_arrival_abeam",
+            index: arrival(first, end),
+            basis: "held_away_from_the_station",
         },
-        end: cross_start.map_or(
-            Bound {
-                index: last_end,
-                basis: "last_slow_sample_abeam",
-            },
-            |index| Bound {
-                index,
-                basis: "cross_start",
-            },
-        ),
+        end: Bound {
+            index: end,
+            basis: "last_slow_sample_there",
+        },
     })
 }
 
@@ -1357,58 +1433,80 @@ fn find_ramp_crossing(
     })
 }
 
-/// The first sustained slow stretch over the spot after the ramp, from where the aircraft has all
-/// but stopped to the vertical descent or, without one, to the last slow stretch there.
+/// The first sustained slow stretch over the deck, from where the aircraft has all but stopped to
+/// the vertical descent or, without one, to the last slow stretch there. A stop short of the spot
+/// is the start of the hover; a slow creep up to it is still level flight. Without a stop, the
+/// slowest sample over the spot starts it, and an aircraft that stopped there without keeping
+/// still has its hover too.
 fn find_spot_hover(
     airborne: &[VstolSample],
     ramp: usize,
     descent_start: Option<usize>,
     criteria: &VstolPhaseCriteria,
 ) -> Result<Span, &'static str> {
-    let limit = descent_start.map_or(airborne.len(), |index| index + 1);
-    let mut slow_runs = sustained_runs(
-        airborne,
-        ramp..limit.max(ramp),
-        criteria.hover_min_duration_s,
-        criteria.max_sustained_gap_s,
-        |sample| {
-            sample.forward_of_spot_m.hypot(sample.starboard_of_spot_m)
-                <= criteria.spot_hover_max_distance_m
-                && sample
-                    .horizontal_mps()
-                    .is_some_and(|speed| speed <= criteria.hover_max_relative_speed_mps)
-        },
-    );
-    let (first, first_end) = slow_runs.next().ok_or("never_held_slow_over_the_spot")?;
-    let last_end = slow_runs.next_back().map_or(first_end, |(_, end)| end);
+    let limit = descent_start
+        .map_or(airborne.len(), |index| index + 1)
+        .max(ramp);
     let speed = |index: usize| airborne[index].horizontal_mps().unwrap_or(f64::INFINITY);
-    let start = (first..=first_end)
-        .find(|index| speed(*index) <= criteria.spot_hover_arrival_speed_mps)
-        .map(|index| (index, "stopped_over_the_spot"))
-        .or_else(|| {
-            (first..=first_end)
-                .min_by(|left, right| speed(*left).total_cmp(&speed(*right)))
-                .map(|index| (index, "slowest_sample_over_the_spot"))
-        })
-        .unwrap_or((first, "slowest_sample_over_the_spot"));
-    let end = descent_start.map_or(
-        Bound {
-            index: last_end,
-            basis: "last_slow_sample_over_the_spot",
-        },
-        |index| Bound {
-            index,
-            basis: "descent_start",
-        },
-    );
-    if end.index <= start.0 {
-        return Err("never_stopped_before_the_descent");
+    let slow = |sample: &VstolSample| {
+        criteria.near_the_deck(sample)
+            && sample
+                .horizontal_mps()
+                .is_some_and(|speed| speed <= criteria.hover_max_relative_speed_mps)
+    };
+    let slow_over_the_spot = |sample: &VstolSample| {
+        sample.forward_of_spot_m.hypot(sample.starboard_of_spot_m)
+            <= criteria.spot_hover_max_distance_m
+            && slow(sample)
+    };
+    let stopped = |index: &usize| speed(*index) <= criteria.spot_hover_arrival_speed_mps;
+    let held = |place: &dyn Fn(&VstolSample) -> bool| -> Vec<(usize, usize)> {
+        sustained_runs(
+            airborne,
+            ramp..limit,
+            criteria.hover_min_duration_s,
+            criteria.max_sustained_gap_s,
+            place,
+        )
+        .collect()
+    };
+    let bound = |index: usize, basis: &'static str| Bound { index, basis };
+    let to_the_descent = |last_slow: usize| {
+        descent_start.map_or(
+            bound(last_slow, "last_slow_sample_over_the_deck"),
+            |index| bound(index, "descent_start"),
+        )
+    };
+
+    let anywhere = held(&slow);
+    let stop = anywhere
+        .iter()
+        .find_map(|(first, end)| (*first..=*end).find(stopped));
+    let over_the_spot = held(&slow_over_the_spot);
+    let slowest = over_the_spot.first().and_then(|(first, end)| {
+        (*first..=*end).min_by(|left, right| speed(*left).total_cmp(&speed(*right)))
+    });
+    let start = stop
+        .map(|index| bound(index, "stopped_over_the_deck"))
+        .or_else(|| slowest.map(|index| bound(index, "slowest_sample_over_the_spot")));
+    if let (Some(start), Some((_, last_slow))) = (start, anywhere.last()) {
+        let end = to_the_descent(*last_slow);
+        if end.index <= start.index {
+            return Err("never_stopped_before_the_descent");
+        }
+        return Ok(Span { start, end });
+    }
+    let mut slow_samples = (ramp..limit).filter(|index| slow_over_the_spot(&airborne[*index]));
+    let start = slow_samples
+        .find(stopped)
+        .ok_or("never_held_slow_over_the_spot")?;
+    let end = to_the_descent(slow_samples.next_back().unwrap_or(start));
+    let held_s = airborne[end.index].time_dcs - airborne[start].time_dcs;
+    if end.index <= start || held_s < criteria.hover_min_duration_s - 1.0e-6 {
+        return Err("never_held_slow_over_the_spot");
     }
     Ok(Span {
-        start: Bound {
-            index: start.0,
-            basis: start.1,
-        },
+        start: bound(start, "stopped_without_keeping_still"),
         end,
     })
 }
@@ -1958,7 +2056,7 @@ mod tests {
         assert!((level.interval.start_time_dcs - 110.1).abs() < 2.0 * STEP_S);
         assert_eq!(level.interval.end_time_dcs, hover.interval.start_time_dcs);
         assert_eq!(hover.interval.end_time_dcs, descent.interval.start_time_dcs);
-        assert_eq!(hover.interval.start_basis, "stopped_over_the_spot");
+        assert_eq!(hover.interval.start_basis, "stopped_over_the_deck");
         assert!((hover.interval.duration_s - 4.0).abs() < 3.0 * STEP_S);
         assert!((level.eye_height_above_deck_ft.mean - 50.0).abs() < 0.1);
         assert!((hover.eye_height_above_deck_ft.mean - 50.0).abs() < 0.1);
@@ -2199,7 +2297,7 @@ mod tests {
     }
 
     #[test]
-    fn a_touchdown_already_established_or_no_groove_reads_no_contact() {
+    fn a_touchdown_already_established_reads_no_other_contact() {
         let flight = descent_then_rest(3.0);
         let mut recorder = recording(&flight);
         let settled = recorder.settled_contact().unwrap();
@@ -2212,10 +2310,6 @@ mod tests {
         let touchdown = report.phases.touchdown.unwrap();
         assert_eq!(touchdown.contact_basis, TOUCHDOWN_SOURCE_SETTLED);
         assert!((touchdown.contact_time_dcs - contact.time_dcs).abs() < 1e-9);
-
-        let mut recorder = recording(&flight);
-        recorder.recording = false;
-        assert_eq!(recorder.settled_contact(), None);
     }
 
     /// A 1 m/s descent that reaches the deck plane at 103 s, then, as DCS does with AI AV-8Bs,
@@ -2370,9 +2464,6 @@ mod tests {
         recorder.observe(&at(0.2, 60.0, 100.0));
         recorder.observe(&at(0.3, 60.0, 100.0));
         assert_eq!(recorder.series.len(), 2, "near the deck");
-        // It proves no approach: neither a landing without a DCS event nor a hold.
-        assert_eq!(recorder.settled_contact(), None);
-        assert!(!recorder.holding_near_the_deck(0.3));
         // Leaving forgets the stay, as after a take-off; the groove then starts afresh.
         recorder.observe(&at(0.4, 60.0, 900.0));
         assert!(recorder.series.is_empty());

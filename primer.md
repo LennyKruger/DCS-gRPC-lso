@@ -636,7 +636,7 @@ télécharge le fichier et pose-le à côté de `lso.exe`. Pour vérifier ce qu'
 passes, utilise `lso.exe --config lso.toml grade-ab <dossier des rapports>`.
 
 > Important à savoir : cette grille de seuils reste une règle **du projet**
-> (`PROJECT-DERIVED`, version `project-derived-v12`), pas une reconstruction certifiée de la
+> (`PROJECT-DERIVED`, version `project-derived-v13`), pas une reconstruction certifiée de la
 > doctrine officielle de l'US Navy — le rapport et la documentation technique le rappellent
 > systématiquement. L'AoA est mesurée comme une distance signée à la bande OnSpeed propre à
 > l'avion. Les zones, délais, bandes d'écart, stabilisation minimale, seuils de tendance et
@@ -695,11 +695,17 @@ du navire : l'écart de pente compte alors comme gros.
 Le pire épisode décide, et les points suivent la note, comme dans le manuel officiel du Harrier
 (`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2, `WO` 1, `C` 0). Un posé très dur est un `C`. La lettre de
 spot (A, B, C ou D) reste affichée, mais ne rapporte plus de point en plus : la distance au spot
-est déjà jugée au posé. Une finale volée entièrement au-dessus de 500 ft donne `--` au mieux. Si une étape n'a pas pu être observée correctement, la passe n'est pas
+est déjà jugée au posé. Une finale volée entièrement au-dessus de 500 ft donne `--` au mieux. Un
+stationnaire agité, ou tenu loin de sa place, est jugé comme tel : ne pas tenir en place ne fait pas
+échapper à la note. Si une étape n'a pas pu être observée correctement, la passe n'est pas
 comptée. Les réglages chiffrés de cette notation ont été posés par le projet et n'ont été essayés
 que sur des Harrier pilotés par l'IA et sur des passes simulées : ils restent à confronter à de
-vrais vols de pilotes. Le fichier `lso.toml` et la page de réglages décrits plus haut ne concernent
-que les avions à crosse : ils ne changent rien à la note du Harrier.
+vrais vols de pilotes.
+
+Le Harrier a ses propres réglages dans `lso.toml`, et sa propre partie dans la page de réglages : à
+partir de quand un écart est petit, moyen ou gros à chaque étape, le temps laissé pour corriger, et la
+dureté du posé qui donne un `C`. Ils ne changent rien à la note des autres avions, et les leurs ne
+changent rien à la sienne. Le banc d'essai de la page ne couvre pas encore le Harrier.
 
 ### Le vent et l'incidence (AoA)
 

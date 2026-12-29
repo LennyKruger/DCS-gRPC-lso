@@ -6,7 +6,7 @@ It was written on 13 September 2026 from two sources only: the code as it stands
 
 The angle-of-attack part of section 5 and the grading rules of section 9 were brought up to date on 20 December 2026 against the code at commit `1519ebd`: the grade of an episode is read from a table (size, correction, early or late), the F-14 and T-45C angle-of-attack bands are the ones measured in the cockpit on 14 September 2026, and the graded series stop at the physical touchdown. The other sections were not re-checked on that date, and the line numbers in the appendix still refer to commit `664fe5b`.
 
-Section 11 and the remarks about the Harrier in sections 5 and 10 were rewritten on 28 December 2026 against the code at commit `95896bd`: since `project-derived-v8` the Harrier is graded by episodes, no longer by the average of its three gates. The point about its two ways in was added the same day, with `project-derived-v9`, then its slope and its two phases over the stern with `project-derived-v10`, the case of an aircraft far from both ways in with `project-derived-v11`, and the final flown above 500 feet with `project-derived-v12`.
+Section 11 and the remarks about the Harrier in sections 5 and 10 were rewritten on 28 December 2026 against the code at commit `95896bd`: since `project-derived-v8` the Harrier is graded by episodes, no longer by the average of its three gates. The point about its two ways in was added the same day, with `project-derived-v9`, then its slope and its two phases over the stern with `project-derived-v10`, the case of an aircraft far from both ways in with `project-derived-v11`, and the final flown above 500 feet with `project-derived-v12`. The poor hover, the late high turn and the Harrier's own settings were added on 29 December 2026 with `project-derived-v13`.
 
 Two words used everywhere:
 
@@ -333,7 +333,7 @@ What is different:
 - **No hook, no wire, no arrest proof.** The landing itself is the outcome. It comes from the DCS landing event or, when DCS sends none, from the aircraft resting on the deck for two seconds. A contact followed by a departure is labelled a wave-off and only its groove is graded, `OK` at best.
 - **Another ideal path.** Offset to port, it is 3.0 degrees toward a point 120 feet above the water abeam spot 7.5, not a deck touchdown point. Over the stern, it brings the pilot's eye to 50 feet above the deck at the stern edge of the ship; the manual says 3.0 degrees and the optical aid of the DCS ship 3.5, so anything between the two is right. Flying level at 300 feet or more until that slope comes down to the aircraft is not a deviation.
 - **Two ways in.** The pilot may fly offset to port of the ship, then hover abeam and slide across, or come straight in over the stern, as at night without night-vision goggles. The program keeps the one the aircraft stayed closest to between 463 and 50 metres from the spot, and measures lineup and slope from it. Neither costs points. Staying between the two, or changing late, does; an aircraft that stayed 3 degrees or more off both is read from the one whose slope it followed best. Over the stern there is no hover abeam and no cross: the level flight over the deck and the hover over the spot are graded instead. Aiming at 120 feet over the spot, as for the other way in, passes the stern edge about 5 metres too high, a large slope deviation.
-- **Too high all the way is graded.** A final flown entirely above 500 feet reads `--` at best.
+- **Too high is graded.** The final counts at any height, even when the last turn ends above 600 feet. Flown entirely above 500 feet, it reads `--` at best.
 - **No AOA, and no ramp zone.** The groove ends abeam the spot, over the stern at the stern edge of the deck, or when the hover starts.
 - **The hover, the cross and the descent are graded too**, in metres:
 
@@ -352,9 +352,11 @@ What is different:
 
 - **The touchdown is read once, on three values.** Small reads `OK`, medium `(OK)`, large `--`: sink rate (2, 3, 4 m/s), sideways or forward drift (0.5, 1, 2 m/s) and distance from spot 7.5 (1, 3, 5 m). Touching down at 5 m/s or more is a `C`.
 - **`_OK_` has no groove time**, but the landing must be within 1 metre of the spot, soft and without drift.
-- **A part the program did not recognise is not graded.** For example, a hover too restless to be called a hover costs nothing by itself.
+- **A poor hover is still a hover.** Restless, or held far from its place, it is graded as it was flown. A part that was not flown at all is not graded.
 
 Points follow the label, on the same scale as a carrier trap: 5 for `_OK_`, 4 for `OK`, 3 for `(OK)`, 2 for `--`, 1 for an ordered wave-off, 0 for `C`. The spot letter (`A` under 1 metre, `B` under 3, `C` under 5, otherwise `D`) is still printed but no longer adds points.
+
+The Harrier has its own tables in `lso.toml` for these sizes, for the time allowed to correct and for the hard landing. They leave the other aircraft alone, and the other tables leave the Harrier alone.
 
 All these values were chosen by the project. So far they have only been tried on simulated passes and on AI Harriers, never on a human pilot.
 

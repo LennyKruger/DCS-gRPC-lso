@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::Error;
-use crate::grading::CatobarGradingPolicy;
+use crate::grading::{CatobarGradingPolicy, DeviationSizes};
+use crate::vstol_grading::VstolGradingPolicy;
 
 /// File looked up beside the executable when `--config` is not given.
 pub const CONFIG_FILE_NAME: &str = "lso.toml";
@@ -47,6 +48,13 @@ const PERFECT_RANGE_DEG: RangeInclusive<f64> = 0.1..=1.0;
 const PERFECT_GROOVE_RANGE_S: RangeInclusive<f64> = 5.0..=40.0;
 /// Longer than any groove: past it a deadline never matters.
 const MAX_DEADLINE_S: f64 = 60.0;
+/// Same bounds for the V/STOL sizes in metres and in metres per second. DCS moves an aircraft
+/// standing on the deck by a few centimetres, and nobody holds a hover to the decimetre.
+const SIZE_RANGE_M: RangeInclusive<f64> = 0.5..=50.0;
+const SIZE_RANGE_MPS: RangeInclusive<f64> = 0.1..=20.0;
+const SWING_RANGE_M: RangeInclusive<f64> = 0.3..=10.0;
+/// A hard landing can be moved, not switched off.
+const HARD_LANDING_RANGE_MPS: RangeInclusive<f64> = 4.0..=10.0;
 
 /// Every tunable value, always complete: a file's absent keys are filled from `Default`, which
 /// is the behaviour compiled into the binary (`CatobarGradingPolicy::default()` for the grading
@@ -61,6 +69,7 @@ pub struct Settings {
 #[serde(default, deny_unknown_fields)]
 pub struct GradingSettings {
     pub catobar: CatobarSettings,
+    pub vstol: VstolSettings,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -161,35 +170,283 @@ impl Default for LineupSettings {
     }
 }
 
+/// Tolerances of the AV-8B on the Tarawa (`crate::vstol_grading`). Over the stern, the level
+/// flight over the deck and the hover over the spot take those of the cross and of the hover.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VstolSettings {
+    pub glideslope: VstolGlideslopeSettings,
+    pub lineup: VstolLineupSettings,
+    pub hover_height: HoverHeightSettings,
+    pub hover_fore_aft: HoverForeAftSettings,
+    pub hover_lateral: HoverLateralSettings,
+    pub cross_height: CrossHeightSettings,
+    pub cross_fore_aft: CrossForeAftSettings,
+    pub descent_drift: DescentDriftSettings,
+    pub touchdown_sink_rate: TouchdownSinkRateSettings,
+    pub touchdown_drift: TouchdownDriftSettings,
+    pub spot_distance: SpotDistanceSettings,
+    pub corrections: VstolCorrectionSettings,
+    pub cut: VstolCutSettings,
+}
+
+/// One table of three sizes with its own compiled values, so that a key left out of a table keeps
+/// the one of that table.
+macro_rules! size_settings {
+    ($($(#[$doc:meta])* $name:ident { $small:ident, $moderate:ident, $gross:ident } = $compiled:expr;)*) => {$(
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        pub struct $name {
+            pub $small: f64,
+            pub $moderate: f64,
+            pub $gross: f64,
+        }
+
+        impl $name {
+            pub fn sizes(&self) -> DeviationSizes {
+                DeviationSizes {
+                    small: self.$small,
+                    moderate: self.$moderate,
+                    gross: self.$gross,
+                }
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                let compiled: DeviationSizes = $compiled;
+                Self {
+                    $small: compiled.small,
+                    $moderate: compiled.moderate,
+                    $gross: compiled.gross,
+                }
+            }
+        }
+    )*};
+}
+
+size_settings! {
+    /// Groove, from the slope of the approach flown.
+    VstolGlideslopeSettings { small_deg, moderate_deg, gross_deg } =
+        VstolGradingPolicy::COMPILED.groove.glideslope_sizes;
+    /// Groove, from the axis of the approach flown.
+    VstolLineupSettings { small_deg, moderate_deg, gross_deg } =
+        VstolGradingPolicy::COMPILED.groove.lineup_sizes;
+    /// Hover, from 120 ft above the water (over the stern, eye 50 ft above the deck).
+    HoverHeightSettings { small_m, moderate_m, gross_m } =
+        VstolGradingPolicy::COMPILED.hover_height_m;
+    /// Hover, ahead of or behind abeam the spot.
+    HoverForeAftSettings { small_m, moderate_m, gross_m } =
+        VstolGradingPolicy::COMPILED.hover_fore_aft_m;
+    /// Hover, from the approach axis (over the stern, from the tramline and from the spot).
+    HoverLateralSettings { small_m, moderate_m, gross_m } =
+        VstolGradingPolicy::COMPILED.hover_lateral_m;
+    /// Cross, from 50 ft above the deck (over the stern, level flight, eye 50 ft above it).
+    CrossHeightSettings { small_m, moderate_m, gross_m } =
+        VstolGradingPolicy::COMPILED.cross_height_m;
+    /// Cross, ahead of or behind the spot.
+    CrossForeAftSettings { small_m, moderate_m, gross_m } =
+        VstolGradingPolicy::COMPILED.cross_fore_aft_m;
+    /// Vertical descent, from the point of touchdown.
+    DescentDriftSettings { small_m, moderate_m, gross_m } =
+        VstolGradingPolicy::COMPILED.descent_drift_m;
+    /// Rate of descent at the contact.
+    TouchdownSinkRateSettings { small_mps, moderate_mps, gross_mps } =
+        VstolGradingPolicy::COMPILED.contact_sink_rate_mps;
+    /// Drift over the deck at the contact, after a vertical descent.
+    TouchdownDriftSettings { small_mps, moderate_mps, gross_mps } =
+        VstolGradingPolicy::COMPILED.contact_drift_mps;
+    /// Landing, from the spot.
+    SpotDistanceSettings { small_m, moderate_m, gross_m } =
+        VstolGradingPolicy::COMPILED.spot_distance_m;
+}
+
+/// How a deviation of the hover, the cross or the descent is judged corrected. The groove keeps
+/// the compiled deadlines.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VstolCorrectionSettings {
+    /// `corrections.deadlines` for the hover and the cross.
+    pub hold_deadline_s: f64,
+    pub descent_deadline_s: f64,
+    /// `corrections.oscillation_swing_deg`, in metres.
+    pub oscillation_swing_m: f64,
+}
+
+impl Default for VstolCorrectionSettings {
+    fn default() -> Self {
+        let compiled = VstolGradingPolicy::COMPILED;
+        Self {
+            hold_deadline_s: compiled.hold.correction_deadlines.start,
+            descent_deadline_s: compiled.descent.correction_deadlines.in_close,
+            oscillation_swing_m: compiled.hold.oscillation_min_swing_deg,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VstolCutSettings {
+    /// A landing this hard is a `C`.
+    pub touchdown_sink_rate_mps: f64,
+}
+
+impl Default for VstolCutSettings {
+    fn default() -> Self {
+        Self {
+            touchdown_sink_rate_mps: VstolGradingPolicy::COMPILED.hard_landing_cut_mps,
+        }
+    }
+}
+
+impl VstolSettings {
+    fn validate(&self) -> Result<(), String> {
+        let deg = MIN_SIZE_DEG..=MAX_SIZE_DEG;
+        for (table, unit, sizes, range) in [
+            ("glideslope", "deg", self.glideslope.sizes(), &deg),
+            ("lineup", "deg", self.lineup.sizes(), &deg),
+            (
+                "hover_height",
+                "m",
+                self.hover_height.sizes(),
+                &SIZE_RANGE_M,
+            ),
+            (
+                "hover_fore_aft",
+                "m",
+                self.hover_fore_aft.sizes(),
+                &SIZE_RANGE_M,
+            ),
+            (
+                "hover_lateral",
+                "m",
+                self.hover_lateral.sizes(),
+                &SIZE_RANGE_M,
+            ),
+            (
+                "cross_height",
+                "m",
+                self.cross_height.sizes(),
+                &SIZE_RANGE_M,
+            ),
+            (
+                "cross_fore_aft",
+                "m",
+                self.cross_fore_aft.sizes(),
+                &SIZE_RANGE_M,
+            ),
+            (
+                "descent_drift",
+                "m",
+                self.descent_drift.sizes(),
+                &SIZE_RANGE_M,
+            ),
+            (
+                "touchdown_sink_rate",
+                "mps",
+                self.touchdown_sink_rate.sizes(),
+                &SIZE_RANGE_MPS,
+            ),
+            (
+                "touchdown_drift",
+                "mps",
+                self.touchdown_drift.sizes(),
+                &SIZE_RANGE_MPS,
+            ),
+            (
+                "spot_distance",
+                "m",
+                self.spot_distance.sizes(),
+                &SIZE_RANGE_M,
+            ),
+        ] {
+            validate_sizes(&format!("grading.vstol.{table}"), unit, &sizes, range)?;
+        }
+        let deadline = 0.0..=MAX_DEADLINE_S;
+        validate_ranges(
+            "grading.vstol",
+            &[
+                (
+                    "corrections.hold_deadline_s",
+                    self.corrections.hold_deadline_s,
+                    &deadline,
+                ),
+                (
+                    "corrections.descent_deadline_s",
+                    self.corrections.descent_deadline_s,
+                    &deadline,
+                ),
+                (
+                    "corrections.oscillation_swing_m",
+                    self.corrections.oscillation_swing_m,
+                    &SWING_RANGE_M,
+                ),
+                (
+                    "cut.touchdown_sink_rate_mps",
+                    self.cut.touchdown_sink_rate_mps,
+                    &HARD_LANDING_RANGE_MPS,
+                ),
+            ],
+        )
+    }
+}
+
+/// Refuse a table of sizes out of range, out of order or not finite.
+fn validate_sizes(
+    table: &str,
+    unit: &str,
+    sizes: &DeviationSizes,
+    range: &RangeInclusive<f64>,
+) -> Result<(), String> {
+    let DeviationSizes {
+        small,
+        moderate,
+        gross,
+    } = *sizes;
+    let (min, max) = (range.start(), range.end());
+    // Written so that a NaN fails it.
+    if small >= *min && small < moderate && moderate < gross && gross <= *max {
+        return Ok(());
+    }
+    Err(format!(
+        "{table}: need {min} <= small_{unit} < moderate_{unit} < gross_{unit} <= {max}, got \
+         {small}, {moderate}, {gross} (a key left out keeps its compiled value)"
+    ))
+}
+
+/// Refuse a value out of its own range. A NaN is in no range.
+fn validate_ranges(
+    prefix: &str,
+    values: &[(&str, f64, &RangeInclusive<f64>)],
+) -> Result<(), String> {
+    match values
+        .iter()
+        .find(|(_, value, range)| !range.contains(value))
+    {
+        None => Ok(()),
+        Some((key, value, range)) => Err(format!(
+            "{prefix}.{key} must be between {} and {}, got {value}",
+            range.start(),
+            range.end()
+        )),
+    }
+}
+
 impl CatobarSettings {
     /// Refuse numbers that parse but cannot grade: not finite, out of range or out of order.
     fn validate(&self) -> Result<(), String> {
-        for (table, small, moderate, gross) in [
-            (
-                "glideslope",
-                self.glideslope.small_deg,
-                self.glideslope.moderate_deg,
-                self.glideslope.gross_deg,
-            ),
-            (
-                "lineup",
-                self.lineup.small_deg,
-                self.lineup.moderate_deg,
-                self.lineup.gross_deg,
-            ),
+        let policy = CatobarGradingPolicy::from_settings(self);
+        for (table, sizes) in [
+            ("glideslope", &policy.glideslope_sizes),
+            ("lineup", &policy.lineup_sizes),
         ] {
-            // Written so that a NaN fails it.
-            if !(small >= MIN_SIZE_DEG
-                && small < moderate
-                && moderate < gross
-                && gross <= MAX_SIZE_DEG)
-            {
-                return Err(format!(
-                    "grading.catobar.{table}: need {MIN_SIZE_DEG} <= small_deg < moderate_deg < \
-                     gross_deg <= {MAX_SIZE_DEG}, got {small}, {moderate}, {gross} (a key left out \
-                     keeps its compiled value)"
-                ));
-            }
+            validate_sizes(
+                &format!("grading.catobar.{table}"),
+                "deg",
+                sizes,
+                &(MIN_SIZE_DEG..=MAX_SIZE_DEG),
+            )?;
         }
         let DeadlineSettings {
             start_s,
@@ -210,74 +467,67 @@ impl CatobarSettings {
                  {ramp_s} (a key left out keeps its compiled value)"
             ));
         }
-        // A NaN is in no range.
-        for (key, value, range) in [
-            ("aoa.gross_deg", self.aoa.gross_deg, AOA_GROSS_RANGE_DEG),
-            (
-                "aoa.min_duration_s",
-                self.aoa.min_duration_s,
-                AOA_DURATION_RANGE_S,
-            ),
-            (
-                "aoa.gross_min_duration_s",
-                self.aoa.gross_min_duration_s,
-                AOA_DURATION_RANGE_S,
-            ),
-            (
-                "aoa.oscillation_swing_deg",
-                self.aoa.oscillation_swing_deg,
-                SWING_RANGE_DEG,
-            ),
-            (
-                "corrections.oscillation_swing_deg",
-                self.corrections.oscillation_swing_deg,
-                SWING_RANGE_DEG,
-            ),
-            (
-                "cut.glideslope_low_deg",
-                self.cut.glideslope_low_deg,
-                CUT_LOW_RANGE_DEG,
-            ),
-            (
-                "cut.sink_rate_mps",
-                self.cut.sink_rate_mps,
-                CUT_SINK_RANGE_MPS,
-            ),
-            ("cut.bank_deg", self.cut.bank_deg, CUT_BANK_RANGE_DEG),
-            (
-                "perfect.glideslope_high_deg",
-                self.perfect.glideslope_high_deg,
-                PERFECT_RANGE_DEG,
-            ),
-            (
-                "perfect.glideslope_low_deg",
-                self.perfect.glideslope_low_deg,
-                PERFECT_RANGE_DEG,
-            ),
-            (
-                "perfect.lineup_deg",
-                self.perfect.lineup_deg,
-                PERFECT_RANGE_DEG,
-            ),
-            (
-                "perfect.groove_time_min_s",
-                self.perfect.groove_time_min_s,
-                PERFECT_GROOVE_RANGE_S,
-            ),
-            (
-                "perfect.groove_time_max_s",
-                self.perfect.groove_time_max_s,
-                PERFECT_GROOVE_RANGE_S,
-            ),
-        ] {
-            if !range.contains(&value) {
-                return Err(format!(
-                    "grading.catobar.{key} must be between {} and {}, got {value}",
-                    range.start(),
-                    range.end()
-                ));
-            }
-        }
+        let CatobarSettings {
+            aoa,
+            corrections,
+            cut,
+            perfect,
+            ..
+        } = self;
+        validate_ranges(
+            "grading.catobar",
+            &[
+                ("aoa.gross_deg", aoa.gross_deg, &AOA_GROSS_RANGE_DEG),
+                (
+                    "aoa.min_duration_s",
+                    aoa.min_duration_s,
+                    &AOA_DURATION_RANGE_S,
+                ),
+                (
+                    "aoa.gross_min_duration_s",
+                    aoa.gross_min_duration_s,
+                    &AOA_DURATION_RANGE_S,
+                ),
+                (
+                    "aoa.oscillation_swing_deg",
+                    aoa.oscillation_swing_deg,
+                    &SWING_RANGE_DEG,
+                ),
+                (
+                    "corrections.oscillation_swing_deg",
+                    corrections.oscillation_swing_deg,
+                    &SWING_RANGE_DEG,
+                ),
+                (
+                    "cut.glideslope_low_deg",
+                    cut.glideslope_low_deg,
+                    &CUT_LOW_RANGE_DEG,
+                ),
+                ("cut.sink_rate_mps", cut.sink_rate_mps, &CUT_SINK_RANGE_MPS),
+                ("cut.bank_deg", cut.bank_deg, &CUT_BANK_RANGE_DEG),
+                (
+                    "perfect.glideslope_high_deg",
+                    perfect.glideslope_high_deg,
+                    &PERFECT_RANGE_DEG,
+                ),
+                (
+                    "perfect.glideslope_low_deg",
+                    perfect.glideslope_low_deg,
+                    &PERFECT_RANGE_DEG,
+                ),
+                ("perfect.lineup_deg", perfect.lineup_deg, &PERFECT_RANGE_DEG),
+                (
+                    "perfect.groove_time_min_s",
+                    perfect.groove_time_min_s,
+                    &PERFECT_GROOVE_RANGE_S,
+                ),
+                (
+                    "perfect.groove_time_max_s",
+                    perfect.groove_time_max_s,
+                    &PERFECT_GROOVE_RANGE_S,
+                ),
+            ],
+        )?;
         let (min, max) = (
             self.perfect.groove_time_min_s,
             self.perfect.groove_time_max_s,
@@ -446,6 +696,7 @@ impl EffectiveConfig {
             None => UNNAMED_PROFILE.to_string(),
         };
         file.grading.catobar.validate()?;
+        file.grading.vstol.validate()?;
         Ok(Self::new(
             profile,
             ConfigSource::File,
@@ -466,6 +717,11 @@ impl EffectiveConfig {
     /// The CATOBAR grading policy these settings select.
     pub fn catobar_policy(&self) -> CatobarGradingPolicy {
         CatobarGradingPolicy::from_settings(&self.settings.grading.catobar)
+    }
+
+    /// The V/STOL tolerances these settings select.
+    pub fn vstol_policy(&self) -> VstolGradingPolicy {
+        VstolGradingPolicy::from_settings(&self.settings.grading.vstol)
     }
 
     /// First twelve characters of `sha256`, for logs and table headers.
@@ -541,6 +797,7 @@ mod tests {
     fn compiled_settings_select_the_production_grading_policy() {
         let compiled = EffectiveConfig::compiled();
         assert_eq!(compiled.catobar_policy(), CatobarGradingPolicy::default());
+        assert_eq!(compiled.vstol_policy(), VstolGradingPolicy::COMPILED);
         assert_eq!(compiled.profile, COMPILED_PROFILE);
         assert_eq!(compiled.source, ConfigSource::CompiledDefaults);
         assert_eq!(compiled.schema_version, CONFIG_SCHEMA_VERSION);
@@ -562,6 +819,84 @@ mod tests {
             assert_eq!(config.source, ConfigSource::File);
             assert_eq!(config.profile, UNNAMED_PROFILE);
             assert_eq!(config.catobar_policy(), CatobarGradingPolicy::default());
+        }
+    }
+
+    #[test]
+    fn every_vstol_key_reaches_its_own_tolerance_and_leaves_catobar_alone() {
+        let config = EffectiveConfig::from_toml_str(
+            "[grading.vstol]\n\
+             glideslope.small_deg = 0.7\nlineup.gross_deg = 4\n\
+             hover_height.small_m = 4\nhover_fore_aft.moderate_m = 12\n\
+             hover_lateral.gross_m = 18\ncross_height.gross_m = 13\n\
+             cross_fore_aft.small_m = 6\ndescent_drift.small_m = 3\n\
+             touchdown_sink_rate.small_mps = 2.5\ntouchdown_drift.gross_mps = 2.5\n\
+             spot_distance.gross_m = 6\n\
+             corrections.hold_deadline_s = 6\ncorrections.descent_deadline_s = 4\n\
+             corrections.oscillation_swing_m = 2\ncut.touchdown_sink_rate_mps = 6\n",
+        )
+        .unwrap();
+        let mut expected = VstolGradingPolicy::COMPILED;
+        expected.groove.glideslope_sizes.small = 0.7;
+        expected.groove.lineup_sizes.gross = 4.0;
+        expected.hover_height_m.small = 4.0;
+        expected.hover_fore_aft_m.moderate = 12.0;
+        expected.hover_lateral_m.gross = 18.0;
+        expected.cross_height_m.gross = 13.0;
+        expected.cross_fore_aft_m.small = 6.0;
+        expected.descent_drift_m.small = 3.0;
+        expected.contact_sink_rate_mps.small = 2.5;
+        expected.contact_drift_mps.gross = 2.5;
+        expected.spot_distance_m.gross = 6.0;
+        for engine in [&mut expected.hold, &mut expected.descent] {
+            engine.correction_deadlines = crate::grading::CorrectionDeadlines {
+                start: 6.0,
+                middle: 6.0,
+                in_close: 4.0,
+                ramp: 4.0,
+            };
+            engine.oscillation_min_swing_deg = 2.0;
+        }
+        expected.hard_landing_cut_mps = 6.0;
+        assert_eq!(config.vstol_policy(), expected);
+        assert_eq!(config.catobar_policy(), CatobarGradingPolicy::default());
+        assert_ne!(config.sha256, EffectiveConfig::compiled().sha256);
+
+        let catobar = "[grading.catobar.glideslope]\nsmall_deg = 0.7\n";
+        let catobar = EffectiveConfig::from_toml_str(catobar).unwrap();
+        assert_eq!(catobar.vstol_policy(), VstolGradingPolicy::COMPILED);
+    }
+
+    #[test]
+    fn vstol_sizes_and_limits_that_cannot_grade_are_refused() {
+        for (line, expected) in [
+            (
+                "hover_height.small_m = 7",
+                "grading.vstol.hover_height: need 0.5 <= small_m",
+            ),
+            ("hover_lateral.gross_m = 51", "hover_lateral"),
+            ("spot_distance.small_m = 0.1", "spot_distance"),
+            ("touchdown_drift.moderate_mps = nan", "touchdown_drift"),
+            ("lineup.small_deg = 0", "grading.vstol.lineup"),
+            (
+                "cut.touchdown_sink_rate_mps = 100",
+                "cut.touchdown_sink_rate_mps must be between",
+            ),
+            (
+                "corrections.hold_deadline_s = -1",
+                "corrections.hold_deadline_s",
+            ),
+            (
+                "corrections.oscillation_swing_m = 0",
+                "corrections.oscillation_swing_m",
+            ),
+            ("hover_height.small_deg = 1", "unknown field"),
+            ("touchdown_sink_rate.cut_mps = 5", "unknown field"),
+            ("aoa.gross_deg = 2", "unknown field"),
+        ] {
+            let error = EffectiveConfig::from_toml_str(&format!("[grading.vstol]\n{line}\n"))
+                .expect_err(line);
+            assert!(error.contains(expected), "{line:?} gave {error:?}");
         }
     }
 
@@ -859,7 +1194,7 @@ mod tests {
                 rule => panic!("unknown order {rule}"),
             };
             for key in keys {
-                constrained.push(format!("grading.catobar.{}", key.as_str().unwrap()));
+                constrained.push(key.as_str().unwrap().to_owned());
             }
             // Exercise both adjacent keys together, including equality, with valid neighbours.
             for pair in 1..keys.len() {
@@ -872,10 +1207,7 @@ mod tests {
                         } else {
                             10 + i as i32 * direction
                         };
-                        config.push_str(&format!(
-                            "grading.catobar.{} = {value}\n",
-                            key.as_str().unwrap()
-                        ));
+                        config.push_str(&format!("{} = {value}\n", key.as_str().unwrap()));
                     }
                     assert_eq!(
                         EffectiveConfig::from_toml_str(&config).is_ok(),

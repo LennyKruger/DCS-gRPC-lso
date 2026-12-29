@@ -148,7 +148,7 @@ whatever the ship; when darkness alone makes it Case III, the case allowed with 
 
 ## Grading by episodes
 
-The JSON report carries `vstol_assessment` (`src/vstol_grading.rs`, policy `vstol-episodes-v5`),
+The JSON report carries `vstol_assessment` (`src/vstol_grading.rs`, policy `vstol-episodes-v6`),
 the production V/STOL grade since `project-derived-v8`. It was switched on by user decision on
 21 December 2026, before any human flight; only AI landings and simulated passes have exercised
 it. `lso grade-ab` replays it for every V/STOL report, in a table of its own, next to the recorded
@@ -162,17 +162,19 @@ grade.
   last 463 m. Offset to port, the reference is the 3° slope to 120 ft abeam the spot; above it the
   aircraft is high, and in level flight between 300 ft and that slope it is on reference. The slope
   over the stern and the lineup reference are described above ("Approach axis"). The samples must
-  come inside 463 m with no interval over 300 ms; the three gates are measures only. Samples above
-  500 ft are left out, which keeps the pattern out of the groove; a final flown above 500 ft all the
-  way is graded on them and reads `--` at best. No Case I roll-out is recognised above 600 ft: a
-  pattern final higher than that stays `NC`.
-- **Hover** (`hover_abeam`): height against 120 ft above the water (3/6/12 m), position fore and
+  come inside 463 m with no interval over 300 ms between two captures; the three gates are measures
+  only. The groove is graded at any height; one flown above 500 ft all the way reads `--` at best. A
+  last turn finished above 600 ft, up to 1,100 ft, is looked for only when there is no lower one. A
+  pass over the ship followed by a departure is not the final.
+- **Hover** (`hover_abeam`): the aircraft held slow to port of the spot, from 30 m astern of it to
+  anywhere ahead near the deck; an unsteady hover, or one held farther to port, is graded too. Height against 120 ft above the water (3/6/12 m), position fore and
   aft of abeam the spot (5/10/20 m), distance from the port axis (5/10/15 m).
 - **Cross**: height against 50 ft above the deck (3/6/12 m), position fore and aft of the spot
   (5/10/20 m).
 - **Level over the deck** (`level_over_deck`, over the stern): height of the pilot's eye against 50 ft
   above the deck (3/6/12 m), distance from the tramline (5/10/15 m).
-- **Hover over the spot** (`hover_over_spot`, over the stern): height of the pilot's eye against 50 ft
+- **Hover over the spot** (`hover_over_spot`, over the stern): from the first stop over the deck, even
+  short of the spot. Height of the pilot's eye against 50 ft
   above the deck (3/6/12 m), distance from the spot (5/10/15 m). These sizes are those of the hover
   abeam and the cross, so that the same error reads the same on either approach.
 - **Vertical descent**: horizontal drift from the touchdown point (2/4/8 m).
@@ -182,7 +184,7 @@ grade.
 
 Each phase is graded by the CATOBAR episode engine on its samples: a deviation still there when
 the pilot leaves the level flight, the hover or the cross was not corrected; one still there at the contact had no
-time left. A phase that was not recognised is not graded; a phase hidden by a capture gap, or
+time left. A phase that was not flown is not graded; a phase hidden by a capture gap, or
 holding one over 300 ms, takes the points away, and so does a contact or a spot distance that was
 not measured; the report's `cause` is then `insufficient_coverage` and `vstol_assessment.cause`
 names the reason. The worst of the groove, the phases and the readings decides. Points follow the
@@ -192,6 +194,13 @@ anywhere, the groove inside the `_OK_` band, every reading under its small size 
 within 1 m); no groove time. Every value is `PROJECT-DERIVED` (user decisions of 21 December
 2026, and the reuse above for the two phases over the stern); the heights of NAVAIR 00-80T-111
 sections 6.3 and 6.5.2 are references, not tolerances.
+
+The sizes above, the hard-landing limit and the correction times of the phases can be changed in the
+`[grading.vstol]` tables of [lso.toml](lso.toml), by hand or with
+[tools/reglages-lso.html](tools/reglages-lso.html). The two phases over the stern follow the hover and
+the cross. The correction times, Cuts and `_OK_` band of the groove, the choice of the axis and the
+references stay built in. `lso --config <file> grade-ab <reports>` shows what a file changes on
+recorded passes.
 
 ## Rendering
 

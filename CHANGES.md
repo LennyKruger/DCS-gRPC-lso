@@ -8,6 +8,18 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- V/STOL: passes that lost their points, or a part of their grade, for what the pilot flew are now
+  graded; `GRADING_VERSION` `project-derived-v13`, `VSTOL_GRADING_POLICY` `vstol-episodes-v6`. The
+  same grades come out of `grade-ab .ignore`. Tried on simulated passes only.
+  - The groove (`replay_vstol_groove`, `src/track.rs`) is graded from its entry at any height, and its
+    coverage counts every valid capture. Why: a sample left out above 500 ft or beyond 10° of the axis
+    read as a capture gap, although nothing was missing.
+  - A last turn finished between 600 and 1,100 ft is found when there is no lower one; it was `NC`.
+  - A pass over the ship followed by a departure never stands for the final.
+  - An unsteady hover, or one held away from its station, is recognised and graded, offset to port and
+    over the stern; so is a cross flown ahead of the spot by an aircraft that landed (`find_hover`,
+    `find_spot_hover`, `find_cross`, `src/vstol_phases.rs`). They used to be reported absent, at no
+    cost.
 - V/STOL: a final flown above 500 ft all the way reads `--` with its points instead of `NC`;
   `GRADING_VERSION` `project-derived-v12`, `VSTOL_GRADING_POLICY` `vstol-episodes-v5`. Why: the 500 ft
   guard left no groove sample to grade, although the pass was seen from end to end.
@@ -170,6 +182,14 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- V/STOL settings: the `[grading.vstol]` tables of `lso.toml` hold the 37 tolerances of the Harrier
+  grade (groove, hover, cross, descent, touchdown, corrections, hard landing), with the compiled
+  values by default (`VstolSettings`, `src/config.rs`; `VstolGradingPolicy`, `src/vstol_grading.rs`).
+  Why: the first recorded human passes can then be graded again with other values without a new
+  build. `tools/reglages-lso.html` edits them in five drawn sections, and `lso --config <file>
+  grade-ab` adds its comparison column to the V/STOL table too. The CATOBAR tables do not change a
+  V/STOL grade, nor the reverse. The settings fingerprint changes, since it covers every setting.
+  An earlier `lso.exe` refuses a file holding these tables: deploy both together.
 - SQLite migration 11 adds `grade_reason`, the "Why This Grade" text of the Discord embed, now built
   by one function for both (`why_this_grade`, `src/tasks/record_recovery.rs`). Why: `lso_notes` only
   describes the approach, so a V/STOL pass graded `--` for landing far from the spot had no
@@ -316,6 +336,12 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Fixed
 
+- V/STOL: a landing without a DCS touchdown event is now read from the deck even when the aircraft
+  never came below 300 ft in the groove, or landed after a DCS waveoff call (`Track::next_sample`,
+  `src/track.rs`). The first was not published, the second stayed a waveoff.
+- V/STOL with the 10 Hz unary source: pattern samples are kept at least every 0.2 s, so that a
+  roll-out beyond 3/4 NM is confirmed and covered (`VSTOL_PATTERN_DATUM_SPACING_S`). At 20 Hz the
+  report is unchanged.
 - V/STOL: the hover, the descent and the contact of a final that never came below 300 ft were not
   recorded, since the series starts at the live groove entry; its grade lost its points for
   `contact_not_measured`. `VstolRecorder` (`src/vstol_phases.rs`) now also keeps the current stay near

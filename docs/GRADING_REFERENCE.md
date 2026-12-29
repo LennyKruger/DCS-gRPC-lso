@@ -268,7 +268,7 @@ active nor scored until live calibration is available.
 Since `project-derived-v8` the V/STOL grade is a grading by episodes (`vstol_assessment`,
 `src/vstol_grading.rs`): the CATOBAR episode engine and convention table, applied to each part of
 the recovery, without AOA. Every size below is `PROJECT-DERIVED`; no human flight has calibrated
-them yet.
+them yet. They are the built-in values: the `[grading.vstol]` tables of `lso.toml` can change them.
 
 | Part | Graded | Small / moderate / gross |
 |---|---|---|
@@ -307,8 +307,10 @@ section 16.7).
   small size. No groove-time condition.
 - A contact followed by a departure is graded on its groove only, capped at `OK`. A waveoff takes
   `WO`, `OWO` or `WO?` from the DCS mark, as in CATOBAR.
-- A final flown above 500 ft all the way reads `--` at best (`PROJECT-DERIVED`).
-- A phase that was not recognised is not graded. Points are withheld with the cause
+- The groove is graded at any height; a final flown above 500 ft all the way reads `--` at best
+  (`PROJECT-DERIVED`).
+- An unsteady hover, or one held away from its station, is graded as such. A phase that was not flown
+  is not graded. Points are withheld with the cause
   `insufficient_coverage` when the groove is not covered down to 463 m or has an interval over
   300 ms, when a capture gap hides or cuts a phase, or when the contact or the spot distance was not
   measured; `vstol_assessment.cause` names the reason.
