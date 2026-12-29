@@ -407,9 +407,8 @@ translation, régularité, taux de descente, dérive au toucher, distance au spo
    2026 (JSON, SQLite et PNG concordants, toutes les passes `--` pour un posé loin du spot) ;
    jamais sur un vol humain, ni vue sur un vrai Discord. Reste, avec les vols de l'étape 2 :
    vérifier la note et les points sur Discord, et la cause `insufficient_coverage` en direct sur
-   les quatre surfaces ; décider si la raison de la note, écrite sur Discord et sur le PNG, doit aussi aller en
-   SQLite (pour ces quatre passes, `lso_notes` ne cite que le groove, alors que la distance au
-   spot décide) ; régler les seuils en comparant
+   les quatre surfaces ; faire afficher par la page LSO du site la colonne `grade_reason` de
+   `lso.db` (`lso_notes` ne cite que le groove, alors que c'est souvent le posé qui décide) ; régler les seuils en comparant
    `vstol_assessment` et `vstol_gate_grade` (tailles des phases en mètres, lectures du toucher,
    Cut à 5 m/s, délais des phases, critères de `vstol_phases`) ; section V/STOL de `lso.toml` et
    de la page de réglages ; notice pilote V/STOL. La correction de la référence de toucher et la
@@ -417,9 +416,15 @@ translation, régularité, taux de descente, dérive au toucher, distance au spo
 
 Points ouverts de la notation par épisodes, passée en production sans les trancher :
 
-- **Groove au-dessus de 500 ft.** Un groove volé en entier au-dessus de 500 ft MSL n'a aucun
-  échantillon noté et sort `NC`, sans points, au lieu d'un `--` : la garde de 500 ft de la
-  trajectoire V/STOL a été gardée telle quelle.
+- **Finale au-dessus de 500 ft : notée `--`, vue sur la seule simulation.** Restent : une finale de
+  circuit au-dessus de 600 ft, où aucun roll-out n'est reconnu, sort toujours `NC` ; sans événement
+  de toucher DCS, une finale jamais descendue sous 300 ft n'a pas de toucher de repli et n'est pas
+  publiée.
+- **Groove qui repasse au-dessus de 500 ft.** Les échantillons au-dessus de 500 ft étant écartés,
+  un avion qui y remonte plus de 0,3 s puis redescend laisse un trou dans la série : la passe perd
+  ses points pour `capture_gap_over_300_ms`, alors que rien n'a manqué à la capture (constaté sur une
+  série simulée ; aucun rapport local n'est touché). La pente passe 500 ft vers 1,2 NM du spot :
+  un groove plus long, volé juste, est exposé.
 - **Échantillons de circuit espacés.** Avant la zone notée de production (3/4 NM et 500 ft), un
   `datum` sur quatre est gardé : 0,2 s à 20 Hz en source bufferisée, mais 0,4 s en unary à
   10 Hz, où un roll-out au-delà de 3/4 NM ne serait ni confirmé ni couvert.
@@ -596,9 +601,6 @@ le travers.
   stationnaire par le travers et de la translation (`PROJECT-DERIVED`, aucune source chiffrée) ;
 - si DCS calcule la ball du Tarawa depuis l'œil du pilote, et l'assiette en approche : à 8° à cabrer,
   l'œil est environ 0,5 m plus haut que LSO ne le lit ;
-- **le cas affiché pour un Harrier de nuit** : Discord et le PNG écrivent « Case III (night) », la
-  règle ED du Marshal, alors qu'un pilote sous NVG peut voler un Case 1 et que rien ne montre que
-  DCS annonce un cas pour le Tarawa. Garder, retirer ou écrire autrement en V/STOL ;
 - le guidage disponible : d'après un fil du forum DCS (topic 186263, DCS 2.5.2), l'AV-8B ne reçoit
   pas l'ICLS du Tarawa et arrive au TACAN ; aucun correctif trouvé, à vérifier sur la version
   actuelle.

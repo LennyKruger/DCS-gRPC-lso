@@ -34,14 +34,14 @@ use crate::grading::{
 use crate::track::{
     catobar_final_coverage, lineup_angle_deg, replay_vstol_groove, slope_angle_deg, FinalCoverage,
     GateDeviations, Grading, GrooveEntryEvidence, ReplaySample, TrajectoryDeviation,
-    GATE_QUARTER_NM,
+    GATE_QUARTER_NM, VSTOL_GROOVE_CEILING_FT,
 };
 
 /// Name of this grading, written in the report.
 /// v2: the lineup reference is the axis flown, port or tramline.
 /// v3: over the stern, the slope comes down to the ramp, and the level flight over the deck and the
 /// hover over the spot are graded.
-pub const VSTOL_GRADING_POLICY: &str = "vstol-episodes-v4";
+pub const VSTOL_GRADING_POLICY: &str = "vstol-episodes-v5";
 
 const FT: f64 = 0.3048;
 
@@ -644,6 +644,9 @@ pub struct VstolGrooveSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coverage: Option<FinalCoverage>,
     pub floor_ft: f64,
+    pub ceiling_ft: f64,
+    /// Flown above `ceiling_ft` all the way: graded on those samples, `--` at best.
+    pub flown_above_ceiling: bool,
     /// The slope reference of the approach flown.
     pub slope: GrooveSlope,
 }
@@ -719,6 +722,11 @@ pub struct VstolAssessment {
 }
 
 impl VstolAssessment {
+    /// Whether part of the groove was measured, at whatever altitude it was flown.
+    pub fn groove_measured(&self) -> bool {
+        self.groove.sample_count > 0
+    }
+
     /// Whether what kept the pass from points is that the pass itself was not observed well
     /// enough (groove, phases, contact or spot not measured), rather than its outcome or a
     /// telemetry cause the track already carries. `Track::finish` records it as
@@ -1027,6 +1035,8 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         sample_count: series.len(),
         coverage,
         floor_ft: GROOVE_FLOOR_FT,
+        ceiling_ft: VSTOL_GROOVE_CEILING_FT,
+        flown_above_ceiling: groove.above_ceiling,
         slope: groove.slope,
     };
     let mut assessment = VstolAssessment {
@@ -1103,8 +1113,8 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
         );
         return assessment;
     }
-    // Nothing of the groove was measured (above 500 ft, or off the approach axis, all the way):
-    // no grade can be read from it, favourable or not.
+    // Nothing of the groove was measured (off the approach axis all the way, or a pass over the
+    // ship above 500 ft instead of a final): no grade can be read from it, favourable or not.
     if series.is_empty() {
         finish(
             PassGrade::Incomplete,
@@ -1195,6 +1205,19 @@ pub fn assess(input: VstolGradingInput<'_>) -> VstolAssessment {
     }
 
     let (mut grade, mut reason) = grade_from_episode_set(&assessment.episodes);
+    if groove.above_ceiling {
+        grade = PassGrade::NoGrade;
+        let lowest_m = series
+            .iter()
+            .map(|sample| sample.alt_m)
+            .fold(f64::INFINITY, f64::min);
+        reason = format!(
+            "{}: finale volée entièrement au-dessus de {VSTOL_GROOVE_CEILING_FT:.0} ft (au plus \
+             bas {:.0} ft).",
+            grade.label(),
+            lowest_m / FT
+        );
+    }
     // The touchdown readings come last: a reading as bad as the worst episode decides.
     if let Some(worst) = assessment
         .touchdown_readings
@@ -1372,16 +1395,50 @@ mod tests {
             .iter()
             .all(|sample| sample.timestamp_dcs > 200.0));
 
-        // The first pass alone: entered, but above 500 ft all the way.
-        let first_only = replay_vstol_groove(straight_run(0.0, 800.0 * FT, 100.0), &tarawa(), None);
+        // The first pass, then a downwind whose final was not recognised: entered, but above
+        // 500 ft all the way, and the aircraft flew away since.
+        let mut samples = straight_run(0.0, 800.0 * FT, 100.0);
+        samples.extend((0..200).map(|step| ReplaySample {
+            time: 100.0 + f64::from(step) * 0.05,
+            x: 10.0 + 3.5 * f64::from(step),
+            y: -1_600.0,
+            alt: 600.0 * FT,
+            valid: true,
+            skew_ms: 0.0,
+            roll_deg: 0.0,
+        }));
+        let first_only = replay_vstol_groove(samples, &tarawa(), None);
         assert!(first_only.entry.is_some());
         assert!(first_only.series.is_empty());
+        assert!(!first_only.above_ceiling);
         // Nothing to judge the axis on: the port one stands, and says so.
         let choice = first_only.approach_axis.expect("a groove has an axis");
         assert_eq!(choice.axis, ApproachAxis::PortOffset);
         assert_eq!(choice.basis, "port_by_default_nothing_measured_there");
         assert_eq!(choice.sample_count, 0);
         assert_eq!(choice.worst_lineup_from_port_axis_deg, None);
+    }
+
+    #[test]
+    fn a_final_above_the_ceiling_is_measured_unless_it_came_down_to_it() {
+        let high = replay_vstol_groove(straight_run(0.0, 520.0 * FT, 60.0), &tarawa(), None);
+        assert!(high.above_ceiling);
+        assert_eq!(high.end_basis, "abeam_the_spot");
+        assert!(high.series.len() > 400, "{}", high.series.len());
+        assert!(catobar_final_coverage(&GateDeviations::default(), &high.series, None).covered);
+
+        // One sample below the ceiling is noise; from two on, only those below are graded.
+        let last_ones_low = |count: usize| {
+            let mut samples = straight_run(0.0, 520.0 * FT, 60.0);
+            let abeam = samples.iter().position(|sample| sample.x < 3.0).unwrap();
+            for sample in &mut samples[abeam - count..] {
+                sample.alt = 480.0 * FT;
+            }
+            replay_vstol_groove(samples, &tarawa(), None)
+        };
+        assert!(last_ones_low(1).above_ceiling);
+        assert!(!last_ones_low(2).above_ceiling);
+        assert_eq!(last_ones_low(2).series.len(), 2);
     }
 
     #[test]

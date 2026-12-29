@@ -1444,7 +1444,8 @@ fn generate_vstol_chart_images() {
         None,
     )
     .unwrap();
-    // Everything over the deck off its reference: high, off the tramline, short of the spot.
+    // Everything over the deck off its reference: high, off the tramline, short of the spot. With
+    // the longest recovery label.
     let over_the_deck = CaseThreePass {
         level_climb_m: 5.0,
         level_drift_m: 6.0,
@@ -1455,7 +1456,7 @@ fn generate_vstol_chart_images() {
         &out,
         "vstol_over_the_stern_deck",
         &over_the_deck.fly().result,
-        None,
+        Some("Case III (night), or Case II with NVG"),
     )
     .unwrap();
 }
@@ -1480,7 +1481,7 @@ fn deciding_axes(flown: &Flown) -> Vec<(GradingAxis, ApproachZone)> {
 fn the_episode_grading_reads_the_textbook_pass_as_perfect() {
     let flown = fly(CaseOnePass::textbook());
     let assessment = assessment(&flown);
-    assert_eq!(assessment.policy, "vstol-episodes-v4");
+    assert_eq!(assessment.policy, "vstol-episodes-v5");
     assert_eq!(assessment.verdict_effect, "production_grade");
     assert_eq!(assessment.grade, "_OK_", "{}", assessment.reason);
     assert_eq!(assessment.points, Some(5.0));
@@ -1676,6 +1677,81 @@ fn each_deviation_is_graded_in_the_phase_where_it_happens() {
         assert_eq!(flown.result.grade_points, assessment(flown).points);
         assert_eq!(former(flown).grade, "OK");
     }
+}
+
+/// `path` never below `floor_ft` until it is abeam the spot, then a vertical descent of a minute to
+/// the altitude it hovers at.
+fn held_high(path: Vec<ShipRelative>, floor_ft: f64) -> Vec<ShipRelative> {
+    let floor_m = floor_ft * FT;
+    let hover = path
+        .iter()
+        .position(|state| state.nose_on_ship_heading)
+        .expect("the simulated pass has a hover");
+    let mut high: Vec<ShipRelative> = path[..hover]
+        .iter()
+        .map(|state| ShipRelative {
+            altitude_m: state.altitude_m.max(floor_m),
+            ..*state
+        })
+        .collect();
+    high.extend((0..1_200).map(|step| ShipRelative {
+        altitude_m: lerp(floor_m, path[hover].altitude_m, f64::from(step) / 1_200.0),
+        ..path[hover]
+    }));
+    high.extend_from_slice(&path[hover..]);
+    high
+}
+
+#[test]
+fn a_final_flown_above_500_ft_all_the_way_is_graded() {
+    let carrier_info = CarrierInfo::by_type("LHA_Tarawa").unwrap();
+    let plane_info = AirplaneInfo::by_type("AV8BNA").unwrap();
+    let case_one = CaseOnePass::textbook();
+    for (case, path) in [
+        (
+            "Case 1",
+            ship_relative_path(&case_one, carrier_info, plane_info),
+        ),
+        (
+            "Case 3 offset to port",
+            CaseThreePass::straight(CaseThreePass::port_axis_m()).path(),
+        ),
+        (
+            "Case 3 over the stern",
+            CaseThreePass::over_the_stern().path(),
+        ),
+    ] {
+        let flown = fly_path(case_one, held_high(path, 550.0));
+        assert!(
+            matches!(flown.result.grading, Grading::Recovered { .. }),
+            "{case}"
+        );
+        let assessment = assessment(&flown);
+        assert!(assessment.groove.flown_above_ceiling, "{case}");
+        assert!(assessment.groove.coverage.unwrap().covered, "{case}");
+        assert_eq!(assessment.cause, "graded", "{case}: {}", assessment.reason);
+        assert_grade(&flown, PassGrade::NoGrade, case);
+        assert_eq!(flown.result.grade_points, Some(2.0), "{case}");
+        assert_eq!(
+            flown.result.grade_reason,
+            "--: finale volée entièrement au-dessus de 500 ft (au plus bas 550 ft).",
+            "{case}"
+        );
+    }
+
+    // Between 300 and 500 ft all the way, the groove was measured but not the landing: the live
+    // groove starts below 300 ft. Same grade, and its points.
+    let path = ship_relative_path(&case_one, carrier_info, plane_info);
+    let flown = fly_path(case_one, held_high(path, 400.0));
+    let high = self::assessment(&flown);
+    assert!(!high.groove.flown_above_ceiling);
+    assert_eq!(high.cause, "graded", "{}", high.reason);
+    assert_grade(&flown, PassGrade::NoGrade, "400 ft all the way");
+    assert_eq!(flown.result.grade_points, Some(2.0));
+
+    // The same pass on its slope is not concerned.
+    let textbook = fly(case_one);
+    assert!(!self::assessment(&textbook).groove.flown_above_ceiling);
 }
 
 #[test]

@@ -142,12 +142,13 @@ without night vision devices; otherwise Case 1 from 3,000 ft and 5 NM, Case 2 in
 with the devices. LSO cannot know whether the pilot wears them, so a night in better weather reads
 `indeterminate`, with both answers in `natops.night_readings`. `flown_approach` says whether the
 graded groove came from a pattern (`overhead_pattern`) or a long final (`straight_in`); the night by
-itself contradicts neither. The case shown on Discord and the PNG is still ED's rule for the DCS
-Marshal, whatever the ship.
+itself contradicts neither. The case shown on Discord and the PNG is ED's rule for the DCS Marshal,
+whatever the ship; when darkness alone makes it Case III, the case allowed with the devices follows:
+"Case III (night), or Case I with NVG".
 
 ## Grading by episodes
 
-The JSON report carries `vstol_assessment` (`src/vstol_grading.rs`, policy `vstol-episodes-v4`),
+The JSON report carries `vstol_assessment` (`src/vstol_grading.rs`, policy `vstol-episodes-v5`),
 the production V/STOL grade since `project-derived-v8`. It was switched on by user decision on
 21 December 2026, before any human flight; only AI landings and simulated passes have exercised
 it. `lso grade-ab` replays it for every V/STOL report, in a table of its own, next to the recorded
@@ -161,7 +162,10 @@ grade.
   last 463 m. Offset to port, the reference is the 3° slope to 120 ft abeam the spot; above it the
   aircraft is high, and in level flight between 300 ft and that slope it is on reference. The slope
   over the stern and the lineup reference are described above ("Approach axis"). The samples must
-  come inside 463 m with no interval over 300 ms; the three gates are measures only.
+  come inside 463 m with no interval over 300 ms; the three gates are measures only. Samples above
+  500 ft are left out, which keeps the pattern out of the groove; a final flown above 500 ft all the
+  way is graded on them and reads `--` at best. No Case I roll-out is recognised above 600 ft: a
+  pattern final higher than that stays `NC`.
 - **Hover** (`hover_abeam`): height against 120 ft above the water (3/6/12 m), position fore and
   aft of abeam the spot (5/10/20 m), distance from the port axis (5/10/15 m).
 - **Cross**: height against 50 ft above the deck (3/6/12 m), position fore and aft of the spot

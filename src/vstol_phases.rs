@@ -512,6 +512,7 @@ pub struct VstolRecorder {
     landing_point: DVec3,
     hover_altitude_msl_ft: f64,
     deck_geometry: VstolDeckGeometry,
+    /// Since groove entry. Before it, only a stay near the deck is kept (`observe`).
     recording: bool,
     series: VecDeque<VstolSample>,
     /// The latest samples, kept after the touchdown too.
@@ -574,10 +575,11 @@ impl VstolRecorder {
 
     /// The buffered source can deliver a sample captured before the touchdown after the event
     /// itself, so the capture time decides, not the order of arrival.
+    ///
+    /// Before groove entry, only a stay near the deck is recorded, and forgotten when the aircraft
+    /// leaves it: the live groove starts below 300 ft on the approach axis, so an aircraft whose
+    /// final stayed above has its hover, its descent and its contact measured from here.
     pub fn observe(&mut self, sample: &TelemetrySample) {
-        if !self.recording {
-            return;
-        }
         if sample.is_valid()
             && sample.method == AlignmentMethod::Direct
             && self
@@ -594,6 +596,16 @@ impl VstolRecorder {
                 self.plane_info,
                 self.landing_point,
             ));
+        }
+        if !self.recording && self.touchdown.is_none() && !self.near_the_deck() {
+            self.series.clear();
+            (
+                self.truncated,
+                self.skipped_invalid,
+                self.skipped_extrapolated,
+            ) = (0, 0, 0);
+            self.max_skew_ms = 0.0;
+            return;
         }
         let after_touchdown = self
             .touchdown
@@ -729,7 +741,7 @@ impl VstolRecorder {
     /// measurable speed, which leaves the departure rule as it is.
     pub fn holding_near_the_deck(&self, time_dcs: f64) -> bool {
         let criteria = VstolPhaseCriteria::default();
-        let Some(newest) = self.recent.back() else {
+        let Some(newest) = self.recent.back().filter(|_| self.recording) else {
             return false;
         };
         if time_dcs - newest.time_dcs > criteria.max_sustained_gap_s {
@@ -751,8 +763,18 @@ impl VstolRecorder {
             |sample: &VstolSample| sample.forward_of_spot_m.hypot(sample.starboard_of_spot_m);
         let getting_closer = distance_m(newest) < distance_m(earlier);
         (speed_mps <= criteria.holding_max_relative_speed_mps || getting_closer)
-            && newest.height_above_deck_m <= criteria.holding_max_height_m
-            && distance_m(newest) <= criteria.holding_max_distance_m
+            && self.near_the_deck()
+    }
+
+    /// Whether the latest sample is within `holding_max_height_m` of the deck and
+    /// `holding_max_distance_m` of the spot, at any speed.
+    fn near_the_deck(&self) -> bool {
+        let criteria = VstolPhaseCriteria::default();
+        self.recent.back().is_some_and(|sample| {
+            sample.height_above_deck_m <= criteria.holding_max_height_m
+                && sample.forward_of_spot_m.hypot(sample.starboard_of_spot_m)
+                    <= criteria.holding_max_distance_m
+        })
     }
 
     /// Whether the source has delivered an aircraft velocity yet: an ACMI replay never does.
@@ -2273,9 +2295,10 @@ mod tests {
         );
     }
 
-    /// A recorder whose latest samples are those of `flight`.
+    /// A recorder in the groove whose latest samples are those of `flight`.
     fn holding(flight: &Flight) -> VstolRecorder {
         let mut recorder = recorder();
+        recorder.recording = true;
         recorder.recent = flight
             .samples
             .iter()
@@ -2329,6 +2352,34 @@ mod tests {
             AirplaneInfo::by_type("FA-18C_hornet").unwrap(),
         )
         .is_none());
+    }
+
+    #[test]
+    fn before_groove_entry_only_a_stay_near_the_deck_is_recorded() {
+        // The aircraft `height_m` above the water, `astern_m` behind the ship.
+        let at = |time: f64, height_m: f64, astern_m: f64| {
+            let (carrier, mut plane) = pair(time, 8.0);
+            plane.position.y = height_m;
+            plane.position.z = carrier.position.z - astern_m;
+            TelemetrySample::from_replay(carrier, plane, None)
+        };
+        let mut recorder = recorder();
+        recorder.observe(&at(0.0, 60.0, 900.0));
+        recorder.observe(&at(0.1, 150.0, 100.0));
+        assert!(recorder.series.is_empty(), "far, then high");
+        recorder.observe(&at(0.2, 60.0, 100.0));
+        recorder.observe(&at(0.3, 60.0, 100.0));
+        assert_eq!(recorder.series.len(), 2, "near the deck");
+        // It proves no approach: neither a landing without a DCS event nor a hold.
+        assert_eq!(recorder.settled_contact(), None);
+        assert!(!recorder.holding_near_the_deck(0.3));
+        // Leaving forgets the stay, as after a take-off; the groove then starts afresh.
+        recorder.observe(&at(0.4, 60.0, 900.0));
+        assert!(recorder.series.is_empty());
+        recorder.enter_groove(&at(0.5, 80.0, 1_300.0));
+        recorder.observe(&at(0.6, 80.0, 1_295.0));
+        assert_eq!(recorder.series.len(), 2);
+        assert_eq!(recorder.series[0].time_dcs, 0.5);
     }
 
     #[test]

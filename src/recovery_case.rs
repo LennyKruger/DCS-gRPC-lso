@@ -282,7 +282,8 @@ impl RecoveryCaseReport {
     }
 
     /// Short label for pilot-facing surfaces, e.g. `"Case III (night)"`; `None` when the case
-    /// is indeterminate.
+    /// is indeterminate. On a V/STOL ship ordered Case III for darkness alone, the case an aided
+    /// pilot may fly is named too: LSO cannot tell whether the pilot wears night vision devices.
     pub fn label(&self) -> Option<String> {
         let case = match self.ordered {
             OrderedCase::I => "Case I",
@@ -290,11 +291,26 @@ impl RecoveryCaseReport {
             OrderedCase::III => "Case III",
             OrderedCase::Indeterminate => return None,
         };
-        Some(if self.night == Some(true) {
-            format!("{case} (night)")
-        } else {
-            case.to_string()
+        Some(match (self.night, self.aided_night_case()) {
+            (Some(true), Some(aided)) => format!("{case} (night), or {aided} with NVG"),
+            (Some(true), None) => format!("{case} (night)"),
+            _ => case.to_string(),
         })
+    }
+
+    /// The case left to a pilot with night vision devices when darkness alone orders Case III.
+    /// Only a V/STOL assessment carries `night_readings` ([`NatopsRule::Vstol`]).
+    fn aided_night_case(&self) -> Option<&'static str> {
+        let summary = self
+            .at_groove_entry
+            .as_ref()
+            .or(self.at_attempt_start.as_ref())
+            .filter(|assessment| assessment.reasons == [CaseReason::Dark])?;
+        match summary.natops.night_readings?.aided {
+            OrderedCase::I => Some("Case I"),
+            OrderedCase::II => Some("Case II"),
+            OrderedCase::III | OrderedCase::Indeterminate => None,
+        }
     }
 }
 
@@ -1245,6 +1261,39 @@ mod tests {
         assert_eq!(report.ordered, OrderedCase::Indeterminate);
         assert_eq!(report.label(), None);
         assert_eq!(report.mismatch, None);
+    }
+
+    #[test]
+    fn a_vstol_night_label_names_what_an_aided_pilot_may_fly() {
+        let label = |time, weather: &str, rule| {
+            let assessment = assess_recovery_case(&reply(time, weather), CARRIER, rule);
+            RecoveryCaseReport::new(None, Some(assessment), None, rule).label()
+        };
+        let clear = manual(5.0, 3000.0, 0);
+        assert_eq!(
+            label(NEXT_DAY_0200, &clear, NatopsRule::Vstol).as_deref(),
+            Some("Case III (night), or Case I with NVG")
+        );
+        // Ceiling between 1 000 and 3 000 ft: Case II for an aided pilot.
+        let low_ceiling = manual(7.0, 600.0, 0);
+        assert_eq!(
+            label(NEXT_DAY_0200, &low_ceiling, NatopsRule::Vstol).as_deref(),
+            Some("Case III (night), or Case II with NVG")
+        );
+        // Weather that is Case III by itself, a day, an arresting ship: unchanged.
+        let overcast = manual(9.0, 200.0, 0);
+        assert_eq!(
+            label(NEXT_DAY_0200, &overcast, NatopsRule::Vstol).as_deref(),
+            Some("Case III (night)")
+        );
+        assert_eq!(
+            label(NOON, &clear, NatopsRule::Vstol).as_deref(),
+            Some("Case I")
+        );
+        assert_eq!(
+            label(NEXT_DAY_0200, &clear, NatopsRule::Carrier).as_deref(),
+            Some("Case III (night)")
+        );
     }
 
     #[test]

@@ -8,6 +8,17 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- V/STOL: a final flown above 500 ft all the way reads `--` with its points instead of `NC`;
+  `GRADING_VERSION` `project-derived-v12`, `VSTOL_GRADING_POLICY` `vstol-episodes-v5`. Why: the 500 ft
+  guard left no groove sample to grade, although the pass was seen from end to end.
+  `replay_vstol_groove` (`src/track.rs`) measures it on the samples above the guard, unless the
+  aircraft flew away afterwards (a pass over the ship, not the final). New JSON:
+  `vstol_assessment.groove.ceiling_ft` and `flown_above_ceiling`. `grade-ab .ignore` reads the same
+  grades. Tried on simulated passes only.
+- V/STOL at night: when darkness alone orders Case III, Discord and the PNG name the case an aided
+  pilot may fly, "Case III (night), or Case I with NVG" (`RecoveryCaseReport::label`,
+  `src/recovery_case.rs`). Why: LSO cannot know whether the pilot wears night vision devices. JSON and
+  SQLite are unchanged.
 - `tools/reglages-lso.html` and `notation-appontage.html`: the drawn logo of the header is replaced
   by the Albatross emblem, embedded so that both pages still work offline as single files. The notice
   now draws its aircraft with the F/A-18 outlines of the settings page.
@@ -159,6 +170,10 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- SQLite migration 11 adds `grade_reason`, the "Why This Grade" text of the Discord embed, now built
+  by one function for both (`why_this_grade`, `src/tasks/record_recovery.rs`). Why: `lso_notes` only
+  describes the approach, so a V/STOL pass graded `--` for landing far from the spot had no
+  explanation in `lso.db`. NULL for earlier rows; the dashboard has to read the new column.
 - Approach PNG: the reason of the grade is written under the gates, CATOBAR and V/STOL
   (`shown_reason`, `src/draw.rs`). Why: it was only on Discord (and in the JSON for V/STOL), and on a
   V/STOL pass decided by the landing nothing on the image told the pilot what cost the grade. It is
@@ -301,6 +316,10 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Fixed
 
+- V/STOL: the hover, the descent and the contact of a final that never came below 300 ft were not
+  recorded, since the series starts at the live groove entry; its grade lost its points for
+  `contact_not_measured`. `VstolRecorder` (`src/vstol_phases.rs`) now also keeps the current stay near
+  the deck, and forgets it when the aircraft leaves. Seen and corrected on simulated passes.
 - Approach PNG, V/STOL: the trace of a go-around over the deck was stretched down to the deck like a
   landing. Without a touchdown it now keeps the altitude flown (`terminal_altitude_scale`,
   `src/draw.rs`). Seen on a live run with AI AV-8Bs.

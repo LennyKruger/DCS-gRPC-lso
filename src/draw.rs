@@ -625,7 +625,15 @@ fn draw_header(
         Some(label) => format!("{}  ·  {label}", track.plane_info.name),
         None => track.plane_info.name.to_string(),
     };
-    theme::text(root, theme::BODY, 25.0, TEXT_SOFT, &aircraft, (left, 94))?;
+    let aircraft_size = fitting_size(theme::BODY, &aircraft, pilot_room, 25.0);
+    theme::text(
+        root,
+        theme::BODY,
+        aircraft_size,
+        TEXT_SOFT,
+        &aircraft,
+        (left, 94),
+    )?;
     // Same pilot-facing headline as the Discord embed and SQLite log: DCS/LQM wire evidence is
     // shown alone whenever available, never next to a diverging Rust estimate.
     // See Grading::pilot_facing_outcome for the rationale.

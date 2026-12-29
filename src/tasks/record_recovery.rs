@@ -263,7 +263,8 @@ struct ReportCauses<'a> {
 // v9: the V/STOL groove lineup is measured from the axis flown, port or tramline.
 // v10: V/STOL over the stern has its own slope, to the pilot's eye 50 ft above the deck at the
 // ramp, and its own phases, level flight over the deck and hover over the spot.
-const GRADING_VERSION: &str = "project-derived-v11";
+// v12: a V/STOL final flown above 500 ft all the way reads `--` instead of `NC`.
+const GRADING_VERSION: &str = "project-derived-v12";
 const GRADING_SOURCE: &str = "PROJECT-DERIVED";
 #[derive(Debug)]
 struct HookPoll {
@@ -601,6 +602,37 @@ fn pilot_notes(track: &crate::track::TrackResult) -> PilotNotes {
         source: (notation.is_some() || notes.is_some()).then_some("measured"),
         notation,
         notes,
+    }
+}
+
+/// Succinct, transparent explanation of the grade -- or, when grading itself was unavailable, why
+/// (that takes priority: `grade_reason` still describes whatever amplitude/etc. rule the code path
+/// reached internally, but `pass_grade` was overridden to `Incomplete` regardless, so showing it
+/// would be misleading). The same text on Discord and in the `passes` row.
+fn why_this_grade(
+    track: &crate::track::TrackResult,
+    scope: AssessmentScope,
+    missing_coverage: &[String],
+) -> String {
+    match scope {
+        AssessmentScope::Full => track.grade_reason.clone(),
+        AssessmentScope::Partial => format!(
+            "Partial project assessment (no points): {} Missing coverage: {}.",
+            track.grade_reason,
+            missing_coverage.join(", ")
+        ),
+        AssessmentScope::OutcomeOnly => match track.dcs_grading.as_deref() {
+            Some(comment) => {
+                format!("Outcome only; raw DCS LQM fallback: {comment}. No project points.")
+            }
+            None => {
+                "Outcome only; approach coverage is insufficient. No project points.".to_string()
+            }
+        },
+        AssessmentScope::None => format!(
+            "Grading unavailable: {:?}. This is a measurement limitation, not a pilot failure.",
+            track.telemetry_quality.completeness
+        ),
     }
 }
 
@@ -1768,7 +1800,11 @@ pub async fn record_recovery(
     let has_approach_evidence = !track.trajectory_deviations.is_empty()
         || track.gate_deviations.at_three_quarter_nm.is_some()
         || track.gate_deviations.at_half_nm.is_some()
-        || track.gate_deviations.at_quarter_nm.is_some();
+        || track.gate_deviations.at_quarter_nm.is_some()
+        || track
+            .vstol_assessment
+            .as_ref()
+            .is_some_and(|assessment| assessment.groove_measured());
     let has_outcome = !matches!(track.grading, Grading::Unknown | Grading::ApproachOnly);
     let assessment_scope = if track.telemetry_quality.completeness
         == crate::track::Completeness::Complete
@@ -2000,6 +2036,7 @@ pub async fn record_recovery(
     }
 
     let notes = pilot_notes(&track);
+    let grade_reason = why_this_grade(&track, assessment_scope, &missing_coverage);
 
     // Persist to SQLite database (non-fatal — a write failure must not abort the recovery).
     let db_inserted = if params.positions_only {
@@ -2067,6 +2104,7 @@ pub async fn record_recovery(
             lso_notation: notes.notation.clone(),
             lso_notes: notes.notes.clone(),
             lso_notes_source: notes.source.map(str::to_string),
+            grade_reason: grade_reason.clone(),
             ordered_case: recovery_case
                 .as_ref()
                 .map(|case| case.ordered.as_str().to_string()),
@@ -2176,13 +2214,11 @@ pub async fn record_recovery(
                                    q: &crate::track::GateQuality|
                          -> String {
                             match g {
-                                Some(d) => format!(
-                                    "{:+.1}° / {:+.1}°",
-                                    d.gs_deviation_deg, d.lineup_deg
-                                ),
-                                None
-                                    if q.coverage_source
-                                        == Some("continuous_trajectory_bracket") =>
+                                Some(d) => {
+                                    format!("{:+.1}° / {:+.1}°", d.gs_deviation_deg, d.lineup_deg)
+                                }
+                                None if q.coverage_source
+                                    == Some("continuous_trajectory_bracket") =>
                                 {
                                     "covered by continuous trajectory".to_string()
                                 }
@@ -2209,29 +2245,7 @@ pub async fn record_recovery(
                     false,
                 );
 
-            // Succinct, transparent explanation of the grade -- or, when grading itself was
-            // unavailable, why (that takes priority: `grade_reason` still describes whatever
-            // amplitude/etc. rule the code path reached internally, but `pass_grade` was
-            // overridden to `Incomplete` regardless, so showing it here would be misleading).
-            let why_this_grade = match assessment_scope {
-                AssessmentScope::Full => track.grade_reason.clone(),
-                AssessmentScope::Partial => format!(
-                    "Partial project assessment (no points): {} Missing coverage: {}.",
-                    track.grade_reason,
-                    missing_coverage.join(", ")
-                ),
-                AssessmentScope::OutcomeOnly if track.dcs_grading.is_some() => format!(
-                    "Outcome only; raw DCS LQM fallback: {}. No project points.",
-                    track.dcs_grading.as_deref().unwrap_or_default()
-                ),
-                AssessmentScope::OutcomeOnly =>
-                    "Outcome only; approach coverage is insufficient. No project points.".to_string(),
-                AssessmentScope::None => format!(
-                    "Grading unavailable: {:?}. This is a measurement limitation, not a pilot failure.",
-                    track.telemetry_quality.completeness
-                ),
-            };
-            embed = embed.field("Why This Grade", why_this_grade, false);
+            embed = embed.field("Why This Grade", grade_reason, false);
 
             if track.carrier_info.is_vstol() {
                 if let (Some(spot_grade), Some(distance_m)) =
@@ -2469,10 +2483,35 @@ fn post_touchdown_window_elapsed(track_stopped: Option<Instant>) -> bool {
 mod tests {
     use super::{
         correlate_late_event, discord_field_value, drain_hook_samples, grpc_code_name,
-        post_touchdown_window_elapsed, recovery_id, recovery_outcome, HookPoll,
-        POST_TOUCHDOWN_WINDOW,
+        post_touchdown_window_elapsed, recovery_id, recovery_outcome, why_this_grade,
+        AssessmentScope, HookPoll, POST_TOUCHDOWN_WINDOW,
     };
     use std::time::Instant;
+
+    #[test]
+    fn the_reason_shown_and_stored_says_when_the_pass_was_not_fully_graded() {
+        let mut track = Track::new(
+            "pilot",
+            CarrierInfo::by_type("LHA_Tarawa").unwrap(),
+            AirplaneInfo::by_type("AV8BNA").unwrap(),
+        )
+        .finish();
+        track.grade_reason = "--: posé loin du spot (141.0 m), écart gros.".to_string();
+        let missing = ["insufficient_coverage".to_string()];
+        assert_eq!(
+            why_this_grade(&track, AssessmentScope::Full, &[]),
+            track.grade_reason
+        );
+        assert_eq!(
+            why_this_grade(&track, AssessmentScope::Partial, &missing),
+            "Partial project assessment (no points): --: posé loin du spot (141.0 m), écart \
+             gros. Missing coverage: insufficient_coverage."
+        );
+        // Without any approach measured, the internal reason would mislead.
+        for scope in [AssessmentScope::OutcomeOnly, AssessmentScope::None] {
+            assert!(!why_this_grade(&track, scope, &missing).contains("spot"));
+        }
+    }
 
     #[test]
     fn a_discord_field_value_is_cut_at_1024_characters() {

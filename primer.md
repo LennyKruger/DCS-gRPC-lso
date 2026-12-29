@@ -636,7 +636,7 @@ télécharge le fichier et pose-le à côté de `lso.exe`. Pour vérifier ce qu'
 passes, utilise `lso.exe --config lso.toml grade-ab <dossier des rapports>`.
 
 > Important à savoir : cette grille de seuils reste une règle **du projet**
-> (`PROJECT-DERIVED`, version `project-derived-v11`), pas une reconstruction certifiée de la
+> (`PROJECT-DERIVED`, version `project-derived-v12`), pas une reconstruction certifiée de la
 > doctrine officielle de l'US Navy — le rapport et la documentation technique le rappellent
 > systématiquement. L'AoA est mesurée comme une distance signée à la bande OnSpeed propre à
 > l'avion. Les zones, délais, bandes d'écart, stabilisation minimale, seuils de tendance et
@@ -695,7 +695,7 @@ du navire : l'écart de pente compte alors comme gros.
 Le pire épisode décide, et les points suivent la note, comme dans le manuel officiel du Harrier
 (`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2, `WO` 1, `C` 0). Un posé très dur est un `C`. La lettre de
 spot (A, B, C ou D) reste affichée, mais ne rapporte plus de point en plus : la distance au spot
-est déjà jugée au posé. Si une étape n'a pas pu être observée correctement, la passe n'est pas
+est déjà jugée au posé. Une finale volée entièrement au-dessus de 500 ft donne `--` au mieux. Si une étape n'a pas pu être observée correctement, la passe n'est pas
 comptée. Les réglages chiffrés de cette notation ont été posés par le projet et n'ont été essayés
 que sur des Harrier pilotés par l'IA et sur des passes simulées : ils restent à confronter à de
 vrais vols de pilotes. Le fichier `lso.toml` et la page de réglages décrits plus haut ne concernent
@@ -786,7 +786,8 @@ deux rapports en double si jamais deux processus tournaient en même temps) :
    les circuits antérieurs sont tracés séparément en gris fin pour rester visibles sans masquer la
    finale ni créer de faux raccord entre deux tours.
 4. **Une ligne dans une base de données locale** — pour garder un historique de tous vos
-   passages et calculer des moyennes dans le temps (le "greenie board").
+   passages et calculer des moyennes dans le temps (le "greenie board"), avec la phrase qui explique
+   chaque note.
 5. **Un message Discord** (si configuré) — avec la note, le graphique et le fichier de rejeu en
    pièce jointe.
 
@@ -795,7 +796,8 @@ météo de la mission (nuages, pluie, brouillard) et l'heure, puis en déduit le
 de DCS annonce normalement au check-in : Case III de nuit, par brouillard épais (visibilité sous
 5 NM) ou sous une couche très dense et basse ou pluvieuse ; Case I par temps clair ou plafond
 haut ; Case II entre les deux. Le message Discord et l'image l'affichent (par exemple « Case III
-(night) ») ; quand une donnée manque, rien n'est affiché plutôt qu'un cas deviné. Le rapport
+(night) ») ; pour un Harrier, quand seule la nuit impose le Case III, ils ajoutent le cas permis avec
+des jumelles de vision nocturne (« Case III (night), or Case I with NVG »). Quand une donnée manque, rien n'est affiché plutôt qu'un cas deviné. Le rapport
 indique aussi ce que le pilote a réellement volé — circuit avec break et virage final, ou longue
 finale droite — et signale quand les deux ne concordent pas, sans jamais retirer de points pour
 cela. Pour un Harrier sur le Tarawa, la nuit seule ne déclenche pas ce signal : avec des jumelles de

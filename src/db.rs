@@ -84,6 +84,8 @@ pub struct DbPass {
     pub lso_notes: Option<String>,
     /// `dcs` or `measured`: where `lso_notation`/`lso_notes` come from.
     pub lso_notes_source: Option<String>,
+    /// Why the pass got its grade, or why it got none: the "Why This Grade" text of Discord.
+    pub grade_reason: String,
     /// Case DCS's Marshal is expected to order (ED's rule): `I`, `II`, `III` or
     /// `indeterminate`; `None` when it was not assessed.
     pub ordered_case: Option<String>,
@@ -125,6 +127,7 @@ pub struct StoredPass {
     pub lso_notation: Option<String>,
     pub lso_notes: Option<String>,
     pub lso_notes_source: Option<String>,
+    pub grade_reason: Option<String>,
     pub ordered_case: Option<String>,
     pub natops_case: Option<String>,
     pub night: Option<bool>,
@@ -275,6 +278,10 @@ impl RecoveryDb {
             // tell passes graded under different settings apart. NULL for earlier rows.
             ("grading_profile", "TEXT"),
             ("grading_config_sha256", "TEXT"),
+            // Migration 11: the "Why This Grade" text of the Discord embed. `lso_notes` only
+            // describes the approach, which is not always what decided the grade (a V/STOL
+            // landing far from the spot). NULL for earlier rows.
+            ("grade_reason", "TEXT"),
         ] {
             ensure_column(&conn, "passes", name, definition)?;
         }
@@ -289,7 +296,8 @@ impl RecoveryDb {
              INSERT OR IGNORE INTO schema_migrations(version) VALUES (7);
              INSERT OR IGNORE INTO schema_migrations(version) VALUES (8);
              INSERT OR IGNORE INTO schema_migrations(version) VALUES (9);
-             INSERT OR IGNORE INTO schema_migrations(version) VALUES (10);",
+             INSERT OR IGNORE INTO schema_migrations(version) VALUES (10);
+             INSERT OR IGNORE INTO schema_migrations(version) VALUES (11);",
         )?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -314,10 +322,10 @@ impl RecoveryDb {
                  assessment_scope, observed_from_distance_m, missing_coverage_json, points_eligible, fallback_source,
                  arrest_evidence, hook_state, lso_notation, lso_notes, lso_notes_source,
                  ordered_case, natops_case, night, flown_approach,
-                 grading_profile, grading_config_sha256) \
+                 grading_profile, grading_config_sha256, grade_reason) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
                      ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42,
-                     ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51, ?52, ?53, ?54, ?55, ?56, ?57, ?58)",
+                     ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51, ?52, ?53, ?54, ?55, ?56, ?57, ?58, ?59)",
             params![
                 &pass.timestamp,
                 &pass.pilot_name,
@@ -377,6 +385,7 @@ impl RecoveryDb {
                 &pass.flown_approach,
                 &pass.grading_profile,
                 &pass.grading_config_sha256,
+                &pass.grade_reason,
             ],
         )?;
         Ok(inserted == 1)
@@ -396,7 +405,7 @@ impl RecoveryDb {
                     assessment_scope, observed_from_distance_m, missing_coverage_json, points_eligible, fallback_source,
                     arrest_evidence, hook_state, lso_notation, lso_notes, lso_notes_source,
                     ordered_case, natops_case, night, flown_approach,
-                    grading_profile, grading_config_sha256 \
+                    grading_profile, grading_config_sha256, grade_reason \
              FROM passes ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -467,6 +476,7 @@ impl RecoveryDb {
                 hook_state: row.get(49)?,
                 grading_profile: row.get(57)?,
                 grading_config_sha256: row.get(58)?,
+                grade_reason: row.get(59)?,
             })
         })?;
         rows.collect()
@@ -553,6 +563,7 @@ mod tests {
             lso_notation: Some("_LULX_ SLOX".to_string()),
             lso_notes: Some("Lined up left at the start (gross), slow at the start".to_string()),
             lso_notes_source: Some("measured".to_string()),
+            grade_reason: "--: posé loin du spot (141.0 m), écart gros.".to_string(),
             ordered_case: Some("III".to_string()),
             natops_case: Some("II".to_string()),
             night: Some(false),
@@ -592,6 +603,10 @@ mod tests {
             Some("Lined up left at the start (gross), slow at the start")
         );
         assert_eq!(passes[0].lso_notes_source.as_deref(), Some("measured"));
+        assert_eq!(
+            passes[0].grade_reason.as_deref(),
+            Some("--: posé loin du spot (141.0 m), écart gros.")
+        );
         assert_eq!(passes[0].ordered_case.as_deref(), Some("III"));
         assert_eq!(passes[0].natops_case.as_deref(), Some("II"));
         assert_eq!(passes[0].night, Some(false));
@@ -674,6 +689,8 @@ mod tests {
         assert_eq!(passes[0].natops_case, None);
         assert_eq!(passes[0].night, None);
         assert_eq!(passes[0].flown_approach, None);
+        // Migration 11 does not explain a grade it did not see.
+        assert_eq!(passes[0].grade_reason, None);
         drop(db);
         std::fs::remove_file(path).expect("remove isolated migration fixture");
     }
