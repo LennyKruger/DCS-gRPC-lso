@@ -472,6 +472,13 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Security
 
+- `cargo audit` failed on 32 advisories published since August 2026, on `main` as well. 23 are gone,
+  by newer versions or because the crate is no longer pulled in: `rusqlite` 0.44 (bundled SQLite),
+  `rustls` 0.23.49, `rustls-webpki` 0.103.17, `serde_json`, `url`, `webpki-roots`, `quinn-*`.
+  `serenity` is built without its default features (webhooks only, no gateway) and the unused direct
+  `zip` dependency is removed: 314 locked packages instead of 376. The other 9
+  have no fix LSO can take (`rustls` 0.22 through `serenity`, `zip` 2 through `tacview`) and sit in
+  code LSO never calls; they join the reviewed list, with the reason, in `.cargo/audit.toml`.
 - `cargo audit` failed on RUSTSEC-2026-0285 (rustls 0.23.40: TLS 1.3 handshake messages accepted
   across encryption levels), pulled transitively by `serenity` → `reqwest`. `Cargo.lock` now
   resolves `rustls` 0.23.45 and `rustls-webpki` 0.103.15; no `Cargo.toml` change.
