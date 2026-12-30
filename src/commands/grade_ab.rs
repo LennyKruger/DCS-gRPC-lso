@@ -7,19 +7,21 @@
 //! When the active configuration (`--config <file>`, or `lso.toml` beside the executable)
 //! grades differently from the compiled defaults, one more column re-grades every report
 //! under it and a closing summary counts the grades that change, so a trial file can be
-//! judged on recorded passes before it is used live.
+//! judged on recorded passes before it is used live. The CATOBAR and the V/STOL tables each get
+//! theirs, only when the settings of their own tables differ.
 
 use std::path::{Path, PathBuf};
 
 use crate::data::{AirplaneInfo, CarrierInfo, CarrierRecovery};
 use crate::grading::{
     compute_catobar_assessment_with_policy, CatobarAssessment, CatobarEvidence,
-    CatobarGradingPolicy, GradingAxis,
+    CatobarGradingPolicy,
 };
 use crate::track::{
     replay_gate_trajectory_and_groove, Datum, GateCaptureMethod, GateDatum, GateDeviations,
     GateQuality, GateStatus, ReplaySample, TrajectoryDeviation,
 };
+use crate::vstol_grading::{VstolAssessment, VstolGradingPolicy};
 
 use super::groove_ab::{collect_json_files, normalized_recorded_grade, parse_grading};
 
@@ -58,6 +60,21 @@ struct ReportInput {
     #[serde(default)]
     trajectory_deviations: Vec<TrajectoryInput>,
     datums: Vec<DatumInput>,
+    /// V/STOL only, for the grading by episodes (`crate::vstol_grading`).
+    #[serde(default)]
+    grade_points: Option<f64>,
+    #[serde(default)]
+    spot_distance_m: Option<f64>,
+    #[serde(default)]
+    vstol_phases: Option<crate::vstol_grading::PhaseInput>,
+    #[serde(default)]
+    telemetry_quality: Option<TelemetryCausesInput>,
+}
+
+#[derive(serde::Deserialize)]
+struct TelemetryCausesInput {
+    #[serde(default)]
+    unavailability_causes: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -322,64 +339,113 @@ pub(crate) const STEPS: [(&str, CatobarGradingPolicy); 10] = [
     ),
 ];
 
-/// The active configuration as an extra column, or `None` when it grades exactly like the
-/// compiled defaults (the `CONVENTION` column already shows that).
-fn configured_column(
-    config: &crate::config::EffectiveConfig,
-) -> Option<(String, CatobarGradingPolicy)> {
-    let policy = config.catobar_policy();
-    (policy != CatobarGradingPolicy::default()).then(|| {
-        (
-            format!("config {} ({})", config.profile, config.short_sha256()),
-            policy,
-        )
-    })
+/// The active configuration as an extra column of each table, or `None` where it grades exactly
+/// like the compiled defaults (another column already shows that).
+struct Configured {
+    label: String,
+    catobar: Option<CatobarGradingPolicy>,
+    vstol: Option<VstolGradingPolicy>,
+}
+
+impl Configured {
+    fn of(config: &crate::config::EffectiveConfig) -> Self {
+        let (catobar, vstol) = (config.catobar_policy(), config.vstol_policy());
+        Self {
+            label: format!("config {} ({})", config.profile, config.short_sha256()),
+            catobar: (catobar != CatobarGradingPolicy::default()).then_some(catobar),
+            vstol: (vstol != VstolGradingPolicy::COMPILED).then_some(vstol),
+        }
+    }
+
+    fn catobar_label(&self) -> Option<&str> {
+        self.catobar.as_ref().map(|_| self.label.as_str())
+    }
+
+    fn vstol_label(&self) -> Option<&str> {
+        self.vstol.as_ref().map(|_| self.label.as_str())
+    }
+}
+
+/// How many reports of one table the configuration grades, and which grades it changes.
+#[derive(Default)]
+struct Changes {
+    graded: usize,
+    changed: std::collections::BTreeMap<(String, String), usize>,
+}
+
+impl Changes {
+    fn count(&mut self, grades: Option<(String, String)>) {
+        let Some((default_grade, configured_grade)) = grades else {
+            return;
+        };
+        self.graded += 1;
+        if default_grade != configured_grade {
+            *self
+                .changed
+                .entry((default_grade, configured_grade))
+                .or_default() += 1;
+        }
+    }
 }
 
 pub fn execute(opts: Opts) -> Result<(), crate::error::Error> {
     let files = collect_json_files(&opts.input)?;
-    let configured = configured_column(&crate::config::active());
-    println!(
-        "{}",
-        table_header_with(configured.as_ref().map(|(label, _)| label.as_str()))
-    );
-    let mut graded = 0usize;
-    let mut changes = std::collections::BTreeMap::<(String, String), usize>::new();
+    let configured = Configured::of(&crate::config::active());
+    println!("{}", table_header_with(configured.catobar_label()));
+    let mut changes = Changes::default();
+    let mut vstol_changes = Changes::default();
+    let mut vstol_rows = Vec::new();
     for path in files {
-        match analyze(&path, opts.episodes, configured.as_ref()) {
-            Ok(Some(row)) => {
+        match analyze(&path, opts.episodes, &configured) {
+            Ok(Some(Analysis::Vstol(row))) => {
+                vstol_changes.count(row.configured);
+                vstol_rows.push(row.line);
+            }
+            Ok(Some(Analysis::Catobar(row))) => {
                 println!("{}", row.line);
-                if let Some((default_grade, configured_grade)) = row.configured {
-                    graded += 1;
-                    if default_grade != configured_grade {
-                        *changes
-                            .entry((default_grade, configured_grade))
-                            .or_default() += 1;
-                    }
-                }
+                changes.count(row.configured);
             }
             Ok(None) => eprintln!("{}: skipped (unsupported aircraft/carrier)", path.display()),
             Err(error) => eprintln!("{}: skipped ({error})", path.display()),
         }
     }
-    if let Some((label, _)) = &configured {
-        println!("\n{}", change_summary(label, graded, &changes));
+    if let Some(label) = configured.catobar_label() {
+        println!("\n{}", change_summary(label, &changes));
+    }
+    // V/STOL reports in their own table, after the CATOBAR one, which they leave unchanged.
+    if !vstol_rows.is_empty() {
+        println!("\n{}", vstol_table_header(configured.vstol_label()));
+        for line in vstol_rows {
+            println!("{line}");
+        }
+        if let Some(label) = configured.vstol_label() {
+            println!("\n{}", change_summary(label, &vstol_changes));
+        }
     }
     Ok(())
 }
 
+/// Header of the V/STOL table: the recorded grade (up to `project-derived-v7`, the mean of the
+/// three gates plus the spot bonus; from v8, the grading by episodes itself) against the
+/// grading by episodes of `crate::vstol_grading` replayed on the report.
+fn vstol_table_header(configured: Option<&str>) -> String {
+    let (title, rule) =
+        configured.map_or((String::new(), ""), |label| (format!(" {label} |"), "---|"));
+    format!(
+        "| report | outcome | DCS LSO | recorded | {} | cause | groove entry | approach axis | groove end | phases graded | deciding |{title}\n|---|---|---|---|---|---|---|---|---|---|---|{rule}",
+        crate::vstol_grading::VSTOL_GRADING_POLICY
+    )
+}
+
 /// Closing lines of a run with a non-default configuration: how many reports it re-grades
 /// differently from the compiled defaults, one line per kind of change.
-fn change_summary(
-    label: &str,
-    graded: usize,
-    changes: &std::collections::BTreeMap<(String, String), usize>,
-) -> String {
-    let changed: usize = changes.values().sum();
+fn change_summary(label: &str, changes: &Changes) -> String {
+    let changed: usize = changes.changed.values().sum();
+    let graded = changes.graded;
     let mut summary = format!(
         "{label}: {changed} of {graded} reports change grade against the compiled defaults."
     );
-    for ((default_grade, configured_grade), count) in changes {
+    for ((default_grade, configured_grade), count) in &changes.changed {
         summary.push_str(&format!(
             "\n- `{default_grade}` -> `{configured_grade}`: {count}"
         ));
@@ -472,17 +538,19 @@ fn policy_cell(assessment: &CatobarAssessment) -> String {
         let detail = worst.map_or(String::new(), |episode| {
             format!(
                 " ({} {} {:.1})",
-                match episode.axis {
-                    GradingAxis::Glideslope => "GS",
-                    GradingAxis::Lineup => "LU",
-                    GradingAxis::Aoa => "AoA",
-                },
+                episode.axis.short_label(),
                 episode.most_severe_zone.label().to_lowercase(),
                 episode.effective_severity
             )
         });
         format!(" `{}`{detail} |", assessment.grade.label())
     }
+}
+
+/// What one report gave: a CATOBAR row, or a V/STOL row of the second table.
+enum Analysis {
+    Catobar(Row),
+    Vstol(Row),
 }
 
 /// One table row, plus the grades under the compiled defaults and under the active
@@ -495,8 +563,8 @@ struct Row {
 fn analyze(
     path: &Path,
     list_episodes: bool,
-    configured: Option<&(String, CatobarGradingPolicy)>,
-) -> Result<Option<Row>, crate::error::Error> {
+    configured: &Configured,
+) -> Result<Option<Analysis>, crate::error::Error> {
     let bytes = std::fs::read(path).map_err(|source| crate::error::Error::file_at(path, source))?;
     let mut input: ReportInput = serde_json::from_slice(&bytes)
         .map_err(|source| crate::error::Error::json_at(path, source))?;
@@ -507,7 +575,14 @@ fn analyze(
         return Ok(None);
     };
     if carrier.is_vstol() {
-        return Ok(None);
+        return Ok(Some(Analysis::Vstol(vstol_row(
+            path,
+            input,
+            plane,
+            carrier,
+            list_episodes,
+            configured,
+        ))));
     }
     let ideal_base_alt = match carrier.recovery {
         CarrierRecovery::Arrested => 0.0,
@@ -617,10 +692,10 @@ fn analyze(
         }
         assessment
     });
-    let configured = configured.map(|(label, policy)| {
+    let configured = configured.catobar.as_ref().map(|policy| {
         let assessment = grade_under(policy);
         if list_episodes {
-            episode_lines.push_str(&labelled_episode_listing(label, &assessment));
+            episode_lines.push_str(&labelled_episode_listing(&configured.label, &assessment));
         }
         assessment
     });
@@ -633,14 +708,7 @@ fn analyze(
         (None, _) => "no DCS comment".to_string(),
         (Some(_), None) => String::new(),
     };
-    let report = if input.recording_started_at.is_empty() {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("unknown")
-            .to_string()
-    } else {
-        input.recording_started_at.clone()
-    };
+    let report = report_name(path, &input);
     let dcs = input
         .dcs_grading
         .as_deref()
@@ -654,7 +722,7 @@ fn analyze(
         input.outcome,
         normalized_recorded_grade(&input.pass_grade),
     );
-    Ok(Some(Row {
+    Ok(Some(Analysis::Catobar(Row {
         line,
         configured: configured.zip(convention).map(|(configured, convention)| {
             (
@@ -662,7 +730,178 @@ fn analyze(
                 configured.grade.label().to_string(),
             )
         }),
-    }))
+    })))
+}
+
+fn report_name(path: &Path, input: &ReportInput) -> String {
+    if input.recording_started_at.is_empty() {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("unknown")
+            .to_string()
+    } else {
+        input.recording_started_at.clone()
+    }
+}
+
+fn points_label(points: Option<f64>) -> String {
+    points.map_or("no points".to_string(), |points| format!("{points:.2}"))
+}
+
+/// One row of the V/STOL table: the grading by episodes recomputed from the report's `datums`
+/// and `vstol_phases`, exactly as `Track::finish` computes it live.
+fn vstol_row(
+    path: &Path,
+    input: ReportInput,
+    plane: &'static AirplaneInfo,
+    carrier: &'static CarrierInfo,
+    list_episodes: bool,
+    configured: &Configured,
+) -> Row {
+    let report = report_name(path, &input);
+    let grading = parse_grading(&input.grading);
+    let blocking_cause = input.telemetry_quality.as_ref().and_then(|quality| {
+        quality
+            .unavailability_causes
+            .iter()
+            .find_map(|cause| match cause.as_str() {
+                "telemetry_gap" => Some("telemetry_gap"),
+                "invalid_telemetry" => Some("invalid_telemetry"),
+                "buffer_limit" => Some("buffer_limit"),
+                _ => None,
+            })
+    });
+    let grade_under = |policy: VstolGradingPolicy| {
+        crate::vstol_grading::VstolReference::for_pass(carrier, plane).map(|reference| {
+            crate::vstol_grading::assess(crate::vstol_grading::VstolGradingInput {
+                grading: &grading,
+                dcs_grading: input.dcs_grading.as_deref(),
+                samples: input
+                    .datums
+                    .iter()
+                    .map(|datum| ReplaySample {
+                        time: datum.time,
+                        x: datum.x,
+                        y: datum.y,
+                        alt: datum.alt,
+                        valid: datum.telemetry_valid,
+                        skew_ms: datum.skew_ms,
+                        roll_deg: datum.roll_deg,
+                    })
+                    .collect(),
+                reference,
+                phases: input.vstol_phases.clone(),
+                spot_distance_m: input.spot_distance_m,
+                blocking_cause,
+                policy,
+            })
+        })
+    };
+    let assessment = grade_under(VstolGradingPolicy::COMPILED);
+    let configured_assessment = configured.vstol.and_then(grade_under);
+    let dcs = input
+        .dcs_grading
+        .as_deref()
+        .and_then(|comment| crate::lso_notation::parse(comment).grade)
+        .unwrap_or("none");
+    let recorded = format!(
+        "`{}` {}",
+        normalized_recorded_grade(&input.pass_grade),
+        points_label(input.grade_points)
+    );
+    let Some(assessment) = assessment else {
+        return Row {
+            line: format!(
+                "| {report} | {} | {dcs} | {recorded} | not a V/STOL carrier | | | | | | |",
+                input.outcome
+            ),
+            configured: None,
+        };
+    };
+    let entry = assessment
+        .groove
+        .entry
+        .as_ref()
+        .map_or("none".to_string(), |entry| {
+            format!("{} @ {:.0} m", entry.trigger, entry.distance_m)
+        });
+    let axis = assessment
+        .approach_axis
+        .as_ref()
+        .map_or("none".to_string(), |choice| {
+            let angle = |angle: Option<f64>| {
+                angle.map_or("?".to_string(), |angle| format!("{:.1}°", angle.abs()))
+            };
+            format!(
+                "{} (worst from port {}, tramline {})",
+                match choice.axis {
+                    crate::vstol_grading::ApproachAxis::PortOffset => "port",
+                    crate::vstol_grading::ApproachAxis::Tramline => "tramline",
+                },
+                angle(choice.worst_lineup_from_port_axis_deg),
+                angle(choice.worst_lineup_from_tramline_deg),
+            )
+        });
+    let mut line = format!(
+        "| {report} | {} | {dcs} | {recorded} | `{}` {} | {} | {entry} | {axis} | {} ({} samples) | {} | {} |",
+        input.outcome,
+        assessment.grade,
+        points_label(assessment.points),
+        assessment.cause,
+        assessment.groove.end_basis,
+        assessment.groove.sample_count,
+        if assessment.graded_phases.is_empty() {
+            "none".to_string()
+        } else {
+            assessment.graded_phases.join(", ")
+        },
+        assessment.reason,
+    );
+    if let Some(configured) = &configured_assessment {
+        line.push_str(&format!(
+            " `{}` {}, {} |",
+            configured.grade,
+            points_label(configured.points),
+            configured.reason
+        ));
+    }
+    if list_episodes {
+        line.push_str(&vstol_episode_listing(&assessment));
+        if let Some(assessment) = &configured_assessment {
+            line.push_str(&format!("\n    {}:", configured.label));
+            line.push_str(&vstol_episode_listing(assessment));
+        }
+    }
+    Row {
+        line,
+        configured: configured_assessment
+            .map(|configured| (assessment.grade.to_string(), configured.grade.to_string())),
+    }
+}
+
+fn vstol_episode_listing(assessment: &VstolAssessment) -> String {
+    let mut lines = String::new();
+    for episode in &assessment.episodes {
+        lines.push_str(&format!(
+            "\n      {:?} {} max={:?} corr={:?} ({}) eff={:.2} dur={:.2}s peak={:.2}@{:.2}",
+            episode.axis,
+            episode.most_severe_zone.label(),
+            episode.maximum_severity,
+            episode.correction,
+            episode.correction_reason,
+            episode.effective_severity,
+            episode.duration_s,
+            episode.peak_value,
+            episode.peak_at_dcs,
+        ));
+    }
+    for reading in &assessment.touchdown_readings {
+        lines.push_str(&format!(
+            "\n      {} {:.2} {} size={:?}",
+            reading.measure, reading.value, reading.unit, reading.size
+        ));
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -671,10 +910,9 @@ mod tests {
 
     #[test]
     fn a_configuration_equal_to_the_compiled_defaults_adds_no_column() {
-        assert_eq!(
-            configured_column(&crate::config::EffectiveConfig::compiled()),
-            None
-        );
+        let compiled = Configured::of(&crate::config::EffectiveConfig::compiled());
+        assert_eq!(compiled.catobar_label(), None);
+        assert_eq!(compiled.vstol_label(), None);
         assert_eq!(table_header_with(None), table_header());
     }
 
@@ -684,21 +922,43 @@ mod tests {
             "profile = \"strict\"\n[grading.catobar.corrections]\nbenefit_of_doubt_at_touchdown = false\n",
         )
         .unwrap();
-        let (label, policy) = configured_column(&config).unwrap();
-        assert_eq!(label, format!("config strict ({})", config.short_sha256()));
-        assert!(!policy.touchdown_ends_correction_assessment);
-        let header = table_header_with(Some(&label));
-        let (titles, rule) = header.split_once('\n').unwrap();
-        assert!(titles.ends_with(&format!(" {label} |")));
-        assert_eq!(titles.matches('|').count(), rule.matches('|').count());
+        let configured = Configured::of(&config);
+        let label = format!("config strict ({})", config.short_sha256());
+        assert_eq!(configured.catobar_label(), Some(label.as_str()));
+        assert_eq!(configured.vstol_label(), None);
+        assert!(
+            !configured
+                .catobar
+                .unwrap()
+                .touchdown_ends_correction_assessment
+        );
+        let harrier = crate::config::EffectiveConfig::from_toml_str(
+            "[grading.vstol.spot_distance]\ngross_m = 8\n",
+        )
+        .unwrap();
+        let harrier = Configured::of(&harrier);
+        assert_eq!(harrier.catobar_label(), None);
+        assert_eq!(harrier.vstol.unwrap().spot_distance_m.gross, 8.0);
+        for header in [
+            table_header_with(Some(&label)),
+            vstol_table_header(Some(&label)),
+        ] {
+            let (titles, rule) = header.split_once('\n').unwrap();
+            assert!(titles.ends_with(&format!(" {label} |")));
+            assert_eq!(titles.matches('|').count(), rule.matches('|').count());
+        }
     }
 
     #[test]
     fn the_change_summary_counts_each_kind_of_grade_change() {
-        let mut changes = std::collections::BTreeMap::new();
-        changes.insert(("(OK)".to_string(), "--".to_string()), 23);
+        let mut changes = Changes::default();
+        for index in 0..110 {
+            let configured = if index < 23 { "--" } else { "(OK)" };
+            changes.count(Some(("(OK)".to_string(), configured.to_string())));
+        }
+        changes.count(None);
         assert_eq!(
-            change_summary("config strict (abc)", 110, &changes),
+            change_summary("config strict (abc)", &changes),
             "config strict (abc): 23 of 110 reports change grade against the compiled defaults.\n- `(OK)` -> `--`: 23"
         );
     }

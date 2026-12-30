@@ -140,7 +140,9 @@ through `Tee-Object`, which never rotates and writes UTF-16 on Windows PowerShel
 else `lso.toml` beside `lso.exe`, else the built-in values. A key left out keeps its built-in
 value; an unknown key or a wrong value stops LSO at start-up with the file, line and reason
 (exit code 2), so a typo never silently grades with other settings. The shipped
-[lso.toml](lso.toml) lists every supported key with its built-in value. Each report records the
+[lso.toml](lso.toml) lists every supported key with its built-in value; the AV-8B has its own tables,
+apart from those of the arrested aircraft. An older `lso.exe` refuses a file with keys it does not
+know, so replace both together. Each report records the
 settings it was graded with (`grading_config`: profile name and SHA-256 of the effective
 settings), and so does `lso.db` (`grading_profile`, `grading_config_sha256`). Restart LSO to
 apply a change.

@@ -4,18 +4,36 @@ version = "0.5.0"
 edition = "2021"
 
 [dependencies]
+# Draws the header text of the debrief PNGs with each glyph's side bearing, which plotters'
+# own ab_glyph renderer drops; the same version plotters already uses.
+ab_glyph = "0.2"
 backoff = { version = "0.4", features = ["tokio"] }
 clap = { version = "4.0", features = ["derive"] }
 futures-util = "0.3"
 image = "0.24"
 once_cell = "1.8"
 pin-project = "1.0"
-plotters = "0.3"
+# Text is drawn with the fonts embedded from `fonts/` (ab_glyph), never with the system fonts
+# (`ttf`), so a debrief PNG looks the same on every server.
+plotters = { version = "0.3", default-features = false, features = [
+    "ab_glyph",
+    "bitmap_backend",
+    "image",
+    "line_series",
+] }
 plotters-bitmap = "0.3"
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-serenity = "0.12"
+# Webhook messages only, over HTTPS (reqwest): no gateway connection, so its old TLS stack
+# (tokio-tungstenite -> rustls 0.22) is linked in by `rustls_backend` but never used.
+serenity = { version = "0.12", default-features = false, features = [
+    "builder",
+    "http",
+    "model",
+    "rustls_backend",
+    "utils",
+] }
 # Semantic fingerprint of the effective tuning configuration written into every report.
 sha2 = "0.10"
 tacview = "0.2"
@@ -36,7 +54,6 @@ tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = "0.3"
 ultraviolet = { version = "0.9", features = ["f64"] }
-zip = "2.2"
 
 [dependencies.stubs]
 package = "dcs-grpc-stubs"

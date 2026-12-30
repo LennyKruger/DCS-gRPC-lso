@@ -182,6 +182,27 @@ struct RecoveryReport<'a> {
     events: &'a [crate::track::EventEvidence],
     spot_zone: &'a crate::track::SpotZoneObservation,
     touchdown_horizontal_speed_mps: Option<f64>,
+    /// V/STOL only: `dcs_event`, or `settled_on_deck_without_dcs_event` when DCS sent no touchdown
+    /// event and the aircraft was seen resting on the deck. Absent without a touchdown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    touchdown_basis: Option<&'static str>,
+    /// V/STOL grading by episodes (`crate::vstol_grading`): the production V/STOL grade, points
+    /// and reason come from it. Absent for an arrested recovery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vstol_assessment: Option<&'a crate::vstol_grading::VstolAssessment>,
+    /// The V/STOL grade up to `project-derived-v7` (mean of the gates plus the spot bonus), for
+    /// comparison only. Absent for an arrested recovery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vstol_gate_grade: Option<&'a crate::vstol_grading::VstolGateGrade>,
+    /// Ship-relative V/STOL series from groove entry to touchdown, the phases found in it and
+    /// their measurements (`crate::vstol_phases`). The grading by episodes reads its phases.
+    /// Absent for an arrested recovery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vstol_phases: Option<&'a crate::vstol_phases::VstolPhaseReport>,
+    /// CATOBAR: what showed the final was observed well enough to be graded
+    /// (`crate::track::catobar_final_coverage`). Absent in V/STOL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    final_coverage: Option<crate::track::FinalCoverage>,
     hook_observation: &'a crate::track::HookObservation,
     event_correlation: &'a super::event_correlator::EventCorrelationSummary,
 }
@@ -238,7 +259,14 @@ struct ReportCauses<'a> {
 // v5: lineup inside that window uses a fixed 150 m angular reference and exposes its raw offset
 // in metres, so proximity to the ramp does not silently tighten the lateral threshold.
 // v7: CASE I CATOBAR evaluates correction from the episode peak with zone-specific deadlines.
-const GRADING_VERSION: &str = "project-derived-v7";
+// v8: V/STOL graded by episodes, CATOBAR unchanged.
+// v9: the V/STOL groove lineup is measured from the axis flown, port or tramline.
+// v10: V/STOL over the stern has its own slope, to the pilot's eye 50 ft above the deck at the
+// ramp, and its own phases, level flight over the deck and hover over the spot.
+// v12: a V/STOL final flown above 500 ft all the way reads `--` instead of `NC`.
+// v13: the whole V/STOL groove is graded whatever its height, a last turn finished above 600 ft is
+// found, and an unsteady hover, or one held away from its station, is graded.
+const GRADING_VERSION: &str = "project-derived-v13";
 const GRADING_SOURCE: &str = "PROJECT-DERIVED";
 #[derive(Debug)]
 struct HookPoll {
@@ -410,11 +438,16 @@ fn spawn_case_assessment(
     ch: crate::client::GrpcChannel,
     carrier_lat: f64,
     carrier_lon: f64,
+    natops_rule: crate::recovery_case::NatopsRule,
 ) -> tokio::task::JoinHandle<crate::recovery_case::CaseAssessment> {
     tokio::spawn(async move {
         let mut client = crate::client::CustomClient::new(ch);
         let (query, _) = crate::mission_weather::query_mission_weather(&mut client).await;
-        crate::recovery_case::assess_recovery_case(&query, Some((carrier_lat, carrier_lon)))
+        crate::recovery_case::assess_recovery_case(
+            &query,
+            Some((carrier_lat, carrier_lon)),
+            natops_rule,
+        )
     })
 }
 
@@ -509,6 +542,7 @@ fn recovery_outcome(grading: &Grading, is_vstol: bool) -> String {
 fn completeness_cause(completeness: crate::track::Completeness) -> &'static str {
     match completeness {
         crate::track::Completeness::InsufficientGates => "insufficient_gates",
+        crate::track::Completeness::InsufficientCoverage => "insufficient_coverage",
         crate::track::Completeness::TelemetryGap => "telemetry_gap",
         crate::track::Completeness::InvalidTelemetry => "invalid_telemetry",
         crate::track::Completeness::UnconfirmedArrest => "unconfirmed_arrest",
@@ -530,9 +564,9 @@ struct PilotNotes {
 
 /// DCS writes no comment for a touch-and-go, a pass without a ball call or a straight-in it
 /// never saw; the project's own graded episodes are then written in the same shorthand
-/// (`crate::lso_notation::from_episodes`), and the gate summary is used when there are no
-/// episodes (V/STOL, gates-only grading) -- always marked measured, never presented as a
-/// DCS/NATOPS comment.
+/// (`crate::lso_notation::from_episodes`; for V/STOL, the groove episodes of its grading by
+/// episodes), and the gate summary is used when there are none (gates-only grading, a clean
+/// groove) -- always marked measured, never presented as a DCS/NATOPS comment.
 fn pilot_notes(track: &crate::track::TrackResult) -> PilotNotes {
     let non_empty = |s: String| (!s.is_empty()).then_some(s);
     if let Some(comment) = &track.dcs_grading {
@@ -542,13 +576,18 @@ fn pilot_notes(track: &crate::track::TrackResult) -> PilotNotes {
             source: Some("dcs"),
         };
     }
-    let measured = crate::lso_notation::from_episodes(&track.grading_episodes);
+    let measured = crate::lso_notation::from_episodes(
+        track
+            .vstol_assessment
+            .as_ref()
+            .map_or(&track.grading_episodes, |assessment| &assessment.episodes),
+    );
     let (notation, notes) = if measured.deviations.is_empty() {
         (
             None,
             crate::grading::describe_measured_deviations(
-                &track.gate_deviations,
-                &track.trajectory_deviations,
+                &track.displayed_gates(),
+                &track.displayed_trajectory(),
                 // V/STOL reads no setting: it is graded, and described, with compiled values.
                 &if track.carrier_info.is_vstol() {
                     crate::grading::CatobarGradingPolicy::default()
@@ -565,6 +604,37 @@ fn pilot_notes(track: &crate::track::TrackResult) -> PilotNotes {
         source: (notation.is_some() || notes.is_some()).then_some("measured"),
         notation,
         notes,
+    }
+}
+
+/// Succinct, transparent explanation of the grade -- or, when grading itself was unavailable, why
+/// (that takes priority: `grade_reason` still describes whatever amplitude/etc. rule the code path
+/// reached internally, but `pass_grade` was overridden to `Incomplete` regardless, so showing it
+/// would be misleading). The same text on Discord and in the `passes` row.
+fn why_this_grade(
+    track: &crate::track::TrackResult,
+    scope: AssessmentScope,
+    missing_coverage: &[String],
+) -> String {
+    match scope {
+        AssessmentScope::Full => track.grade_reason.clone(),
+        AssessmentScope::Partial => format!(
+            "Partial project assessment (no points): {} Missing coverage: {}.",
+            track.grade_reason,
+            missing_coverage.join(", ")
+        ),
+        AssessmentScope::OutcomeOnly => match track.dcs_grading.as_deref() {
+            Some(comment) => {
+                format!("Outcome only; raw DCS LQM fallback: {comment}. No project points.")
+            }
+            None => {
+                "Outcome only; approach coverage is insufficient. No project points.".to_string()
+            }
+        },
+        AssessmentScope::None => format!(
+            "Grading unavailable: {:?}. This is a measurement limitation, not a pilot failure.",
+            track.telemetry_quality.completeness
+        ),
     }
 }
 
@@ -823,6 +893,7 @@ pub async fn record_recovery(
     // Recovery case (docs/CASE_RECOVERY_DETECTION_PLAN_2026-09-26.md): one background weather
     // query when the first carrier position arrives and one at groove entry. Never awaited on
     // the position loop; collected when the report is built.
+    let natops_rule = crate::recovery_case::NatopsRule::for_ship(params.carrier_info);
     let mut case_at_attempt_start = None;
     let mut case_at_groove_entry = None;
 
@@ -1049,6 +1120,7 @@ pub async fn record_recovery(
                                 params.ch.clone(),
                                 carrier.lat,
                                 carrier.lon,
+                                natops_rule,
                             ));
                         }
                         if case_at_groove_entry.is_none() && datums.entered_groove() {
@@ -1056,6 +1128,7 @@ pub async fn record_recovery(
                                 params.ch.clone(),
                                 carrier.lat,
                                 carrier.lon,
+                                natops_rule,
                             ));
                         }
                     }
@@ -1587,6 +1660,7 @@ pub async fn record_recovery(
     };
     let cause = match track.telemetry_quality.completeness {
         cause @ (crate::track::Completeness::InsufficientGates
+        | crate::track::Completeness::InsufficientCoverage
         | crate::track::Completeness::TelemetryGap
         | crate::track::Completeness::InvalidTelemetry
         | crate::track::Completeness::UnconfirmedArrest
@@ -1606,6 +1680,11 @@ pub async fn record_recovery(
             Grading::Recovered { .. } => match track.arrest_evidence {
                 "hook_transient" => "hook_transient_arrest_without_dcs_wire",
                 "kinematic" => "kinematic_arrest_without_wire",
+                _ if track.touchdown_basis
+                    == Some(crate::vstol_phases::TOUCHDOWN_SOURCE_SETTLED) =>
+                {
+                    "settled_on_deck_without_dcs_event"
+                }
                 _ => "correlated_touchdown",
             },
             Grading::Unknown => "unknown",
@@ -1702,21 +1781,11 @@ pub async fn record_recovery(
     let recovery_case = if params.positions_only {
         None
     } else {
-        // V/STOL recoveries have no overhead-pattern/straight-in reading (NAVAIR 00-80T-111
-        // Case I/II/III is a separate task).
-        let flown_approach = (!track.carrier_info.is_vstol()).then(|| {
-            crate::flown_approach::classify_flown_approach(
-                &track.datums,
-                track
-                    .groove_entry
-                    .as_ref()
-                    .is_some_and(|entry| entry.trigger == crate::track::CASE_I_GROOVE_TRIGGER),
-            )
-        });
         Some(crate::recovery_case::RecoveryCaseReport::new(
             join_case_assessment(case_at_attempt_start, "attempt_start").await,
             join_case_assessment(case_at_groove_entry, "groove_entry").await,
-            flown_approach,
+            Some(track.flown_approach()),
+            natops_rule,
         ))
     };
 
@@ -1733,7 +1802,11 @@ pub async fn record_recovery(
     let has_approach_evidence = !track.trajectory_deviations.is_empty()
         || track.gate_deviations.at_three_quarter_nm.is_some()
         || track.gate_deviations.at_half_nm.is_some()
-        || track.gate_deviations.at_quarter_nm.is_some();
+        || track.gate_deviations.at_quarter_nm.is_some()
+        || track
+            .vstol_assessment
+            .as_ref()
+            .is_some_and(|assessment| assessment.groove_measured());
     let has_outcome = !matches!(track.grading, Grading::Unknown | Grading::ApproachOnly);
     let assessment_scope = if track.telemetry_quality.completeness
         == crate::track::Completeness::Complete
@@ -1796,11 +1869,18 @@ pub async fn record_recovery(
         actual_nearest_spot: track.actual_nearest_spot,
         spot_grade: track.spot_grade,
         spot_distance_m: track.spot_distance_m,
-        spot_bonus_points: track.spot_grade.map(|g| g.bonus_points()),
+        // The spot bonus left the V/STOL points with `project-derived-v8`; the former value is
+        // in `vstol_gate_grade`.
+        spot_bonus_points: None,
         dcs_grading: track.dcs_grading.as_deref(),
         dcs_grading_parsed: track.dcs_grading.as_deref().map(crate::lso_notation::parse),
-        lso_notation_measured: Some(crate::lso_notation::from_episodes(&track.grading_episodes))
-            .filter(|notation| !notation.deviations.is_empty()),
+        lso_notation_measured: Some(crate::lso_notation::from_episodes(
+            track
+                .vstol_assessment
+                .as_ref()
+                .map_or(&track.grading_episodes, |assessment| &assessment.episodes),
+        ))
+        .filter(|notation| !notation.deviations.is_empty()),
         gate_deviations: &track.gate_deviations,
         trajectory_deviations: &track.trajectory_deviations,
         grading_episodes: &track.grading_episodes,
@@ -1872,6 +1952,11 @@ pub async fn record_recovery(
         events: &track.events,
         spot_zone: &track.spot_zone,
         touchdown_horizontal_speed_mps: track.touchdown_horizontal_speed_mps,
+        touchdown_basis: track.touchdown_basis,
+        vstol_assessment: track.vstol_assessment.as_ref(),
+        vstol_gate_grade: track.vstol_gate_grade.as_ref(),
+        vstol_phases: track.vstol_phases.as_ref(),
+        final_coverage: track.final_coverage,
         hook_observation: &track.hook_observation,
         event_correlation: &event_correlation,
     };
@@ -1953,6 +2038,7 @@ pub async fn record_recovery(
     }
 
     let notes = pilot_notes(&track);
+    let grade_reason = why_this_grade(&track, assessment_scope, &missing_coverage);
 
     // Persist to SQLite database (non-fatal — a write failure must not abort the recovery).
     let db_inserted = if params.positions_only {
@@ -2020,6 +2106,7 @@ pub async fn record_recovery(
             lso_notation: notes.notation.clone(),
             lso_notes: notes.notes.clone(),
             lso_notes_source: notes.source.map(str::to_string),
+            grade_reason: grade_reason.clone(),
             ordered_case: recovery_case
                 .as_ref()
                 .map(|case| case.ordered.as_str().to_string()),
@@ -2129,61 +2216,38 @@ pub async fn record_recovery(
                                    q: &crate::track::GateQuality|
                          -> String {
                             match g {
-                                Some(d) => format!(
-                                    "{:+.1}° / {:+.1}°",
-                                    d.gs_deviation_deg, d.lineup_deg
-                                ),
-                                None
-                                    if q.coverage_source
-                                        == Some("continuous_trajectory_bracket") =>
+                                Some(d) => {
+                                    format!("{:+.1}° / {:+.1}°", d.gs_deviation_deg, d.lineup_deg)
+                                }
+                                None if q.coverage_source
+                                    == Some("continuous_trajectory_bracket") =>
                                 {
                                     "covered by continuous trajectory".to_string()
                                 }
                                 None => "-".to_string(),
                             }
                         };
+                        let gates = track.displayed_gates();
+                        let axis = if track.graded_over_the_stern() {
+                            "\nOver the stern: lineup from the tramline, slope to the eye 50 ft \
+                             above the deck at the ramp"
+                        } else {
+                            ""
+                        };
                         Cow::Owned(format!(
-                            "3/4nm: {}\n1/2nm: {}\n1/4nm: {}",
+                            "3/4nm: {}\n1/2nm: {}\n1/4nm: {}{axis}",
                             fmt(
-                                track.gate_deviations.at_three_quarter_nm.as_ref(),
-                                &track.gate_deviations.three_quarter_quality
+                                gates.at_three_quarter_nm.as_ref(),
+                                &gates.three_quarter_quality
                             ),
-                            fmt(
-                                track.gate_deviations.at_half_nm.as_ref(),
-                                &track.gate_deviations.half_quality
-                            ),
-                            fmt(
-                                track.gate_deviations.at_quarter_nm.as_ref(),
-                                &track.gate_deviations.quarter_quality
-                            ),
+                            fmt(gates.at_half_nm.as_ref(), &gates.half_quality),
+                            fmt(gates.at_quarter_nm.as_ref(), &gates.quarter_quality),
                         ))
                     },
                     false,
                 );
 
-            // Succinct, transparent explanation of the grade -- or, when grading itself was
-            // unavailable, why (that takes priority: `grade_reason` still describes whatever
-            // amplitude/etc. rule the code path reached internally, but `pass_grade` was
-            // overridden to `Incomplete` regardless, so showing it here would be misleading).
-            let why_this_grade = match assessment_scope {
-                AssessmentScope::Full => track.grade_reason.clone(),
-                AssessmentScope::Partial => format!(
-                    "Partial project assessment (no points): {} Missing coverage: {}.",
-                    track.grade_reason,
-                    missing_coverage.join(", ")
-                ),
-                AssessmentScope::OutcomeOnly if track.dcs_grading.is_some() => format!(
-                    "Outcome only; raw DCS LQM fallback: {}. No project points.",
-                    track.dcs_grading.as_deref().unwrap_or_default()
-                ),
-                AssessmentScope::OutcomeOnly =>
-                    "Outcome only; approach coverage is insufficient. No project points.".to_string(),
-                AssessmentScope::None => format!(
-                    "Grading unavailable: {:?}. This is a measurement limitation, not a pilot failure.",
-                    track.telemetry_quality.completeness
-                ),
-            };
-            embed = embed.field("Why This Grade", why_this_grade, false);
+            embed = embed.field("Why This Grade", grade_reason, false);
 
             if track.carrier_info.is_vstol() {
                 if let (Some(spot_grade), Some(distance_m)) =
@@ -2191,11 +2255,18 @@ pub async fn record_recovery(
                 {
                     embed = embed.field(
                         "Spot 7.5",
-                        format!(
-                            "{} — {:.2} m — +{:.2} pt",
-                            spot_grade.label(),
-                            distance_m,
-                            spot_grade.bonus_points()
+                        format!("{} — {:.2} m", spot_grade.label(), distance_m),
+                        false,
+                    );
+                }
+                // Diagnostic phases, one line each (`VstolPhaseReport::display_lines`).
+                if let Some(phases) = &track.vstol_phases {
+                    embed = embed.field(
+                        "V/STOL phases (measured)",
+                        discord_field_value(
+                            &phases
+                                .display_lines(track.graded_over_the_stern())
+                                .join("\n"),
                         ),
                         false,
                     );
@@ -2253,6 +2324,17 @@ pub async fn record_recovery(
     }
 
     Ok(())
+}
+
+/// Discord refuses an embed field value longer than 1 024 characters.
+fn discord_field_value(text: &str) -> String {
+    const MAX_CHARS: usize = 1_024;
+    if text.chars().count() <= MAX_CHARS {
+        return text.to_string();
+    }
+    let mut cut: String = text.chars().take(MAX_CHARS - 1).collect();
+    cut.push('\u{2026}');
+    cut
 }
 
 fn recovery_id(
@@ -2402,10 +2484,45 @@ fn post_touchdown_window_elapsed(track_stopped: Option<Instant>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        correlate_late_event, drain_hook_samples, grpc_code_name, post_touchdown_window_elapsed,
-        recovery_id, recovery_outcome, HookPoll, POST_TOUCHDOWN_WINDOW,
+        correlate_late_event, discord_field_value, drain_hook_samples, grpc_code_name,
+        post_touchdown_window_elapsed, recovery_id, recovery_outcome, why_this_grade,
+        AssessmentScope, HookPoll, POST_TOUCHDOWN_WINDOW,
     };
     use std::time::Instant;
+
+    #[test]
+    fn the_reason_shown_and_stored_says_when_the_pass_was_not_fully_graded() {
+        let mut track = Track::new(
+            "pilot",
+            CarrierInfo::by_type("LHA_Tarawa").unwrap(),
+            AirplaneInfo::by_type("AV8BNA").unwrap(),
+        )
+        .finish();
+        track.grade_reason = "--: posé loin du spot (141.0 m), écart gros.".to_string();
+        let missing = ["insufficient_coverage".to_string()];
+        assert_eq!(
+            why_this_grade(&track, AssessmentScope::Full, &[]),
+            track.grade_reason
+        );
+        assert_eq!(
+            why_this_grade(&track, AssessmentScope::Partial, &missing),
+            "Partial project assessment (no points): --: posé loin du spot (141.0 m), écart \
+             gros. Missing coverage: insufficient_coverage."
+        );
+        // Without any approach measured, the internal reason would mislead.
+        for scope in [AssessmentScope::OutcomeOnly, AssessmentScope::None] {
+            assert!(!why_this_grade(&track, scope, &missing).contains("spot"));
+        }
+    }
+
+    #[test]
+    fn a_discord_field_value_is_cut_at_1024_characters() {
+        assert_eq!(discord_field_value("a\nb"), "a\nb");
+        let long = "é".repeat(1_100);
+        let cut = discord_field_value(&long);
+        assert_eq!(cut.chars().count(), 1_024);
+        assert!(cut.ends_with('\u{2026}'));
+    }
 
     #[test]
     fn post_touchdown_window_is_evaluated_without_samples() {

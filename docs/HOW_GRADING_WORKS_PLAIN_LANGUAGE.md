@@ -6,6 +6,8 @@ It was written on 13 September 2026 from two sources only: the code as it stands
 
 The angle-of-attack part of section 5 and the grading rules of section 9 were brought up to date on 20 December 2026 against the code at commit `1519ebd`: the grade of an episode is read from a table (size, correction, early or late), the F-14 and T-45C angle-of-attack bands are the ones measured in the cockpit on 14 September 2026, and the graded series stop at the physical touchdown. The other sections were not re-checked on that date, and the line numbers in the appendix still refer to commit `664fe5b`.
 
+Section 11 and the remarks about the Harrier in sections 5 and 10 were rewritten on 28 December 2026 against the code at commit `95896bd`: since `project-derived-v8` the Harrier is graded by episodes, no longer by the average of its three gates. The point about its two ways in was added the same day, with `project-derived-v9`, then its slope and its two phases over the stern with `project-derived-v10`, the case of an aircraft far from both ways in with `project-derived-v11`, and the final flown above 500 feet with `project-derived-v12`. The poor hover, the late high turn and the Harrier's own settings were added on 29 December 2026 with `project-derived-v13`.
+
 Two words used everywhere:
 
 - **Sample.** One snapshot of the aircraft and the ship: position, altitude, heading, bank, velocity, and the time on the DCS clock. The program receives twenty of them per second.
@@ -102,7 +104,7 @@ Three fixed distances are called gates: 3/4 nautical mile (1,389 metres), 1/2 (9
 
 A gate reading is only valid if both straddling samples are valid, inbound, less than 300 milliseconds apart, below 500 feet, and (for the Harrier only) within 10 degrees of lineup.
 
-The 3/4 gate has one special rule. On a Case I pattern the aircraft usually crosses 1,389 metres while still in the final turn, so the reading there is a turn artifact. On 13 September every 3/4 reading was captured before the roll-out, with lineups of 6 to 11 degrees left. When the 3/4 gate was captured before the groove started it is ignored by the grading and is not required. The 1/2 and 1/4 gates are always required, in that order, for the pass to be gradable. The report and chart still print the 3/4 reading.
+The 3/4 gate has one special rule. On a Case I pattern the aircraft usually crosses 1,389 metres while still in the final turn, so the reading there is a turn artifact. On 13 September every 3/4 reading was captured before the roll-out, with lineups of 6 to 11 degrees left. When the 3/4 gate was captured before the groove started it is ignored by the grading. No gate decides whether the pass can be graded, on a carrier or on the Harrier: the continuous series does (section 10). The gates are still measured and printed, with the reason when one is refused. They decide only for an old carrier report that has no continuous series.
 
 ### The continuous trajectory
 
@@ -214,7 +216,7 @@ What this means in practice: the hook is sampled only four times a second, and w
 
 ### Who gets graded
 
-A grade is computed for a trap, a bolter, a touch-and-go and an "approach only" pass, as long as the required gates (section 5) are valid and in order. A wave-off gets the label `WO?` and no grade. A pass whose gates are missing gets `NC` (not complete).
+A grade is computed for a trap, a bolter, a touch-and-go and an "approach only" pass, as long as the continuous series covers the final (section 10). A wave-off gets the label `WO?` and no grade. A pass whose final is not covered gets `NC` (not complete).
 
 ### Step one: safety cuts
 
@@ -295,11 +297,11 @@ In the report each episode also carries a number, `effective_severity`: 1.0 for 
 
 **Approach only.** A pass with no outcome at all is graded on its groove like any other, but earns no points: only a pass whose ending is known counts towards an average. The reason text is prefixed with "Approach only (outcome unknown)".
 
-**Bolter** is `B`, 2.5 points, as long as the gates are valid and the approach was not dangerous. The Cut checks (more than 2.5 degrees low, sustained sink rate of 8 m/s or bank of 30 degrees, inside 1/4 NM) run first: a dangerous approach followed by a bolter is `C`, 0 points, and the outcome still reads "Bolter". A poor but safe approach does not change the `B`.
+**Bolter** is `B`, 2.5 points, as long as the final is covered and the approach was not dangerous. The Cut checks (more than 2.5 degrees low, sustained sink rate of 8 m/s or bank of 30 degrees, inside 1/4 NM) run first: a dangerous approach followed by a bolter is `C`, 0 points, and the outcome still reads "Bolter". A poor but safe approach does not change the `B`.
 
 ### What the pilot is told
 
-The report and the Discord message carry a one-sentence reason built at the same time as the grade, for example: "--: AoA lent en RAMP, sans retour stable vers la cible après le pic." It names the axis, the maximum severity, the zone of the peak and the correction quality of the deciding episode. When DCS sent a landing quality mark, its text is shown as "LSO Notation" with an English translation of the shorthand; when it did not (every touch-and-go, and traps with no AI LSO), a plain-language list of the program's own measured deviations is shown instead, labelled as measured by the program and not a DCS comment.
+The approach chart and the Discord message carry a one-sentence reason built at the same time as the grade, for example: "--: AoA lent en RAMP, sans retour stable vers la cible après le pic." It names the axis, the maximum severity, the zone of the peak and the correction quality of the deciding episode. When DCS sent a landing quality mark, its text is shown as "LSO Notation" with an English translation of the shorthand; when it did not (every touch-and-go, and traps with no AI LSO), a plain-language list of the program's own measured deviations is shown instead, labelled as measured by the program and not a DCS comment.
 
 ---
 
@@ -307,7 +309,9 @@ The report and the Discord message carry a one-sentence reason built at the same
 
 A grade can be computed and displayed but still award no points. The report says so with `points_eligible: false` and a `cause`. This happens when:
 
-- the required gates were not captured in valid order (`insufficient_gates`);
+- on a carrier, the continuous series stopped before 463 m (1/4 NM), or has a hole of more than 300 milliseconds between two samples (`insufficient_coverage`); where the groove starts does not matter;
+- on the Harrier, the groove has the same kind of hole, or a hole in the data hides the hover, the cross or the descent, or the contact or the distance to the spot could not be measured (`insufficient_coverage` too);
+- for an old carrier report without a continuous series, the required gates were not captured in valid order (`insufficient_gates`);
 - a data gap of more than one second, or an invalid sample, fell inside the scored part of the groove (`telemetry_gap`, `invalid_telemetry`);
 - the recorder's memory limit was hit (`buffer_limit`, never seen live);
 - the pass was a deck contact with the hook down that none of the three proofs in section 7 confirmed (`unconfirmed_arrest`).
@@ -320,13 +324,41 @@ Every report also carries a **telemetry health** colour, computed over a rolling
 
 ## 11. The Harrier is different
 
-For the AV-8B on the Tarawa the recovery is vertical, so most of the above does not apply:
+For the AV-8B on the Tarawa the recovery is vertical: the aircraft flies up alongside the ship, hovers abeam its landing spot, slides across the deck, then comes straight down. It is graded with the same method as section 9 (episodes, sizes, corrections, the same table, the worst one decides), but over more than the groove.
 
-- there is no hook, no wire, no arrest proof; the outcome is set by the DCS landing event, and a contact followed by departure is labelled a wave-off rather than a touch-and-go;
-- the groove starts when the aircraft enters a box (inside 3/4 nautical mile, below 300 feet, within 10 degrees of lineup) with no roll-out logic;
-- the ideal path is 3.0 degrees toward a point 120 feet above the water abeam spot 7.5, not a deck touchdown point;
-- the approach grade is the average of the three gate scores (each gate is scored `OK`, `(OK)`, `--` or Cut on the same thresholds), with no episodes and no AOA;
-- a landed pass gets a spot-accuracy bonus from the distance between the pilot's ground reference and the calibrated spot: under 1 metre `A` (+1.0), under 3 `B` (+0.75), under 5 `C` (+0.5), otherwise `D` (+0); the sum is capped at 5 and mapped back to the same labels.
+What stays the same: the groove starts at the roll-out, or at 3/4 nautical mile on a straight-in; glideslope and lineup use the same sizes; `C`, `_OK_` and the other labels keep their meaning.
+
+What is different:
+
+- **No hook, no wire, no arrest proof.** The landing itself is the outcome. It comes from the DCS landing event or, when DCS sends none, from the aircraft resting on the deck for two seconds. A contact followed by a departure is labelled a wave-off and only its groove is graded, `OK` at best.
+- **Another ideal path.** Offset to port, it is 3.0 degrees toward a point 120 feet above the water abeam spot 7.5, not a deck touchdown point. Over the stern, it brings the pilot's eye to 50 feet above the deck at the stern edge of the ship; the manual says 3.0 degrees and the optical aid of the DCS ship 3.5, so anything between the two is right. Flying level at 300 feet or more until that slope comes down to the aircraft is not a deviation.
+- **Two ways in.** The pilot may fly offset to port of the ship, then hover abeam and slide across, or come straight in over the stern, as at night without night-vision goggles. The program keeps the one the aircraft stayed closest to between 463 and 50 metres from the spot, and measures lineup and slope from it. Neither costs points. Staying between the two, or changing late, does; an aircraft that stayed 3 degrees or more off both is read from the one whose slope it followed best. Over the stern there is no hover abeam and no cross: the level flight over the deck and the hover over the spot are graded instead. Aiming at 120 feet over the spot, as for the other way in, passes the stern edge about 5 metres too high, a large slope deviation.
+- **Too high is graded.** The final counts at any height, even when the last turn ends above 600 feet. Flown entirely above 500 feet, it reads `--` at best.
+- **No AOA, and no ramp zone.** The groove ends abeam the spot, over the stern at the stern edge of the deck, or when the hover starts.
+- **The hover, the cross and the descent are graded too**, in metres:
+
+| Part | What is watched | Small | Medium | Large |
+|---|---|---|---|---|
+| Hover | height against 120 ft above the water | 3 m | 6 m | 12 m |
+| Hover | ahead of or behind the spot | 5 m | 10 m | 20 m |
+| Hover | too close to or too far from the ship | 5 m | 10 m | 15 m |
+| Cross | height against 50 ft above the deck | 3 m | 6 m | 12 m |
+| Cross | ahead of or behind the spot | 5 m | 10 m | 20 m |
+| Over the stern: level over the deck | the pilot's eye against 50 ft above the deck | 3 m | 6 m | 12 m |
+| Over the stern: level over the deck | left or right of the line through the spot | 5 m | 10 m | 15 m |
+| Over the stern: hover over the spot | the pilot's eye against 50 ft above the deck | 3 m | 6 m | 12 m |
+| Over the stern: hover over the spot | distance from the spot | 5 m | 10 m | 15 m |
+| Descent | drift away from the touchdown point | 2 m | 4 m | 8 m |
+
+- **The touchdown is read once, on three values.** Small reads `OK`, medium `(OK)`, large `--`: sink rate (2, 3, 4 m/s), sideways or forward drift (0.5, 1, 2 m/s) and distance from spot 7.5 (1, 3, 5 m). Touching down at 5 m/s or more is a `C`.
+- **`_OK_` has no groove time**, but the landing must be within 1 metre of the spot, soft and without drift.
+- **A poor hover is still a hover.** Restless, or held far from its place, it is graded as it was flown. A part that was not flown at all is not graded.
+
+Points follow the label, on the same scale as a carrier trap: 5 for `_OK_`, 4 for `OK`, 3 for `(OK)`, 2 for `--`, 1 for an ordered wave-off, 0 for `C`. The spot letter (`A` under 1 metre, `B` under 3, `C` under 5, otherwise `D`) is still printed but no longer adds points.
+
+The Harrier has its own tables in `lso.toml` for these sizes, for the time allowed to correct and for the hard landing. They leave the other aircraft alone, and the other tables leave the Harrier alone.
+
+All these values were chosen by the project. So far they have only been tried on simulated passes and on AI Harriers, never on a human pilot.
 
 ---
 
@@ -335,7 +367,7 @@ For the AV-8B on the Tarawa the recovery is vertical, so most of the above does 
 | Where | What it shows |
 |---|---|
 | JSON report | Everything: every sample, every gate, the full trajectory, every episode with its numbers, the wire crossings, the hook timeline, the arrest proofs, the telemetry statistics, the version of the program and server that produced it. |
-| Approach chart (`.png`) | Side view and top view of the groove, coloured by AOA (red fast, green on speed, yellow slow), the grade, the outcome line, the three gate readings including the 3/4 one even when the grading ignored it. |
+| Approach chart (`.png`) | Side view and top view of the groove, coloured by AOA (red fast, green on speed, yellow slow), the grade and the sentence that explains it, the outcome line, the three gate readings including the 3/4 one even when the grading ignored it. |
 | Pattern chart (`-pattern.png`) | The whole circuit from above, with earlier circuits faded. |
 | Discord | Grade, outcome, "Why This Grade", the DCS notation and its translation or the program's own measured notes, wind, groove time. |
 | Database `lso.db` | One row per pass for the dashboard: grade, points, wire (DCS if present, else the estimate), the DCS text, arrest evidence, hook state, telemetry health, and the reason codes. |
@@ -376,6 +408,7 @@ The grades and the severity arithmetic in this section are the ones the program 
 | Grade from episodes, perfect pass, touch-and-go cap | `src/grading.rs:1307-1330`, `src/grading.rs:1217-1235`, `src/grading.rs:603-657` |
 | Points per label | `src/grading.rs:328-338` |
 | Points withheld, causes, availability | `src/track.rs:3128-3189`, `src/tasks/record_recovery.rs:1440-1492` |
-| Harrier gate average and spot bonus | `src/grading.rs:345-411`, `src/grading.rs:575-598` |
+| Harrier grade by episodes (commit `95896bd`) | `src/vstol_grading.rs`, `replay_vstol_groove` in `src/track.rs` |
+| Hover, cross, descent and contact of the Harrier (commit `95896bd`) | `src/vstol_phases.rs` |
 | Telemetry health colours | `src/track.rs:2065-2088` |
 | Ten-second post-touchdown cutoff | `src/tasks/record_recovery.rs:2194` |

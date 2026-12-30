@@ -12,8 +12,8 @@ grade. Every executable rule below is labelled `OFFICIAL` or `PROJECT-DERIVED`.
 - NAVAIR 00-80T-111, 15 December 2004, chapter 23 and cards A-5/A-9 for V/STOL phases and the
   human assessment of hover, cross, VL, power, attitude, spot and relative heading.
 
-These publications do not prescribe this module's three-gate formulas, geometric thresholds or
-V/STOL A/B/C/D bonus. Those rules are `PROJECT-DERIVED`.
+These publications do not prescribe this module's gate formulas, geometric thresholds, episode
+sizes, V/STOL tolerances or V/STOL spot letters. Those rules are `PROJECT-DERIVED`.
 
 ## Structural result
 
@@ -70,7 +70,7 @@ historical module/MOOSE-inspired model pending validation:
 | `(OK)` | no significant deviation; `abs(GS) >= 0.5 deg` or `abs(LU) >= 1.0 deg` | 3.0 |
 | `--` | `abs(GS) >= 1.0 deg` or `abs(LU) >= 2.0 deg` | 2.0 |
 | `C` | GS strictly below `-2.5 deg` at the quarter-NM gate or on any continuous sample inside 463 m; or, on three consecutive samples inside 463 m, sink rate `>= 8.0 m/s` or bank `>= 30 deg` | 0.0 |
-| `B` | confirmed bolter, counted gates valid and none of the `C` conditions; a dangerous approach followed by a bolter is `C`, with the outcome still `Bolter` | 2.5 |
+| `B` | confirmed bolter, final covered (`final_coverage`) and none of the `C` conditions; a dangerous approach followed by a bolter is `C`, with the outcome still `Bolter` | 2.5 |
 | `WO` | DCS LSO ordered a waveoff and the aircraft never touched the deck (`OFFICIAL` symbol, `PROJECT-DERIVED` points) | 1.0 |
 | `OWO` | own waveoff named by the DCS LSO (`GRADE:OWO`), no deck contact | none |
 | `WO?` | neutral waveoff/go-around, initiator unknown (no DCS mark) | none |
@@ -78,10 +78,15 @@ historical module/MOOSE-inspired model pending validation:
 | `NC` | not counted: insufficient/invalid telemetry or unconfirmed trap | none |
 
 A hook-up deck contact (`T&G (CQ)`) keeps the measured approach grade and never receives wire or
-trap upgrades. The waveoff grades (`WO`, `OWO`, `WO?`, `WO(P)`) do not require valid gates,
+trap upgrades. The waveoff grades (`WO`, `OWO`, `WO?`, `WO(P)`) do not require coverage,
 but the 1.0 point of a `WO` does: with incomplete coverage the symbol stays and no point is given; `OK`,
-`(OK)`, `--`, `C` and `B` require the counted gates: 1/2 NM and 1/4 NM, plus 3/4 NM when it was
-captured after the groove entry or on a Case III straight-in.
+`(OK)`, `--`, `C` and `B` require the final to be covered (`catobar_final_coverage`,
+`src/track.rs`): the continuous trajectory, from groove entry, comes inside 463 m with strictly
+increasing times and no interval over 300 ms between two samples, wherever it starts; otherwise
+the cause is `insufficient_coverage`. The point gates decide only for a report without a continuous
+trajectory: 1/2 NM and 1/4 NM, plus 3/4 NM when it was captured after the groove entry or on a
+Case III straight-in (`insufficient_gates`). V/STOL has its own coverage rule
+(see "V/STOL experimental score").
 
 `OFFICIAL`: `_OK_` is a documented grade symbol in NAVAIR 00-80T-104 section 11.4.1, and the 15 to
 18 second groove is NAVAIR 00-80T-105 section 6.2.4.3. `PROJECT-DERIVED`: the automatic rule that
@@ -260,17 +265,61 @@ contains only calibrated spot 7.5, so `actual_nearest_spot` is independently sel
 touchdown position exists. Spots 7 and 8 are explicit future catalog candidates; they are neither
 active nor scored until live calibration is available.
 
-The approach score is the arithmetic mean of the three CATOBAR-style gate point values. Three valid
-gates are mandatory. The touchdown distance on the deck plane maps to:
+Since `project-derived-v8` the V/STOL grade is a grading by episodes (`vstol_assessment`,
+`src/vstol_grading.rs`): the CATOBAR episode engine and convention table, applied to each part of
+the recovery, without AOA. Every size below is `PROJECT-DERIVED`; no human flight has calibrated
+them yet. They are the built-in values: the `[grading.vstol]` tables of `lso.toml` can change them.
 
-| Distance from 7.5 | Spot grade | Bonus |
-|---:|---|---:|
-| `< 1 m` | A | 1.00 |
-| `>= 1 m` and `< 3 m` | B | 0.75 |
-| `>= 3 m` and `< 5 m` | C | 0.50 |
-| `>= 5 m` | D | 0.00 |
+| Part | Graded | Small / moderate / gross |
+|---|---|---|
+| Groove | glideslope and lineup, from the roll-out (Case I) or the straight-in entry (Case III) to abeam spot 7.5, over the stern to the ramp, or to the start of the hover, cross or descent | CATOBAR sizes, no `RAMP` zone |
+| Hover abeam | height against 120 ft above the water | 3 / 6 / 12 m |
+| Hover abeam | position fore and aft of abeam the spot | 5 / 10 / 20 m |
+| Hover abeam | distance from the port approach axis | 5 / 10 / 15 m |
+| Cross | height against 50 ft above the deck | 3 / 6 / 12 m |
+| Cross | position fore and aft of the spot | 5 / 10 / 20 m |
+| Over the stern, level over the deck | height of the pilot's eye against 50 ft above the deck | 3 / 6 / 12 m |
+| Over the stern, level over the deck | distance from the tramline | 5 / 10 / 15 m |
+| Over the stern, hover over the spot | height of the pilot's eye against 50 ft above the deck | 3 / 6 / 12 m |
+| Over the stern, hover over the spot | distance from spot 7.5 | 5 / 10 / 15 m |
+| Vertical descent | horizontal distance from the touchdown point | 2 / 4 / 8 m |
+| Touchdown | sink rate at the contact | 2 / 3 / 4 m/s |
+| Touchdown | drift at the contact, after a vertical descent only | 0.5 / 1 / 2 m/s |
+| Touchdown | distance from spot 7.5 | 1 / 3 / 5 m |
 
-The bonus is capped at 5.0, then mapped to `OK >= 4`, `(OK) >= 3`, `-- >= 2`, otherwise `C`.
+Offset to port, the glideslope reference is the 3 degree slope to 120 ft abeam the spot. Over the
+stern it comes down to the pilot's eye 50 ft above the deck at the ramp (`OFFICIAL` height, NAVAIR
+00-80T-111 section 6.5.2.1), with no deviation read between 3 degrees (the manual) and 3.5 degrees
+(the optical landing system of the DCS Tarawa); the level flight over the deck and the hover over the
+spot are then graded in place of the hover abeam and the cross (`project-derived-v10`). Level flight
+between 300 ft and the slope is on reference on both. The lineup reference is the approach axis the
+aircraft flew, offset to port or over the stern on the tramline (both `OFFICIAL`, NAVAIR
+00-80T-111 sections 6.3 and 6.5.2): the one with the smallest worst lineup angle between 463 and 50 m
+astern of the spot, the port one on a tie; an aircraft 3 degrees or more off both is read from the one
+whose slope it followed best (`PROJECT-DERIVED`,
+`vstol_assessment.approach_axis`). Each touchdown value is a single reading: small reads `OK`,
+moderate `(OK)`, gross `--`. The worst episode or reading decides, and the points follow the grade: `_OK_`
+5.0, `OK` 4.0, `(OK)` 3.0, `--` 2.0, `WO` 1.0, `C` 0.0 (`OFFICIAL` scale, NAVAIR 00-80T-111
+section 16.7).
+
+- `C`: a CATOBAR Cut in the last 463 m of the groove, or a contact at 5 m/s of sink rate or more.
+- `_OK_`: landed, no episode, the groove inside the `_OK_` band, every touchdown reading under its
+  small size. No groove-time condition.
+- A contact followed by a departure is graded on its groove only, capped at `OK`. A waveoff takes
+  `WO`, `OWO` or `WO?` from the DCS mark, as in CATOBAR.
+- The groove is graded at any height; a final flown above 500 ft all the way reads `--` at best
+  (`PROJECT-DERIVED`).
+- An unsteady hover, or one held away from its station, is graded as such. A phase that was not flown
+  is not graded. Points are withheld with the cause
+  `insufficient_coverage` when the groove is not covered down to 463 m or has an interval over
+  300 ms, when a capture gap hides or cuts a phase, or when the contact or the spot distance was not
+  measured; `vstol_assessment.cause` names the reason.
+
+The three gates are measured and shown, and decide nothing. The spot letter is shown (A under 1 m,
+B under 3 m, C under 5 m, otherwise D) and adds no bonus. The grade used up to
+`project-derived-v7`, the mean of the three gates plus a spot bonus, stays in `vstol_gate_grade` for
+comparison only. The full specification is in [VSTOL.md](../VSTOL.md).
+
 The 15 m zone around 7.5 records entry/presence/exit for information only. It never creates a
 penalty or `foul deck` result.
 

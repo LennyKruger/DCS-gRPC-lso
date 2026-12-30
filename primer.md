@@ -151,9 +151,9 @@ Si DCS signale qu'une lecture d'avion ou de porte-avions était invalide, le JSO
 capture, le côté concerné, le motif exact et l'instant séparé où l'erreur a été reçue. Une erreur
 prouvée avant le groove ou après le toucher reste un diagnostic. Dans le groove, une erreur isolée
 ne retire plus automatiquement la note lorsque les deux vraies captures qui l'encadrent prouvent
-qu'au plus 300 ms se sont écoulées et qu'aucune porte de mesure ne tombe dans ce trou. Le programme
-ne recrée aucune position manquante : il constate seulement que la couverture réelle reste assez
-serrée. Plusieurs erreurs de suite, un intervalle plus long ou une porte touchée restent bloquants.
+qu'au plus 300 ms se sont écoulées, même si ce trou tombe sur une porte de mesure. Le programme ne recrée aucune position manquante : il constate seulement que
+la couverture réelle reste assez serrée. Plusieurs erreurs de suite ou un intervalle plus long
+restent bloquants.
 Si l'heure de capture manque, la séquence, le tick DCS et les captures voisines peuvent seulement
 servir de bornes prudentes ; l'heure de réception n'est jamais utilisée à sa place. Sans bornes
 fiables, la note reste indisponible et le rapport l'indique explicitement.
@@ -311,8 +311,10 @@ distances précises et traditionnellement utilisées en doctrine LSO :
 > overshoot qui traverse vite l'axe ont quand même un groove. Leur mauvais lineup, leur route
 > imparfaite et leurs corrections sont conservés dès le roll-out au lieu d'être cachés par une
 > entrée tardive. Le repère ¾ NM reste une photo de trajectoire, mais ne définit plus le départ du
-> groove. Cette logique ne concerne que le Case I CATOBAR ; un straight-in Case II/III n'est pas
-> activé implicitement et l'AV-8B/Tarawa garde sa boîte historique.
+> groove. Tout cela décrit le circuit Case I. Une arrivée toute droite (Case III, de nuit ou par
+> mauvais temps) n'a pas de dernier virage : si l'avion est déjà aligné, ailes à plat, depuis plus
+> de 2 NM, le groove commence quand il passe ¾ NM. Le Harrier (AV-8B sur le Tarawa) est noté à
+> partir des deux mêmes départs.
 
 | Repère | Distance | Équivalent |
 |---|---:|---|
@@ -344,13 +346,17 @@ prouver la couverture de la porte. Le rapport et les affichages disent alors exp
 mesurés dans la trajectoire restent ceux qui déterminent la note. Une vraie capture tardive ou un
 trou plus long reste incomplet et n'accorde aucun point.
 
-**Pourquoi ces trois photos précises comptent encore, alors que la trajectoire est déjà
-enregistrée en continu ?** Parce qu'elles apportent une vérification de fiabilité renforcée. En
-CATOBAR, si la photo ¾ NM a été prise avant la vraie entrée en groove — donc encore dans le virage
-final — elle reste visible mais ne décide ni de l'éligibilité ni de la note ; les photos ½ et ¼ NM
-doivent alors être valides et ordonnées. Si ¾ NM tombe après l'entrée en groove, les trois restent
-obligatoires. L'AV-8B/Tarawa exige toujours les trois. Une fois cette condition remplie, le
-programme combine les photos utiles avec toute la trajectoire continue — voir l'étape 7.
+**Ces trois photos décident-elles si l'appontage est notable ?** Plus pour un porte-avions
+classique (CATOBAR) : c'est le film continu qui tranche. L'appontage est notable si ce film,
+depuis l'entrée dans le groove, arrive jusqu'à 463 m du point de toucher (¼ NM) sans aucun trou de
+plus de 300 ms entre deux images. Peu importe où le groove commence : un roll-out tardif, sous
+½ NM, reste noté. Une photo refusée parce qu'elle a été prise dans le dernier virage ne coûte donc
+plus rien : elle reste affichée dans le rapport, avec la raison du refus, mais ne retire pas la
+note. Si le film s'arrête avant 463 m ou contient un trou, la passe n'est pas notée (`NC`) et le
+rapport dit où le film s'arrête ou où se trouve le trou. Les photos ne décident que pour un ancien
+rapport rejoué qui n'a pas de film continu. L'AV-8B/Tarawa suit le même principe : ses trois
+photos sont affichées mais ne décident plus rien, c'est son film qui est noté (voir « Et pour le
+Harrier ? » plus bas).
 
 ---
 
@@ -405,6 +411,29 @@ l'étape 3, le programme détermine l'issue :
   près de zéro, absence de rebond). Elle n'existe qu'en direct (le rejeu ACMI n'a pas de vitesse)
   et reste volontairement diagnostique : c'est `arrest_confirmation.deck_kinematics`, la mesure par
   déplacement décrite au point 3, qui confirme.
+
+  Pour l'AV-8B sur le Tarawa, il n'y a ni crosse ni brin : le posé lui-même est le verdict. DCS
+  ne signale pas toujours ce posé (lors d'un essai avec des Harrier pilotés par l'IA, six posés
+  sur huit n'ont envoyé aucun signal). Quand le signal manque, le programme constate le posé
+  lui-même : l'avion reste deux secondes au niveau du pont, immobile verticalement, au-dessus du
+  pont. La passe est alors notée et reçoit ses points exactement comme si DCS avait signalé le
+  posé. Les Harrier de l'IA ont aussi un défaut : en touchant le pont, ils passent au travers,
+  tombent une cinquantaine de mètres et sont remis sur le pont quelques secondes plus tard. Le
+  programme date alors le posé à l'instant où l'avion a atteint le pont, pas à celui où il y est
+  remis.
+
+  Un Harrier peut aussi rester en stationnaire en glissant lentement avec le vent, parfois loin
+  du point de posé prévu, puis revenir vite vers le pont. Tant qu'il reste bas et près du navire,
+  et qu'il est lent ou qu'il se rapproche du point de posé, le programme ne le compte pas comme une
+  remise de gaz : il attend le posé.
+
+  Pour un Harrier, Discord et l'image de la passe montrent aussi, une ligne chacune, ce que le
+  programme a mesuré à chaque étape de la fin du vol : le stationnaire à côté du navire (durée et
+  altitude, comparée aux 120 ft du manuel), la translation au-dessus du pont (hauteur, comparée
+  aux 50 ft du manuel), la descente verticale (durée, vitesse de descente, dérive) et l'instant du
+  posé. Une étape non reconnue est signalée avec sa raison. L'image ajoute un dessin vu de
+  dessus, de l'arrivée en vol lent près du navire jusqu'au posé, une couleur par étape. Ces
+  étapes sont notées (voir « Et pour le Harrier ? » plus bas).
 - **Bolter** : le train a touché le pont mais l'avion a continué et a redécollé sans s'arrêter
   (aucun brin accroché).
 - **Touch-and-go** : comme un bolter en apparence, mais la crosse était en position "up" par
@@ -472,10 +501,10 @@ l'étape 3, le programme détermine l'issue :
 
 ## Étape 7 — La notation : de la trajectoire complète à une lettre *(entièrement DCS-gRPC-lso)*
 
-C'est ici que la trajectoire continue de l'étape 4 et les trois photos de l'étape 5 deviennent une
-note lisible. Les trois photos ont déjà tranché une question préalable — l'appontage est-il
-notable du tout (étape 5) ? — mais une fois cette question réglée, le calcul ne se limite pas à
-"regarder le pire écart parmi les trois photos".
+C'est ici que la trajectoire continue de l'étape 4 devient une note lisible. Le film continu a
+déjà tranché une question préalable — l'appontage est-il notable du tout (étape 5) ? — et c'est
+encore lui qui donne la note : le calcul ne se limite pas à "regarder le pire écart parmi les
+trois photos".
 
 1. **Le programme découpe le groove en quatre zones.** `START` va de l'entrée dans le groove à
    ½ NM, `MIDDLE` de ½ à ¼ NM, `IN CLOSE` de ¼ NM à 150 m et `RAMP` couvre les 150 derniers mètres.
@@ -544,10 +573,10 @@ notable du tout (étape 5) ? — mais une fois cette question réglée, le calcu
 | Aucun épisode, ou pire épisode noté `OK` par la grille | `OK` | 4.0 |
 | Pire épisode noté `(OK)` par la grille | `(OK)` | 3.0 |
 | Pire épisode noté `--` par la grille | `--` | 2.0 |
-| Très bas et dangereux à la toute dernière photo (¼ NM), ou taux de descente/gîte franchement dangereux et soutenu à ce même endroit | `C` (Cut) | 0.0 |
+| Très bas et dangereux à un instant quelconque dans les 463 derniers mètres (¼ NM), ou taux de descente/gîte franchement dangereux et soutenu dans ces mêmes 463 m | `C` (Cut) | 0.0 |
 | Bolter confirmé (voir étape 6), après une approche qui n'était pas dangereuse | `B` | 2.5 |
 | Bolter après une approche dangereuse (mêmes critères que la ligne `C`) | `C` (Cut) | 0.0 |
-| Remise de gaz ordonnée par le LSO de DCS (son message commence par `GRADE:WO`) | `WO` | 1.0, si les photos exigées ont été prises |
+| Remise de gaz ordonnée par le LSO de DCS (son message commence par `GRADE:WO`) | `WO` | 1.0, si le film continu est arrivé jusqu'à ¼ NM |
 | Remise de gaz décidée par le pilote, d'après le message de DCS (`GRADE:OWO`) | `OWO` | pas de points |
 | Remise de gaz sans message de DCS pour dire qui l'a décidée | `WO?` | pas de points |
 | Finale abandonnée avant d'être alignée sur l'axe (l'avion n'est jamais entré dans le groove) | `WO(P)` | pas de points |
@@ -607,7 +636,7 @@ télécharge le fichier et pose-le à côté de `lso.exe`. Pour vérifier ce qu'
 passes, utilise `lso.exe --config lso.toml grade-ab <dossier des rapports>`.
 
 > Important à savoir : cette grille de seuils reste une règle **du projet**
-> (`PROJECT-DERIVED`, version `project-derived-v7`), pas une reconstruction certifiée de la
+> (`PROJECT-DERIVED`, version `project-derived-v13`), pas une reconstruction certifiée de la
 > doctrine officielle de l'US Navy — le rapport et la documentation technique le rappellent
 > systématiquement. L'AoA est mesurée comme une distance signée à la bande OnSpeed propre à
 > l'avion. Les zones, délais, bandes d'écart, stabilisation minimale, seuils de tendance et
@@ -624,6 +653,59 @@ passes, utilise `lso.exe --config lso.toml grade-ab <dossier des rapports>`.
 > plusieurs autres seuils de ce document. Une ancienne version locale de cette règle liait aussi
 > `_OK_` à un brin précis (le brin 3) — ce lien a été délibérément écarté : rien dans les manuels ne
 > justifie qu'un brin précis mérite une meilleure note qu'un autre.
+
+### Et pour le Harrier (AV-8B sur le Tarawa) ?
+
+Le Harrier est noté de la même façon, par épisodes, depuis le 21 décembre 2026. La différence est
+que sa finale ne s'arrête pas au pont : il se met en stationnaire à côté du navire, glisse
+au-dessus du pont, puis descend à la verticale. Le programme découpe donc la fin du vol en
+morceaux et cherche les épisodes dans chacun :
+
+- **la ligne droite vers le navire** : pente et alignement, comme pour un avion à crosse, mais sans
+  l'AoA. L'alignement se juge sur le chemin que le pilote a choisi (voir juste après) ;
+- **le stationnaire à côté du navire** : bonne hauteur (120 ft du manuel), bien en face du point
+  de posé, à la bonne distance du navire ;
+- **la translation au-dessus du pont** : bonne hauteur (50 ft au-dessus du pont), sans dériver
+  vers l'avant ou l'arrière ;
+- **la descente verticale** : bien centrée au-dessus du point de posé ;
+- **le posé** : pas trop dur, sans glisser, près du point de posé prévu (le spot 7.5).
+
+Un Harrier peut arriver par deux chemins, tous deux prévus par le manuel : décalé à gauche du
+navire, pour s'arrêter à côté du point de posé puis glisser au-dessus du pont, ou tout droit par
+l'arrière, comme de nuit sans jumelles de vision nocturne. Le programme regarde lequel des deux
+l'avion a suivi entre ¼ NM et 50 m du point de posé, le retient et juge l'alignement et la pente par
+rapport à lui. Aucun des deux ne coûte de points. Rester entre les deux, ou changer de chemin très
+tard, compte en revanche comme un écart d'alignement. Quand l'avion est resté loin des deux, c'est la
+pente qu'il a suivie qui dit lequel il volait. Quand l'arrivée par l'arrière est retenue,
+Discord et l'image le disent.
+
+Par l'arrière, la pente mène les yeux du pilote à 50 ft au-dessus du pont quand il franchit l'arrière
+du navire. Le manuel donne 3°, l'aide optique du Tarawa dans DCS 3,5° : suivre l'un ou l'autre est
+juste. Le stationnaire à côté du navire et la translation sont alors remplacés par deux autres
+morceaux :
+
+- **le palier au-dessus du pont** : garder les yeux à 50 ft au-dessus du pont, dans l'axe du point
+  de posé ;
+- **le stationnaire au-dessus du point de posé** : s'arrêter au-dessus de lui, à la même hauteur,
+  avant de descendre.
+
+Viser 120 ft au-dessus du point de posé, comme pour l'autre chemin, fait passer trop haut à l'arrière
+du navire : l'écart de pente compte alors comme gros.
+
+Le pire épisode décide, et les points suivent la note, comme dans le manuel officiel du Harrier
+(`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2, `WO` 1, `C` 0). Un posé très dur est un `C`. La lettre de
+spot (A, B, C ou D) reste affichée, mais ne rapporte plus de point en plus : la distance au spot
+est déjà jugée au posé. Une finale volée entièrement au-dessus de 500 ft donne `--` au mieux. Un
+stationnaire agité, ou tenu loin de sa place, est jugé comme tel : ne pas tenir en place ne fait pas
+échapper à la note. Si une étape n'a pas pu être observée correctement, la passe n'est pas
+comptée. Les réglages chiffrés de cette notation ont été posés par le projet et n'ont été essayés
+que sur des Harrier pilotés par l'IA et sur des passes simulées : ils restent à confronter à de
+vrais vols de pilotes.
+
+Le Harrier a ses propres réglages dans `lso.toml`, et sa propre partie dans la page de réglages : à
+partir de quand un écart est petit, moyen ou gros à chaque étape, le temps laissé pour corriger, et la
+dureté du posé qui donne un `C`. Ils ne changent rien à la note des autres avions, et les leurs ne
+changent rien à la sienne. Le banc d'essai de la page ne couvre pas encore le Harrier.
 
 ### Le vent et l'incidence (AoA)
 
@@ -646,8 +728,7 @@ une piste explorée pour la lire directement depuis le modèle 3D de l'avion (le
 propres au F/A-18C, au F-14 et au T-45. Si la référence de vent n'a pas pu être établie, ou si
 l'écart d'incidence dure moins d'une seconde, l'épisode reste visible dans le JSON mais ne change
 pas la note. Un écart de plus de 2° hors de la plage idéale, tenu au moins une seconde, compte
-comme « gros ». L'AoA seule ne peut jamais provoquer un Cut. L'AV-8B/Tarawa conserve strictement
-sa notation sans AoA.
+comme « gros ». L'AoA seule ne peut jamais provoquer un Cut. L'AV-8B/Tarawa est noté sans AoA.
 
 Le rapport garde aussi, pour chaque instant de la trajectoire continue (étape 4), le taux de
 descente et l'angle de gîte (bank) de l'avion — deux éléments qu'un vrai LSO commente à l'oral (un
@@ -702,12 +783,17 @@ deux rapports en double si jamais deux processus tournaient en même temps) :
 2. **Un fichier ACMI** — un rejeu du passage, ouvrable dans Tacview, pour revoir l'approche en
    3D.
 3. **Une image PNG** — un petit graphique visuel de l'écart glideslope/lineup pendant
-   l'approche, et un schéma du circuit d'approche (le "pattern"). Si un même suivi contient
-   plusieurs circuits avant la finale, la branche réellement évaluée garde ses couleurs ; les
-   circuits antérieurs sont tracés séparément en gris fin pour rester visibles sans masquer la
+   l'approche, et un schéma du circuit d'approche (le "pattern"). Les deux images reprennent le
+   style de l'Ouija Board du site : en haut, votre nom, l'avion, l'issue de la passe et la note
+   dans un cadre à la couleur du greenie board, puis une carte par porte et, sur l'image de
+   l'approche, la phrase qui explique la note ; en bas, la légende des
+   couleurs d'AoA. Le tracé de votre approche est coloré selon l'AoA. Si un même suivi
+   contient plusieurs circuits avant la finale, la branche réellement évaluée garde ses couleurs ;
+   les circuits antérieurs sont tracés séparément en gris fin pour rester visibles sans masquer la
    finale ni créer de faux raccord entre deux tours.
 4. **Une ligne dans une base de données locale** — pour garder un historique de tous vos
-   passages et calculer des moyennes dans le temps (le "greenie board").
+   passages et calculer des moyennes dans le temps (le "greenie board"), avec la phrase qui explique
+   chaque note.
 5. **Un message Discord** (si configuré) — avec la note, le graphique et le fichier de rejeu en
    pièce jointe.
 
@@ -716,10 +802,13 @@ météo de la mission (nuages, pluie, brouillard) et l'heure, puis en déduit le
 de DCS annonce normalement au check-in : Case III de nuit, par brouillard épais (visibilité sous
 5 NM) ou sous une couche très dense et basse ou pluvieuse ; Case I par temps clair ou plafond
 haut ; Case II entre les deux. Le message Discord et l'image l'affichent (par exemple « Case III
-(night) ») ; quand une donnée manque, rien n'est affiché plutôt qu'un cas deviné. Le rapport
+(night) ») ; pour un Harrier, quand seule la nuit impose le Case III, ils ajoutent le cas permis avec
+des jumelles de vision nocturne (« Case III (night), or Case I with NVG »). Quand une donnée manque, rien n'est affiché plutôt qu'un cas deviné. Le rapport
 indique aussi ce que le pilote a réellement volé — circuit avec break et virage final, ou longue
 finale droite — et signale quand les deux ne concordent pas, sans jamais retirer de points pour
-cela. Plusieurs réglages (ce que DCS appelle « nuit », la densité d'un nuage prédéfini) sont encore
+cela. Pour un Harrier sur le Tarawa, la nuit seule ne déclenche pas ce signal : avec des jumelles de
+vision nocturne, le manuel permet le circuit normal, et le programme ne peut pas savoir si le pilote
+en porte. Plusieurs réglages (ce que DCS appelle « nuit », la densité d'un nuage prédéfini) sont encore
 des hypothèses à vérifier en mission contre l'annonce réelle du Marshal.
 
 **La finale droite (straight-in) est notée.** Un pilote qui arrive ailes à plat, dans l'axe, depuis
@@ -780,13 +869,14 @@ Vous approchez du porte-avions
 [4] Conversion en "écart par rapport à l'axe du pont", en continu, à chaque instant du groove
         │
         ▼
-[5] Trois photos figées dans ce flux continu (¾ NM, ½ NM, ¼ NM) : décident si c'est notable du tout
+[5] Trois photos figées dans ce flux continu (¾ NM, ½ NM, ¼ NM) ; le flux continu, sans trou
+    jusqu'à ¼ NM, décide si c'est notable du tout (pour l'AV-8B, le film jusqu'au posé)
         │
         ▼
 [6] Verdict : posé / bolter / touch-and-go / remise de gaz + quel brin
         │
         ▼
-[7] Note calculée sur trois photos + trajectoire continue (amplitude + tendance + proximité du
+[7] Note calculée sur la trajectoire continue (amplitude + tendance + proximité du
     pont + sécurité sink-rate/gîte près du pont + _OK_ si passe parfaite et 15-18 s de groove)
         │
         ▼

@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 
-use crate::track::Datum;
+use crate::track::{Datum, GrooveEntryEvidence, CASE_III_GROOVE_TRIGGER, CASE_I_GROOVE_TRIGGER};
 
 /// Wings level: the Case I roll-out bank limit (`GROOVE_ROLLOUT_MAX_BANK_DEG`).
 pub const STRAIGHT_IN_MAX_ABS_BANK_DEG: f64 = 10.0;
@@ -80,7 +80,8 @@ pub struct FlownApproachEvidence {
     pub kind: FlownApproach,
     pub case_i_groove_entry_confirmed: bool,
     /// The longest wings-level, inbound, on-centerline segment of the recording, qualifying or
-    /// not; absent when no sample met those conditions.
+    /// not; absent when no sample met those conditions. V/STOL: the one that holds the entry of
+    /// the graded groove, when there is one ([`classify_vstol_flown_approach`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub longest_straight_segment: Option<StraightSegment>,
     pub criteria: FlownApproachCriteria,
@@ -105,15 +106,46 @@ pub fn classify_flown_approach(
     } else {
         FlownApproach::Unknown
     };
-    let longest_straight_segment = segments.into_iter().max_by(|a, b| {
-        (a.start_distance_m - a.end_distance_m).total_cmp(&(b.start_distance_m - b.end_distance_m))
-    });
     FlownApproachEvidence {
         kind,
         case_i_groove_entry_confirmed,
-        longest_straight_segment,
+        longest_straight_segment: longest(segments),
         criteria: FlownApproachCriteria::default(),
     }
+}
+
+/// Same question for a V/STOL pass, answered by the groove that is graded: its entry comes either
+/// from the Case I roll-out detector or from the Case III one, whose straight-in rule is the one
+/// above. The whole recording cannot answer: an aircraft may fly straight over the ship before its
+/// pattern (AI AV-8Bs do, at 800 ft), and that first run is a straight-in by the same rule.
+pub fn classify_vstol_flown_approach(
+    datums: &[Datum],
+    groove_entry: Option<&GrooveEntryEvidence>,
+) -> FlownApproachEvidence {
+    let kind = match groove_entry.map(|entry| entry.trigger) {
+        Some(CASE_III_GROOVE_TRIGGER) => FlownApproach::StraightIn,
+        Some(CASE_I_GROOVE_TRIGGER) => FlownApproach::OverheadPattern,
+        _ => FlownApproach::Unknown,
+    };
+    let segments = straight_segments(datums);
+    let straight_segment = match groove_entry {
+        Some(entry) => segments.into_iter().find(|segment| {
+            (segment.start_time_dcs..=segment.end_time_dcs).contains(&entry.timestamp_dcs)
+        }),
+        None => longest(segments),
+    };
+    FlownApproachEvidence {
+        kind,
+        case_i_groove_entry_confirmed: kind == FlownApproach::OverheadPattern,
+        longest_straight_segment: straight_segment,
+        criteria: FlownApproachCriteria::default(),
+    }
+}
+
+fn longest(segments: Vec<StraightSegment>) -> Option<StraightSegment> {
+    segments.into_iter().max_by(|a, b| {
+        (a.start_distance_m - a.end_distance_m).total_cmp(&(b.start_distance_m - b.end_distance_m))
+    })
 }
 
 fn is_straight(datum: &Datum) -> bool {
@@ -316,8 +348,96 @@ mod tests {
 
     #[test]
     fn empty_recording_is_unknown() {
-        let evidence = classify_flown_approach(&[], false);
+        for evidence in [
+            classify_flown_approach(&[], false),
+            classify_vstol_flown_approach(&[], None),
+        ] {
+            assert_eq!(evidence.kind, FlownApproach::Unknown);
+            assert_eq!(evidence.longest_straight_segment, None);
+        }
+    }
+
+    /// The entry of the V/STOL groove `crate::vstol_grading` grades on these samples.
+    fn graded_entry(datums: &[Datum]) -> Option<GrooveEntryEvidence> {
+        let reference = crate::vstol_grading::VstolReference::for_pass(
+            crate::data::CarrierInfo::by_type("LHA_Tarawa").unwrap(),
+            crate::data::AirplaneInfo::by_type("AV8BNA").unwrap(),
+        )
+        .unwrap();
+        crate::track::replay_vstol_groove(
+            datums.iter().map(|datum| crate::track::ReplaySample {
+                time: datum.time,
+                x: datum.x,
+                y: datum.y,
+                alt: datum.alt,
+                valid: datum.telemetry_valid,
+                skew_ms: 0.0,
+                roll_deg: datum.roll_deg,
+            }),
+            &reference,
+            None,
+        )
+        .entry
+    }
+
+    #[test]
+    fn a_v_stol_run_over_the_ship_before_the_pattern_is_not_the_approach() {
+        // As the AI did: straight over the ship at 800 ft, then a port turn to final below 600 ft,
+        // rolled out at 1,900 m.
+        let mut datums = final_approach(5000.0, -300.0, |_| 0.0, |_| 0.0);
+        for datum in &mut datums {
+            datum.alt = 800.0 * 0.3048;
+        }
+        let mut pattern = final_approach(
+            3000.0,
+            -20.0,
+            |x| if x > 1900.0 { -25.0 } else { 0.0 },
+            |x| -(x - 1900.0).max(0.0),
+        );
+        for datum in &mut pattern {
+            datum.time += 300.0;
+            datum.alt = 300.0 * 0.3048;
+        }
+        datums.extend(pattern);
+
+        // The rule of the whole recording answers for the first run.
+        assert_eq!(
+            classify_flown_approach(&datums, true).kind,
+            FlownApproach::StraightIn
+        );
+        let entry = graded_entry(&datums).expect("the final has a groove entry");
+        let evidence = classify_vstol_flown_approach(&datums, Some(&entry));
+        assert_eq!(evidence.kind, FlownApproach::OverheadPattern);
+        assert!(evidence.case_i_groove_entry_confirmed);
+        // The segment shown is the final itself.
+        let segment = evidence.longest_straight_segment.unwrap();
+        assert!(segment.start_time_dcs > 400.0, "{segment:?}");
+        assert!((1850.0..=1900.0).contains(&segment.start_distance_m));
+    }
+
+    #[test]
+    fn a_v_stol_straight_in_shows_the_segment_that_holds_its_entry() {
+        let datums = final_approach(5000.0, -20.0, |_| 1.0, |_| 0.0);
+        let entry = graded_entry(&datums).expect("a straight-in has a groove entry");
+        let evidence = classify_vstol_flown_approach(&datums, Some(&entry));
+        assert_eq!(evidence.kind, FlownApproach::StraightIn);
+        assert!(!evidence.case_i_groove_entry_confirmed);
+        let segment = evidence.longest_straight_segment.unwrap();
+        assert_eq!(segment.start_distance_m, 5000.0);
+        assert!(segment.end_distance_m < 10.0, "{segment:?}");
+    }
+
+    #[test]
+    fn a_v_stol_pass_without_a_groove_is_unknown_and_keeps_its_longest_segment() {
+        // Wings level only from 1.6 NM, with no turn before: neither detector enters.
+        let datums = final_approach(3000.0, -20.0, |_| 0.0, |_| 0.0);
+        let entry = graded_entry(&datums);
+        assert!(entry.is_none());
+        let evidence = classify_vstol_flown_approach(&datums, entry.as_ref());
         assert_eq!(evidence.kind, FlownApproach::Unknown);
-        assert_eq!(evidence.longest_straight_segment, None);
+        assert_eq!(
+            evidence.longest_straight_segment.unwrap().start_distance_m,
+            3000.0
+        );
     }
 }

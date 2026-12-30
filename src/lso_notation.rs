@@ -515,6 +515,11 @@ pub fn from_episodes(episodes: &[GradingEpisode]) -> Notation {
                 ApproachZone::Middle => "IM",
                 ApproachZone::InClose => "IC",
                 ApproachZone::Ramp => "AR",
+                // The V/STOL phases after the groove are not written in groove notation.
+                ApproachZone::Level
+                | ApproachZone::Hover
+                | ApproachZone::Cross
+                | ApproachZone::Descent => return None,
             };
             Some(Deviation {
                 symbols: vec![symbol],
@@ -577,27 +582,38 @@ impl AxisZone {
             GradingAxis::Glideslope => 0,
             GradingAxis::Lineup => 1,
             GradingAxis::Aoa => 2,
+            GradingAxis::HoverHeight => 3,
+            GradingAxis::HoverForeAft => 4,
+            GradingAxis::HoverLateral => 5,
+            GradingAxis::CrossHeight => 6,
+            GradingAxis::CrossForeAft => 7,
+            GradingAxis::LevelHeight => 8,
+            GradingAxis::LevelLateral => 9,
+            GradingAxis::SpotHoverHeight => 10,
+            GradingAxis::SpotHoverDrift => 11,
+            GradingAxis::DescentDrift => 12,
         };
         let zone = match self.zone {
             ApproachZone::Start => 0,
             ApproachZone::Middle => 1,
             ApproachZone::InClose => 2,
             ApproachZone::Ramp => 3,
+            ApproachZone::Level => 4,
+            ApproachZone::Hover => 5,
+            ApproachZone::Cross => 6,
+            ApproachZone::Descent => 7,
         };
         (axis, zone)
     }
 
     fn label(self) -> String {
-        let axis = match self.axis {
-            GradingAxis::Glideslope => "GS",
-            GradingAxis::Lineup => "LU",
-            GradingAxis::Aoa => "AoA",
-        };
+        let axis = self.axis.short_label();
         let zone = match self.zone {
             ApproachZone::Start => "X",
             ApproachZone::Middle => "IM",
             ApproachZone::InClose => "IC",
             ApproachZone::Ramp => "AR",
+            zone => zone.label(),
         };
         format!("{axis}@{zone}")
     }

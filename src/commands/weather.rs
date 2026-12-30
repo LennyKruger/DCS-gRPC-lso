@@ -19,10 +19,11 @@ use serde::Serialize;
 use tonic::transport::Uri;
 
 use crate::client::{CustomClient, UnitClient};
+use crate::data::CarrierInfo;
 use crate::mission_weather::{
     query_mission_weather, MissionWeatherQuery, MISSION_WEATHER_SNIPPET_VERSION,
 };
-use crate::recovery_case::{assess_recovery_case, CaseAssessment};
+use crate::recovery_case::{assess_recovery_case, CaseAssessment, NatopsRule};
 
 #[derive(clap::Parser)]
 pub struct Opts {
@@ -42,7 +43,8 @@ pub struct Opts {
     #[clap(long)]
     output: Option<PathBuf>,
 
-    /// DCS unit name of the carrier, to predict the ordered case at its position.
+    /// DCS unit name of the carrier, to predict the ordered case at its position. Its type picks
+    /// the NATOPS minima (V/STOL on the Tarawa).
     #[clap(long)]
     carrier: Option<String>,
 }
@@ -64,17 +66,31 @@ pub async fn execute(opts: Opts) -> Result<(), crate::error::Error> {
     let channel = crate::client::connect_authenticated(opts.uri, &opts.api_key_env).await?;
     let mut client = CustomClient::new(channel.clone());
     let (query, raw_reply) = query_mission_weather(&mut client).await;
-    let carrier_lat_lon = match &opts.carrier {
-        Some(name) => match UnitClient::new(channel).get_transform(name.as_str()).await {
-            Ok(transform) => Some((transform.lat, transform.lon)),
-            Err(err) => {
-                tracing::warn!(carrier = %name, ?err, "carrier position unavailable");
-                None
-            }
-        },
-        None => None,
-    };
-    let recovery_case = assess_recovery_case(&query, carrier_lat_lon);
+    let mut carrier_lat_lon = None;
+    let mut natops_rule = NatopsRule::Carrier;
+    if let Some(name) = &opts.carrier {
+        let mut units = UnitClient::new(channel);
+        match units.get_transform(name.as_str()).await {
+            Ok(transform) => carrier_lat_lon = Some((transform.lat, transform.lon)),
+            Err(err) => tracing::warn!(carrier = %name, ?err, "carrier position unavailable"),
+        }
+        match units.get_unit(name).await {
+            Ok(unit) => match unit.r#type.as_deref().and_then(CarrierInfo::by_type) {
+                Some(ship) => natops_rule = NatopsRule::for_ship(ship),
+                None => tracing::warn!(
+                    carrier = %name,
+                    unit_type = ?unit.r#type,
+                    "not a ship LSO grades; the NATOPS minima of a carrier are used"
+                ),
+            },
+            Err(err) => tracing::warn!(
+                carrier = %name,
+                ?err,
+                "ship type unavailable; the NATOPS minima of a carrier are used"
+            ),
+        }
+    }
+    let recovery_case = assess_recovery_case(&query, carrier_lat_lon, natops_rule);
     let captured_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

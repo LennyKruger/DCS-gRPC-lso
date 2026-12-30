@@ -15,6 +15,11 @@ use crate::telemetry::{
 };
 use crate::transform::Transform;
 use crate::utils::{m_to_ft, m_to_nm};
+use crate::vstol_grading::{within_groove_lineup, ApproachAxisChoice, GrooveSlope, VstolReference};
+use crate::vstol_phases::{
+    SettledContact, VstolPhaseReport, VstolRecorder, TOUCHDOWN_SOURCE_DCS_EVENT,
+    TOUCHDOWN_SOURCE_SETTLED,
+};
 
 // ---------------------------------------------------------------------------
 // LSO grading gates
@@ -99,6 +104,9 @@ const MAX_TRACK_SAMPLES: usize = 72_000;
 /// pattern chart, waveoff diagnosis and telemetry-quality accounting, never
 /// for gate/grading evidence.
 const PATTERN_DATUM_STRIDE: u32 = 4;
+/// V/STOL: longest time between two of those samples when the source delivers more of them. It is
+/// what one in four gives at 20 Hz.
+const VSTOL_PATTERN_DATUM_SPACING_S: f64 = 0.2;
 /// Upper bound on `trajectory_deviations`, the continuous groove-to-touchdown GS/lineup
 /// series. A groove is a few tens of seconds at 10-20 Hz, so this is a defensive cap, not
 /// an expected limit.
@@ -328,6 +336,14 @@ const KINEMATIC_SPEED_WINDOW_S: f64 = 1.0;
 /// 10 s post-touchdown window and replaces the unreachable `held_s >= 8 s` exit of the original
 /// implementation (review finding F04).
 const POST_ARREST_EVIDENCE_WINDOW_S: f64 = 10.0;
+/// A touchdown, from a DCS event or read from the V/STOL series, is refused when the aircraft
+/// reference is farther than this from the hook touchdown point or from the nearest active
+/// V/STOL spot: its geometry does not belong to this pair.
+const TOUCHDOWN_MAX_HORIZONTAL_DISTANCE_M: f64 = 200.0;
+/// A V/STOL touchdown read from the series keeps recording this long after the start of the rest
+/// on the deck, in DCS time, then stops: the 10 s that follow an accepted DCS touchdown event in
+/// the live recorder.
+const VSTOL_SETTLED_POST_CONTACT_WINDOW_S: f64 = 10.0;
 /// `WireEstimateEvidence::reason` when the estimate came from the hook transient; the only reason
 /// that also counts as arrest evidence (`arrest_evidence == "hook_transient"`).
 const HOOK_TRANSIENT_ESTIMATE_REASON: &str = "hook_deflection_correlated_with_wire_crossing";
@@ -693,6 +709,8 @@ enum CaseIGrooveState {
 
 #[derive(Debug, Clone)]
 struct CaseIGrooveDetector {
+    /// The last turn arms, and its roll-out is confirmed, at or below this altitude.
+    last_turn_max_altitude_ft: f64,
     state: CaseIGrooveState,
     last_time_dcs: Option<f64>,
     branch_min_x: f64,
@@ -705,7 +723,14 @@ struct CaseIGrooveDetector {
 
 impl Default for CaseIGrooveDetector {
     fn default() -> Self {
+        Self::with_last_turn_below(CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT)
+    }
+}
+
+impl CaseIGrooveDetector {
+    fn with_last_turn_below(last_turn_max_altitude_ft: f64) -> Self {
         Self {
+            last_turn_max_altitude_ft,
             state: CaseIGrooveState::SearchingPattern,
             last_time_dcs: None,
             branch_min_x: f64::MAX,
@@ -937,6 +962,16 @@ pub struct Track {
     events: Vec<EventEvidence>,
     spot_zone: SpotZoneObservation,
     touchdown_horizontal_speed_mps: Option<f64>,
+    /// What established the touchdown (`crate::vstol_phases::TOUCHDOWN_SOURCE_*`).
+    touchdown_basis: Option<&'static str>,
+    /// V/STOL touchdown read from the series: start of the rest on the deck.
+    vstol_rest_start_time: Option<f64>,
+    /// V/STOL: the departure rule was held back at least once while the aircraft held near the
+    /// deck (logged once).
+    vstol_departure_deferred: bool,
+    /// Ship-relative series from groove entry to touchdown, V/STOL only. The grade does not read
+    /// it; when DCS sends no touchdown event, it alone shows the aircraft resting on the deck.
+    vstol_recorder: Option<VstolRecorder>,
     health_red_announced: bool,
     previous_wire_plane: [Option<(f64, f64)>; 4],
     wire_crossings: Vec<WireCrossingEvidence>,
@@ -1039,7 +1074,7 @@ impl Default for GateQuality {
 }
 
 /// Deviation scores sampled at the standard LSO grading gates.
-#[derive(Debug, Default, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct GateDeviations {
     pub at_three_quarter_nm: Option<GateDatum>,
     pub at_half_nm: Option<GateDatum>,
@@ -1162,6 +1197,106 @@ fn recover_gate_coverage_from_trajectory(
     quality.coverage_source = Some("continuous_trajectory_bracket");
 }
 
+/// What showed that a CATOBAR final was observed well enough to be graded
+/// (`catobar_final_coverage`). Serialized as `final_coverage`.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct FinalCoverage {
+    pub covered: bool,
+    /// `continuous_trajectory`, or `gates` for a pass without a continuous trajectory (a report
+    /// recorded before it existed, or a final without groove entry).
+    pub basis: &'static str,
+    /// `covered`, `no_sample_inside_quarter_nm`, `non_increasing_sample_time`,
+    /// `capture_gap_over_300_ms`, or with `basis = gates`: `gates_valid`, `gates_insufficient`.
+    pub reason: &'static str,
+    /// Distance of the first trajectory sample (the groove entry).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_distance_m: Option<f64>,
+    /// Closest distance to the touchdown point reached by the trajectory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closest_distance_m: Option<f64>,
+    /// Longest interval between two consecutive trajectory samples.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_sample_gap_ms: Option<f64>,
+    /// Distance of the sample that closed that longest interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_sample_gap_at_distance_m: Option<f64>,
+}
+
+/// Whether a CATOBAR final was observed well enough to be graded. The continuous trajectory,
+/// from groove entry to its last sample, must come inside 1/4 NM and hold no interval longer
+/// than 300 ms between two samples, the limit of a gate bracket. Nothing is interpolated across
+/// a longer interval. The point gates decide only without a continuous trajectory (reports
+/// recorded before it existed, final without groove entry): there they keep their own rule.
+/// `PROJECT-DERIVED`, user decision of 21 December 2026: a gate measured in the final turn or
+/// refused for its own reasons no longer makes a pass the trajectory saw whole ungradable. The
+/// spacing rule keeps the 300 ms of the telemetry contract; holes over 1 s in the scored segment
+/// are `TelemetryGap` as before.
+pub fn catobar_final_coverage(
+    gates: &GateDeviations,
+    trajectory: &[TrajectoryDeviation],
+    groove_entry_time: Option<f64>,
+) -> FinalCoverage {
+    let captures: Vec<(f64, f64)> = trajectory
+        .iter()
+        .map(|sample| (sample.timestamp_dcs, sample.distance_m))
+        .collect();
+    trajectory_coverage(&captures).unwrap_or_else(|| {
+        let covered = gates.all_valid(groove_entry_time);
+        FinalCoverage {
+            covered,
+            basis: "gates",
+            reason: if covered {
+                "gates_valid"
+            } else {
+                "gates_insufficient"
+            },
+            from_distance_m: None,
+            closest_distance_m: None,
+            max_sample_gap_ms: None,
+            max_sample_gap_at_distance_m: None,
+        }
+    })
+}
+
+/// The coverage of a continuous series, given as the capture time and distance of its samples.
+/// `None` when it is empty.
+fn trajectory_coverage(captures: &[(f64, f64)]) -> Option<FinalCoverage> {
+    let (_, from_distance_m) = *captures.first()?;
+    let closest = captures
+        .iter()
+        .map(|(_, distance_m)| *distance_m)
+        .fold(f64::INFINITY, f64::min);
+    let mut max_gap: Option<(f64, f64)> = None;
+    let mut time_goes_back = false;
+    for pair in captures.windows(2) {
+        let gap_ms = (pair[1].0 - pair[0].0) * 1_000.0;
+        // A NaN interval counts as time going back, never as a covered one.
+        if gap_ms.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+            time_goes_back = true;
+        } else if max_gap.is_none_or(|(longest, _)| gap_ms > longest) {
+            max_gap = Some((gap_ms, pair[1].1));
+        }
+    }
+    let reason = if closest > GATE_QUARTER_NM {
+        "no_sample_inside_quarter_nm"
+    } else if time_goes_back {
+        "non_increasing_sample_time"
+    } else if max_gap.is_some_and(|(gap_ms, _)| gap_ms > SAMPLE_GAP_WARNING_MS) {
+        "capture_gap_over_300_ms"
+    } else {
+        "covered"
+    };
+    Some(FinalCoverage {
+        covered: reason == "covered",
+        basis: "continuous_trajectory",
+        reason,
+        from_distance_m: Some(from_distance_m),
+        closest_distance_m: Some(closest),
+        max_sample_gap_ms: max_gap.map(|(gap_ms, _)| gap_ms),
+        max_sample_gap_at_distance_m: max_gap.map(|(_, distance)| distance),
+    })
+}
+
 /// GS/lineup deviation computed at one aircraft position along the final approach, using the
 /// same geometry as a gate crossing (see `capture_gate`) but evaluated at the aircraft's own
 /// along-track distance instead of a fixed gate distance.
@@ -1202,6 +1337,8 @@ pub struct TrajectoryDeviation {
 pub enum Completeness {
     Complete,
     InsufficientGates,
+    /// CATOBAR: the continuous trajectory did not cover the final (`catobar_final_coverage`).
+    InsufficientCoverage,
     TelemetryGap,
     InvalidTelemetry,
     UnconfirmedArrest,
@@ -1213,6 +1350,7 @@ impl Completeness {
         match self {
             Self::Complete => "complete",
             Self::InsufficientGates => "insufficient_gates",
+            Self::InsufficientCoverage => "insufficient_coverage",
             Self::TelemetryGap => "telemetry_gap",
             Self::InvalidTelemetry => "invalid_telemetry",
             Self::UnconfirmedArrest => "unconfirmed_arrest",
@@ -1225,7 +1363,7 @@ impl Completeness {
             Self::BufferLimit => 0,
             Self::TelemetryGap => 1,
             Self::InvalidTelemetry => 2,
-            Self::InsufficientGates => 3,
+            Self::InsufficientGates | Self::InsufficientCoverage => 3,
             Self::UnconfirmedArrest => 4,
             Self::Complete => u8::MAX,
         }
@@ -1472,6 +1610,21 @@ impl TelemetryQuality {
         }
         self.completeness = self.unavailability_causes[0];
     }
+
+    /// The cause that keeps a V/STOL pass from being graded by episodes
+    /// (`crate::vstol_grading`): a telemetry one. The gates are measures only there, so
+    /// `insufficient_gates` is not one; `insufficient_coverage` and `unconfirmed_arrest` are
+    /// CATOBAR causes.
+    pub fn vstol_episode_blocking_cause(&self) -> Option<Completeness> {
+        self.unavailability_causes.iter().copied().find(|cause| {
+            matches!(
+                cause,
+                Completeness::TelemetryGap
+                    | Completeness::InvalidTelemetry
+                    | Completeness::BufferLimit
+            )
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1554,7 +1707,7 @@ impl CaseIGrooveDetector {
     }
 
     fn reset_branch(&mut self) {
-        *self = Self::default();
+        *self = Self::with_last_turn_below(self.last_turn_max_altitude_ft);
     }
 
     fn observe(&mut self, observation: CaseIGrooveObservation) -> CaseIGrooveUpdate {
@@ -1610,7 +1763,7 @@ impl CaseIGrooveDetector {
 
         if self.state == CaseIGrooveState::PatternObserved
             && observation.inbound
-            && observation.altitude_relative_ft <= CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT
+            && observation.altitude_relative_ft <= self.last_turn_max_altitude_ft
             && observation.bank_deg.abs() > GROOVE_ROLLOUT_MAX_BANK_DEG
         {
             self.state = CaseIGrooveState::LastTurnArmed;
@@ -1624,7 +1777,7 @@ impl CaseIGrooveDetector {
         }
 
         if !observation.inbound
-            || observation.altitude_relative_ft > CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT
+            || observation.altitude_relative_ft > self.last_turn_max_altitude_ft
             || observation.capture_gap_ms > SAMPLE_GAP_WARNING_MS
             || observation.bank_deg.abs() > GROOVE_ROLLOUT_MAX_BANK_DEG
         {
@@ -1673,7 +1826,10 @@ impl CaseIGrooveDetector {
             stability_duration_s: observation.time_dcs - rollout_started_at_dcs,
             stability_sample_count: self.rollout_sample_count,
             trigger: CASE_I_GROOVE_TRIGGER,
-            criteria: GrooveEntryCriteria::default(),
+            criteria: GrooveEntryCriteria {
+                last_turn_arm_max_altitude_ft: self.last_turn_max_altitude_ft,
+                ..GrooveEntryCriteria::default()
+            },
             rollout_started_at_dcs,
             altitude_relative_ft: observation.altitude_relative_ft,
             inbound_progress_mps: quality.inbound_progress_mps,
@@ -1681,7 +1837,13 @@ impl CaseIGrooveDetector {
             port_lineup_corridor_reached: self.corridor_reached,
             port_lineup_corridor_crossing_time_dcs: self.corridor_crossing_time_dcs,
             last_turn_arm_state: "last_turn_armed",
-            last_turn_arm_reason: "port_pattern_turn_observed_below_600_ft_while_inbound",
+            last_turn_arm_reason: if self.last_turn_max_altitude_ft
+                > CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT
+            {
+                "port_pattern_turn_above_600_ft"
+            } else {
+                "port_pattern_turn_observed_below_600_ft_while_inbound"
+            },
             decision_semantics:
                 "physical_rollout_bank_and_inbound_only_quality_diagnostics_do_not_block",
         }
@@ -1907,26 +2069,132 @@ impl Grading {
     }
 }
 
+impl TrackResult {
+    /// How far to starboard of the lateral origin of the report (`gate_deviations`,
+    /// `trajectory_deviations`, `datums`) the pass was graded: zero in CATOBAR and on the V/STOL
+    /// port axis, the tramline for a V/STOL approach flown over the stern.
+    pub fn graded_axis_offset_m(&self) -> f64 {
+        self.vstol_assessment
+            .as_ref()
+            .and_then(|assessment| assessment.approach_axis.as_ref())
+            .map_or(0.0, ApproachAxisChoice::starboard_of_port_axis_m)
+    }
+
+    /// Whether the pass was graded as a V/STOL approach over the stern, on the tramline.
+    pub fn graded_over_the_stern(&self) -> bool {
+        self.graded_axis_offset_m() != 0.0
+    }
+
+    /// What the pilot flew to the ship (`crate::flown_approach`): a pattern or a straight-in.
+    pub fn flown_approach(&self) -> crate::flown_approach::FlownApproachEvidence {
+        if self.carrier_info.is_vstol() {
+            crate::flown_approach::classify_vstol_flown_approach(
+                &self.datums,
+                self.vstol_assessment
+                    .as_ref()
+                    .and_then(|assessment| assessment.groove.entry.as_ref()),
+            )
+        } else {
+            crate::flown_approach::classify_flown_approach(
+                &self.datums,
+                self.groove_entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.trigger == CASE_I_GROOVE_TRIGGER),
+            )
+        }
+    }
+
+    /// The slope a pass graded over the stern is read from. `None` on any other approach, read
+    /// from the slope of the report.
+    pub fn over_the_stern_slope(&self) -> Option<GrooveSlope> {
+        self.graded_over_the_stern()
+            .then(|| VstolReference::for_pass(self.carrier_info, self.plane_info))
+            .flatten()
+            .map(|reference| reference.over_the_stern_slope())
+    }
+
+    /// The gates as a pilot must read them: slope and lineup from the approach the pass was graded
+    /// on. The report and the former V/STOL gate grade keep them from the port one.
+    pub fn displayed_gates(&self) -> std::borrow::Cow<'_, GateDeviations> {
+        let axis_y = self.graded_axis_offset_m();
+        let Some(slope) = self.over_the_stern_slope() else {
+            return std::borrow::Cow::Borrowed(&self.gate_deviations);
+        };
+        let recorded_slope = VstolReference::for_pass(self.carrier_info, self.plane_info)
+            .map(|reference| reference.port_slope());
+        let mut gates = self.gate_deviations.clone();
+        for gate in [
+            &mut gates.at_three_quarter_nm,
+            &mut gates.at_half_nm,
+            &mut gates.at_quarter_nm,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let x = gate.distance_m;
+            let y = gate.lineup_deg.to_radians().tan() * x - axis_y;
+            gate.lineup_deg = y.atan2(x).to_degrees();
+            gate.lineup_ft = m_to_ft(y);
+            if let Some(recorded_slope) = recorded_slope {
+                let altitude_m =
+                    recorded_slope.highest_m(x) + gate.gs_deviation_deg.to_radians().tan() * x;
+                let height_error_m = slope.height_error_m(altitude_m, x);
+                gate.gs_deviation_deg = height_error_m.atan2(x).to_degrees();
+                gate.gs_deviation_ft = m_to_ft(height_error_m);
+            }
+        }
+        std::borrow::Cow::Owned(gates)
+    }
+
+    /// `trajectory_deviations`, with the slope and the lineup read like `displayed_gates`, up to
+    /// the ramp: the slope ends there.
+    pub fn displayed_trajectory(&self) -> std::borrow::Cow<'_, [TrajectoryDeviation]> {
+        let axis_y = self.graded_axis_offset_m();
+        let Some(slope) = self.over_the_stern_slope() else {
+            return std::borrow::Cow::Borrowed(&self.trajectory_deviations);
+        };
+        std::borrow::Cow::Owned(
+            self.trajectory_deviations
+                .iter()
+                .filter(|sample| sample.distance_m >= slope.foot_astern_of_spot_m)
+                .map(|sample| {
+                    let y = sample.lineup_deviation_m - axis_y;
+                    let (gs_deviation_deg, lineup_deg) = trajectory_deviation_angles_deg(
+                        slope.height_error_m(sample.alt_m, sample.distance_m),
+                        y,
+                        sample.distance_m,
+                    );
+                    TrajectoryDeviation {
+                        gs_deviation_deg,
+                        lineup_deviation_m: y,
+                        lineup_deg,
+                        ..sample.clone()
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct TrackResult {
     pub pilot_name: String,
     pub grading: Grading,
-    /// Approach grade before any V/STOL touchdown bonus. CASE I CATOBAR uses the episode
-    /// classifier; V/STOL retains its gate-average model.
+    /// Grade of the approach flown: the CATOBAR episode classifier, or the V/STOL grading by
+    /// episodes (`crate::vstol_grading`).
     pub approach_grade: PassGrade,
-    /// Final display grade. For CATOBAR this is identical to approach_grade;
-    /// for V/STOL it includes the spot-7.5 bonus.
+    /// Final display grade: `approach_grade` once the DCS waveoff mark has named the initiator
+    /// and incomplete telemetry has been applied.
     pub pass_grade: PassGrade,
-    /// Final numeric score. Kept separately because V/STOL bonuses can produce
-    /// quarter-point values (e.g. 4.75) while reusing the CATOBAR labels.
+    /// Final numeric score: the points of `pass_grade`, or `None` when none are awarded.
     pub grade_points: Option<f64>,
-    /// Short, plain-language explanation of the specific rule that produced `approach_grade`
+    /// Short, plain-language explanation of the specific rule that produced `approach_grade`,
+    /// or of the waveoff initiator when the DCS mark named one
     /// (see `grading::grade_from_gates_with_reason`/`compute_pass_grade_with_reason`) -- built
     /// alongside the grade itself, not reconstructed afterward, so it can never disagree with
     /// it. Used for the Discord "Why This Grade" field alongside the telemetry-availability
     /// message when grading itself was unavailable (that message takes priority; see
-    /// `record_recovery.rs`). A short generic placeholder for V/STOL, which does not yet have a
-    /// detailed per-gate breakdown of its own.
+    /// `record_recovery.rs`). For V/STOL, the reason of the grading by episodes.
     pub grade_reason: String,
     /// Additive schema-v3 audit trail for the PROJECT-DERIVED CASE I CATOBAR classifier.
     /// Empty for V/STOL and for tracks without a continuous groove trajectory.
@@ -1955,6 +2223,19 @@ pub struct TrackResult {
     /// Raw horizontal speed at the first accepted touchdown evidence. No
     /// VL/RVL threshold is applied before the live corpus is validated.
     pub touchdown_horizontal_speed_mps: Option<f64>,
+    /// V/STOL only: `dcs_event`, or `settled_on_deck_without_dcs_event` when DCS sent no touchdown
+    /// event and the aircraft was seen resting on the deck. `None` without a touchdown.
+    pub touchdown_basis: Option<&'static str>,
+    /// Ship-relative series, phases and per-phase measurements of a V/STOL recovery
+    /// (`crate::vstol_phases`), diagnostic only. `None` for an arrested recovery.
+    pub vstol_phases: Option<VstolPhaseReport>,
+    /// V/STOL grading by episodes (`crate::vstol_grading`): the production V/STOL grade,
+    /// points and reason come from it. `None` for an arrested recovery.
+    pub vstol_assessment: Option<crate::vstol_grading::VstolAssessment>,
+    /// The former V/STOL grade (gates plus spot bonus), for comparison only. `None` in CATOBAR.
+    pub vstol_gate_grade: Option<crate::vstol_grading::VstolGateGrade>,
+    /// CATOBAR: what showed the final was observed well enough to be graded. `None` in V/STOL.
+    pub final_coverage: Option<FinalCoverage>,
     pub hook_observation: HookObservation,
     pub wire_estimation: WireEstimateEvidence,
     pub arrest_confirmation: ArrestConfirmationEvidence,
@@ -2059,6 +2340,10 @@ impl Track {
             events: Vec::new(),
             spot_zone: SpotZoneObservation::default(),
             touchdown_horizontal_speed_mps: None,
+            touchdown_basis: None,
+            vstol_rest_start_time: None,
+            vstol_departure_deferred: false,
+            vstol_recorder: VstolRecorder::new(carrier_info, plane_info),
             health_red_announced: false,
             previous_wire_plane: [None; 4],
             wire_crossings: Vec::new(),
@@ -2083,6 +2368,12 @@ impl Track {
     /// `set_wind_reference`) for the AoA correction.
     pub fn entered_groove(&self) -> bool {
         self.entered_groove
+    }
+
+    /// The track already holds a recovery, with or without a DCS touchdown event (an eventless
+    /// arrest, or a V/STOL landing read from the aircraft resting on the deck).
+    pub fn is_recovered(&self) -> bool {
+        matches!(self.grading, Some(Grading::Recovered { .. }))
     }
 
     /// Supply the two altitude/wind samples used to correct the AoA approximation from now on
@@ -2379,6 +2670,34 @@ impl Track {
         if sample.is_valid() {
             self.observe_vstol_spot_zone(carrier, plane);
         }
+        // Before the outcome checks below: the series must go on after a DCS waveoff call, and
+        // take the samples captured before a touchdown whose event arrived first.
+        if let Some(recorder) = &mut self.vstol_recorder {
+            recorder.observe(sample);
+        }
+        // DCS does not always send a touchdown event for a V/STOL landing (AI AV-8Bs on the
+        // Tarawa, 21 December 2026: two events for eight landings). The aircraft resting on the
+        // deck then establishes it, whether or not the live groove (below 300 ft) was entered and
+        // over a DCS waveoff call, as an event does: an aircraft is only tracked in flight.
+        if matches!(self.grading, None | Some(Grading::WaveoffUnknown)) {
+            if let Some(settled) = self
+                .vstol_recorder
+                .as_ref()
+                .and_then(VstolRecorder::settled_contact)
+            {
+                self.settled_on_deck(settled);
+            }
+        }
+        if sample_valid
+            && self.touchdown_basis == Some(TOUCHDOWN_SOURCE_SETTLED)
+            && matches!(self.grading, Some(Grading::Recovered { .. }))
+            && self
+                .vstol_rest_start_time
+                .is_some_and(|rest| plane.time - rest >= VSTOL_SETTLED_POST_CONTACT_WINDOW_S)
+        {
+            tracing::debug!("V/STOL post-contact window elapsed; stop tracking");
+            return false;
+        }
         let is_arrested_recovery = matches!(&self.carrier_info.recovery, CarrierRecovery::Arrested);
         if is_arrested_recovery && sample_valid {
             if let Some(raw) = hook_state.filter(|raw| raw.is_finite()) {
@@ -2423,7 +2742,10 @@ impl Track {
             if is_arrested_recovery {
                 self.min_distance_state = Some((carrier.clone(), plane.clone()));
             }
-        } else if sample_valid && distance - self.previous_distance > 150.0 {
+        } else if sample_valid
+            && distance - self.previous_distance > 150.0
+            && !self.vstol_holding_near_the_deck(plane.time, distance)
+        {
             match &self.grading {
                 Some(Grading::Recovered { .. }) => {
                     if self.carrier_info.is_vstol() {
@@ -2767,6 +3089,9 @@ impl Track {
             {
                 if !self.entered_groove {
                     self.mark_fresh_groove_entry(plane.time);
+                    if let Some(recorder) = &mut self.vstol_recorder {
+                        recorder.enter_groove(sample);
+                    }
                 }
                 self.entered_groove = true;
             }
@@ -2885,7 +3210,8 @@ impl Track {
         } else {
             let keep = self
                 .pattern_datum_counter
-                .is_multiple_of(PATTERN_DATUM_STRIDE);
+                .is_multiple_of(PATTERN_DATUM_STRIDE)
+                || self.vstol_pattern_datum_due(plane.time);
             self.pattern_datum_counter = self.pattern_datum_counter.wrapping_add(1);
             keep
         };
@@ -2971,7 +3297,9 @@ impl Track {
                     .map_or(f64::INFINITY, |(_, distance)| distance)
             }
         };
-        if !horizontal_distance.is_finite() || horizontal_distance > 200.0 {
+        if !horizontal_distance.is_finite()
+            || horizontal_distance > TOUCHDOWN_MAX_HORIZONTAL_DISTANCE_M
+        {
             tracing::warn!(horizontal_distance, "touchdown event rejected by geometry");
             return false;
         }
@@ -3073,11 +3401,90 @@ impl Track {
             cable_estimated: None,
         });
         self.landing_time = Some(plane.time);
+        self.touchdown_basis = Some(TOUCHDOWN_SOURCE_DCS_EVENT);
+        if let Some(recorder) = &mut self.vstol_recorder {
+            recorder.touchdown(carrier, plane);
+        }
         self.touchdown_horizontal_speed_mps = Some(
             (plane.velocity.x * plane.velocity.x + plane.velocity.z * plane.velocity.z).sqrt(),
         );
         tracing::debug!("first correlated touchdown recorded");
         true
+    }
+
+    /// The graded V/STOL groove is rebuilt from `datums`: one sample in four of a 10 Hz source
+    /// would leave 400 ms between two of them, more than a capture gap.
+    fn vstol_pattern_datum_due(&self, time_dcs: f64) -> bool {
+        self.carrier_info.is_vstol()
+            && self
+                .datums
+                .last()
+                .is_some_and(|last| time_dcs - last.time >= VSTOL_PATTERN_DATUM_SPACING_S - 1.0e-6)
+    }
+
+    /// V/STOL: the aircraft still holds near the deck (`VstolRecorder::holding_near_the_deck`),
+    /// so a distance to the spot that has grown is not a departure. AI AV-8Bs drifting forward
+    /// in a crosswind hover were closed as waveoffs before they landed (21 December 2026).
+    fn vstol_holding_near_the_deck(&mut self, time_dcs: f64, distance_m: f64) -> bool {
+        let holding = self
+            .vstol_recorder
+            .as_ref()
+            .is_some_and(|recorder| recorder.holding_near_the_deck(time_dcs));
+        if holding && !self.vstol_departure_deferred {
+            self.vstol_departure_deferred = true;
+            tracing::debug!(
+                distance_in_m = distance_m,
+                "V/STOL aircraft holding near the deck: not a departure"
+            );
+        }
+        holding
+    }
+
+    /// A V/STOL landing DCS did not report: `contact` is the first sample of the stretch the
+    /// aircraft has rested on the deck (`VstolRecorder::settled_contact`). It is admitted like a
+    /// touchdown event, near an active spot, and read at the same reference: the spot distance is
+    /// the one `landed` computes.
+    fn settled_on_deck(&mut self, settled: SettledContact) {
+        let contact = settled.contact;
+        let CarrierRecovery::Vstol { landing_point, .. } = &self.carrier_info.recovery else {
+            return;
+        };
+        let local = DVec3::new(
+            contact.starboard_of_spot_m + landing_point.x,
+            contact.height_above_deck_m + landing_point.y,
+            contact.forward_of_spot_m + landing_point.z,
+        );
+        let Some((nearest_spot, nearest_distance)) =
+            self.carrier_info.nearest_active_vstol_spot(local)
+        else {
+            return;
+        };
+        if nearest_distance > TOUCHDOWN_MAX_HORIZONTAL_DISTANCE_M {
+            return;
+        }
+        let Some(recorder) = &mut self.vstol_recorder else {
+            return;
+        };
+        recorder.settle_without_event(settled);
+        self.touchdown_horizontal_speed_mps = recorder
+            .aircraft_velocity_seen()
+            .then_some(contact.world_horizontal_speed_mps);
+        self.actual_nearest_spot = Some(nearest_spot);
+        self.spot_distance_m = Some(contact.forward_of_spot_m.hypot(contact.starboard_of_spot_m));
+        self.grading = Some(Grading::Recovered {
+            cable: None,
+            cable_estimated: None,
+        });
+        self.landing_time = Some(contact.time_dcs);
+        self.touchdown_basis = Some(TOUCHDOWN_SOURCE_SETTLED);
+        self.vstol_rest_start_time = Some(settled.rest_start_time_dcs);
+        tracing::info!(
+            contact_time_dcs = contact.time_dcs,
+            rest_start_time_dcs = settled.rest_start_time_dcs,
+            fell_through_the_deck = settled.fall_through.is_some(),
+            spot_distance_m = self.spot_distance_m,
+            "V/STOL touchdown read from the aircraft resting on the deck, without a DCS event"
+        );
     }
 
     /// Reset the per-attempt evidence that must never leak from an earlier groove entry (e.g. a
@@ -3096,6 +3503,45 @@ impl Track {
         self.arrest_kinematic_state = ArrestKinematicState::default();
         self.deck_crossing_time = None;
         self.deck_kinematics.clear();
+    }
+
+    /// The V/STOL grade up to `project-derived-v7`: mean of the gate scores plus the spot bonus
+    /// of a recovered pass, capped at 5.0, the grade read from the points; the DCS waveoff mark
+    /// names the initiator of a go-around. Before any rule that withholds points.
+    fn vstol_gate_grade(
+        grading: &Grading,
+        gates: &GateDeviations,
+        trajectory: &[TrajectoryDeviation],
+        spot_distance_m: Option<f64>,
+        dcs_grading: Option<&str>,
+    ) -> crate::vstol_grading::VstolGateGrade {
+        let (approach_grade, approach_points) =
+            compute_vstol_approach_grade_points(grading, gates, trajectory);
+        let spot = matches!(grading, Grading::Recovered { .. })
+            .then(|| spot_distance_m.map(SpotGrade::from_distance_m))
+            .flatten();
+        let (grade, points) = match (spot, approach_points) {
+            (Some(spot), Some(points)) => {
+                let (grade, points) = compute_vstol_final_grade_from_points(points, spot);
+                (grade, Some(points))
+            }
+            _ => (approach_grade, approach_points),
+        };
+        let marked = crate::grading::apply_dcs_waveoff_initiator(grade, dcs_grading);
+        let points = if marked == grade {
+            points
+        } else {
+            marked.points()
+        };
+        crate::vstol_grading::VstolGateGrade {
+            policy: crate::vstol_grading::VSTOL_GATE_GRADE_POLICY,
+            verdict_effect: "information_only_former_production_grade",
+            approach_grade: approach_grade.label(),
+            approach_points,
+            spot_bonus_points: spot.map(SpotGrade::bonus_points),
+            grade: marked.label(),
+            points,
+        }
     }
 
     pub fn finish(mut self) -> TrackResult {
@@ -3271,29 +3717,65 @@ impl Track {
             "groove/touchdown timing summary"
         );
 
-        // CATOBAR keeps the native wire/groove grading path.  AV-8B V/STOL
-        // deliberately reuses the same GS/LU gate tiers, referenced to its 3.0°
-        // glide slope, but excludes CATOBAR-only wire/groove bonuses.  AOA is
-        // visual information only and is not part of the points calculation.
-        let (approach_grade, approach_points, grade_reason, grading_episodes) =
+        // The former V/STOL grade (mean of the three gates plus the spot bonus), kept beside
+        // the production grade for comparison while human flights calibrate the episodes.
+        let vstol_gate_grade = self.carrier_info.is_vstol().then(|| {
+            Self::vstol_gate_grade(
+                &grading,
+                &self.gate_deviations,
+                &self.trajectory_deviations,
+                self.spot_distance_m,
+                self.dcs_grading.as_deref(),
+            )
+        });
+        // V/STOL is graded by episodes (`crate::vstol_grading`, since `project-derived-v8`): groove,
+        // hover, cross, descent and touchdown, the worst decides and the points follow the
+        // grade, with no spot bonus. The series runs from the groove entry to the touchdown,
+        // including the hover, the cross and the descent, and after a `GRADE:WO`.
+        let vstol_phases = self.vstol_recorder.map(VstolRecorder::finish);
+        let vstol_assessment = vstol_phases.as_ref().and_then(|report| {
+            let reference =
+                crate::vstol_grading::VstolReference::for_pass(self.carrier_info, self.plane_info)?;
+            Some(crate::vstol_grading::assess(
+                crate::vstol_grading::VstolGradingInput {
+                    grading: &grading,
+                    dcs_grading: self.dcs_grading.as_deref(),
+                    samples: self.datums.iter().map(ReplaySample::from_datum).collect(),
+                    reference,
+                    phases: Some(crate::vstol_grading::PhaseInput::from_report(report)),
+                    spot_distance_m: self.spot_distance_m,
+                    blocking_cause: self
+                        .telemetry_quality
+                        .vstol_episode_blocking_cause()
+                        .map(Completeness::as_str),
+                    policy: self.grading_config.vstol_policy(),
+                },
+            ))
+        });
+        // CATOBAR keeps the native wire/groove grading path. AOA is visual information only in
+        // V/STOL and is not part of its grade.
+        let (approach_grade, approach_points, mut grade_reason, grading_episodes) =
             if self.carrier_info.is_vstol() {
-                let (grade, points) = compute_vstol_approach_grade_points(
-                    &grading,
-                    &self.gate_deviations,
-                    &self.trajectory_deviations,
-                );
-                // V/STOL does not yet have a detailed per-gate rationale of its own (see
-                // `grade_reason`'s doc comment) -- a short, generic placeholder naming the final
-                // grade is still more useful than an empty field.
-                (
-                    grade,
-                    points,
-                    format!(
-                        "{}: V/STOL approach grade averaged from gate scores.",
-                        grade.label()
+                match &vstol_assessment {
+                    Some(assessment) => {
+                        if assessment.lacks_coverage() {
+                            self.telemetry_quality
+                                .add_unavailability_cause(Completeness::InsufficientCoverage);
+                        }
+                        (
+                            assessment.pass_grade,
+                            assessment.points,
+                            assessment.reason.clone(),
+                            Vec::new(),
+                        )
+                    }
+                    None => (
+                        PassGrade::Incomplete,
+                        None,
+                        "NC: no ship-relative series to grade this V/STOL pass.".to_string(),
+                        Vec::new(),
                     ),
-                    Vec::new(),
-                )
+                }
             } else {
                 let assessment = compute_catobar_assessment_with_policy(
                     CatobarEvidence {
@@ -3317,42 +3799,41 @@ impl Track {
             };
         let spot_grade = self.spot_distance_m.map(SpotGrade::from_distance_m);
 
-        // Only a successfully recovered V/STOL pass receives the spot-accuracy bonus and is then
-        // mapped back to the same greenie-board labels used by CATOBAR (_OK_/OK/(OK)/--/C).
-        let (mut pass_grade, mut grade_points) =
-            if self.carrier_info.is_vstol() && matches!(&grading, Grading::Recovered { .. }) {
-                match (spot_grade, approach_points) {
-                    (Some(spot), Some(points)) => {
-                        let (grade, points) = compute_vstol_final_grade_from_points(points, spot);
-                        (grade, Some(points))
-                    }
-                    _ => (approach_grade, approach_points),
-                }
-            } else {
-                (approach_grade, approach_points)
-            };
+        let (mut pass_grade, mut grade_points) = (approach_grade, approach_points);
         // A neutral `WO?` takes the initiator the DCS mark names (`WO` ordered by the LSO,
         // `OWO` by the pilot); with no mark, or on any other grade, nothing changes. The points
-        // follow the grade only when the mark changed it: a V/STOL recovery whose spot bonus
-        // moved it to another grade keeps its own points (approach average plus bonus).
+        // and the reason follow the grade only when the mark changed it (the V/STOL assessment has already
+        // named the initiator itself).
         let grade_before_waveoff_mark = pass_grade;
         pass_grade =
             crate::grading::apply_dcs_waveoff_initiator(pass_grade, self.dcs_grading.as_deref());
         if pass_grade != grade_before_waveoff_mark {
             grade_points = pass_grade.points();
+            if let Some(reason) = crate::grading::dcs_waveoff_reason(pass_grade) {
+                grade_reason = reason.to_string();
+            }
         }
 
-        // V/STOL keeps the unconditional three-gates rule (`None`): it has no roll-out-confirmed
-        // groove entry to distinguish a mid-turn 3/4 NM reading from a real one.
-        let three_quarter_groove_entry_time = (!self.carrier_info.is_vstol())
-            .then_some(self.groove_entry_time)
-            .flatten();
-        if !self
-            .gate_deviations
-            .all_valid(three_quarter_groove_entry_time)
-        {
-            self.telemetry_quality
-                .add_unavailability_cause(Completeness::InsufficientGates);
+        // CATOBAR asks the continuous trajectory to have covered the final
+        // (`catobar_final_coverage`). V/STOL coverage is the assessment's own (groove, phases,
+        // contact, spot), recorded above; its gates are measurements only.
+        let final_coverage = (!self.carrier_info.is_vstol()).then(|| {
+            catobar_final_coverage(
+                &self.gate_deviations,
+                &self.trajectory_deviations,
+                self.groove_entry_time,
+            )
+        });
+        match final_coverage {
+            Some(coverage) if !coverage.covered => {
+                self.telemetry_quality
+                    .add_unavailability_cause(if coverage.basis == "gates" {
+                        Completeness::InsufficientGates
+                    } else {
+                        Completeness::InsufficientCoverage
+                    })
+            }
+            _ => {}
         }
         // A deck contact flown with the hook commanded up cannot be an arrest. When nothing
         // confirms one (no DCS wire, no hook transient, no deck-kinematics stop), classify it as
@@ -3410,7 +3891,10 @@ impl Track {
             let has_approach_evidence = !self.trajectory_deviations.is_empty()
                 || self.gate_deviations.at_three_quarter_nm.is_some()
                 || self.gate_deviations.at_half_nm.is_some()
-                || self.gate_deviations.at_quarter_nm.is_some();
+                || self.gate_deviations.at_quarter_nm.is_some()
+                || vstol_assessment
+                    .as_ref()
+                    .is_some_and(|assessment| assessment.groove_measured());
             if !has_approach_evidence {
                 pass_grade = PassGrade::Incomplete;
             }
@@ -3491,6 +3975,15 @@ impl Track {
             events: self.events,
             spot_zone: self.spot_zone,
             touchdown_horizontal_speed_mps: self.touchdown_horizontal_speed_mps,
+            touchdown_basis: if self.carrier_info.is_vstol() {
+                self.touchdown_basis
+            } else {
+                None
+            },
+            vstol_phases,
+            vstol_assessment,
+            vstol_gate_grade,
+            final_coverage,
             hook_observation: self.hook_observation,
             wire_estimation,
             arrest_confirmation,
@@ -4615,7 +5108,6 @@ impl Track {
             &self.source_capture_anchors,
             self.groove_entry_time,
             self.landing_time,
-            &self.gate_deviations,
         );
         self.telemetry_quality.pattern_invalid_samples = self
             .telemetry_quality
@@ -4765,13 +5257,23 @@ fn trajectory_deviation_angles_deg(
     x: f64,
 ) -> (f64, f64) {
     (
-        gs_deviation_m
-            .atan2(x.max(NEAR_TOUCHDOWN_ANGLE_REFERENCE_M))
-            .to_degrees(),
-        lateral_offset_m
-            .atan2(x.max(NEAR_TOUCHDOWN_LINEUP_REFERENCE_M))
-            .to_degrees(),
+        slope_angle_deg(gs_deviation_m, x),
+        lineup_angle_deg(lateral_offset_m, x),
     )
+}
+
+/// The glide slope angle of `trajectory_deviation_angles_deg`.
+pub(crate) fn slope_angle_deg(gs_deviation_m: f64, x: f64) -> f64 {
+    gs_deviation_m
+        .atan2(x.max(NEAR_TOUCHDOWN_ANGLE_REFERENCE_M))
+        .to_degrees()
+}
+
+/// The lineup angle of `trajectory_deviation_angles_deg`.
+pub(crate) fn lineup_angle_deg(lateral_offset_m: f64, x: f64) -> f64 {
+    lateral_offset_m
+        .atan2(x.max(NEAR_TOUCHDOWN_LINEUP_REFERENCE_M))
+        .to_degrees()
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -4788,14 +5290,14 @@ struct InvalidSourceCoverageSummary {
 /// Decide whether retained source-side errors materially remove coverage from the final scored
 /// segment. This function classifies evidence only: it never interpolates a transform or adds a
 /// trajectory sample. A non-blocking hole must be exactly one missing source sequence, bounded by
-/// the immediately adjacent valid source sequences/ticks, span at most 300 ms, and not intersect
-/// the real bracket of a valid gate.
+/// the immediately adjacent valid source sequences/ticks, and span at most 300 ms. CATOBAR and
+/// V/STOL alike: both grades are read from continuous series (`catobar_final_coverage`,
+/// `crate::vstol_grading`), on which a gate bracket is no different from any other interval.
 fn assess_invalid_source_observation_coverage(
     observations: &mut [InvalidSourceObservation],
     anchors: &[SourceCaptureAnchor],
     groove_entry_time: Option<f64>,
     touchdown_time: Option<f64>,
-    gates: &GateDeviations,
 ) -> InvalidSourceCoverageSummary {
     let mut summary = InvalidSourceCoverageSummary::default();
     let mut invalid_sequences = observations
@@ -4811,12 +5313,6 @@ fn assess_invalid_source_observation_coverage(
         .filter(|anchor| anchor.capture_time_dcs.is_finite())
         .collect::<Vec<_>>();
     sorted_anchors.sort_by_key(|anchor| anchor.sequence);
-
-    let gate_brackets = [
-        &gates.three_quarter_quality,
-        &gates.half_quality,
-        &gates.quarter_quality,
-    ];
 
     for observation in observations {
         let anchor_index =
@@ -4888,26 +5384,12 @@ fn assess_invalid_source_observation_coverage(
         let short_real_gap = isolated_sequence
             && exact_time_inside_bounds
             && coverage_gap_ms.is_some_and(|gap_ms| gap_ms <= SAMPLE_GAP_WARNING_MS + 1.0e-6);
-        let touches_gate = match observation.capture_time_dcs {
-            Some(time) => gate_brackets
-                .iter()
-                .any(|quality| gate_contains_time(quality, time)),
-            None => ordered_bounds.is_some_and(|(previous, next)| {
-                gate_brackets.iter().any(|quality| {
-                    gate_intersects_interval(
-                        quality,
-                        previous.capture_time_dcs,
-                        next.capture_time_dcs,
-                    )
-                })
-            }),
-        };
 
         let verdict_effect = match attribution {
             ScoringSegmentAttribution::BeforeGroove | ScoringSegmentAttribution::AfterTouchdown => {
                 InvalidSourceVerdictEffect::DiagnosticOutsideScoredSegment
             }
-            ScoringSegmentAttribution::InScoredSegment if short_real_gap && !touches_gate => {
+            ScoringSegmentAttribution::InScoredSegment if short_real_gap => {
                 InvalidSourceVerdictEffect::DiagnosticCoveredShortGap
             }
             ScoringSegmentAttribution::InScoredSegment => {
@@ -4993,22 +5475,6 @@ fn classify_source_time_bounds(
     }
 }
 
-fn gate_contains_time(quality: &GateQuality, time: f64) -> bool {
-    quality.status == GateStatus::Valid
-        && quality
-            .bracket_start_time_dcs
-            .zip(quality.bracket_end_time_dcs)
-            .is_some_and(|(start, end)| start <= time && time <= end)
-}
-
-fn gate_intersects_interval(quality: &GateQuality, lower: f64, upper: f64) -> bool {
-    quality.status == GateStatus::Valid
-        && quality
-            .bracket_start_time_dcs
-            .zip(quality.bracket_end_time_dcs)
-            .is_some_and(|(start, end)| lower <= end && start <= upper)
-}
-
 fn capture_gate_from_window(
     samples: &VecDeque<ApproachSample>,
     current: &ApproachSample,
@@ -5042,8 +5508,16 @@ fn capture_gate_from_window(
         }
         best_failure.get_or_insert(candidate_quality);
     }
+    // Later samples are retried against the same outside samples, so the bracket only widens:
+    // past 300 ms every retry fails as `stale_gate_bracket`. Keep the reason the gate was first
+    // refused for (lineup, altitude, invalid sample...) instead.
     if let Some(failure) = best_failure {
-        *quality = failure;
+        let widened_past_an_earlier_refusal = quality.status == GateStatus::Invalid
+            && quality.reason.as_deref() != Some("stale_gate_bracket")
+            && failure.reason.as_deref() == Some("stale_gate_bracket");
+        if !widened_past_an_earlier_refusal {
+            *quality = failure;
+        }
     }
 }
 
@@ -5136,6 +5610,7 @@ fn capture_gate(
 /// One sample's worth of input for `replay_gate_and_trajectory`: an already-converted
 /// approach-frame position, matching a persisted `Datum`'s `time`/`x`/`y`/`alt`/`roll_deg`/
 /// `telemetry_valid`/`skew_ms` fields exactly.
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ReplaySample {
     pub time: f64,
     pub x: f64,
@@ -5144,6 +5619,20 @@ pub(crate) struct ReplaySample {
     pub valid: bool,
     pub skew_ms: f64,
     pub roll_deg: f64,
+}
+
+impl ReplaySample {
+    pub(crate) fn from_datum(datum: &Datum) -> Self {
+        Self {
+            time: datum.time,
+            x: datum.x,
+            y: datum.y,
+            alt: datum.alt,
+            valid: datum.telemetry_valid,
+            skew_ms: datum.skew_ms,
+            roll_deg: datum.roll_deg,
+        }
+    }
 }
 
 /// Replay a sequence of already-converted approach-frame samples through the same gate-capture
@@ -5400,6 +5889,358 @@ pub(crate) fn replay_gate_trajectory_and_groove(
     }
 
     (gate_deviations, trajectory_deviations, groove_entry)
+}
+
+/// The V/STOL groove graded by `crate::vstol_grading`, rebuilt from the recorded approach
+/// samples (`datums`), so that the live recording and `lso grade-ab` read the same groove.
+#[derive(Debug, Clone)]
+pub(crate) struct VstolGrooveReplay {
+    /// Roll-out (Case I detector) or straight-in (Case III detector) confirmation.
+    pub entry: Option<GrooveEntryEvidence>,
+    /// The axis `series` measures its lineup from, chosen on the groove itself. `None` without a
+    /// groove entry.
+    pub approach_axis: Option<ApproachAxisChoice>,
+    /// Graded samples, from the groove entry to `end_time_dcs`, against `slope` and
+    /// `approach_axis`.
+    pub series: Vec<TrajectoryDeviation>,
+    /// The slope reference of the approach flown.
+    pub slope: GrooveSlope,
+    /// Whether the groove was observed well enough, from every valid sample captured between the
+    /// first and the last graded one: a sample left out of `series` for what the pilot flew is
+    /// not a hole in the recording. `None` without a graded sample.
+    pub coverage: Option<FinalCoverage>,
+    /// The aircraft stayed above `VSTOL_GROOVE_CEILING_FT` for the whole groove.
+    pub above_ceiling: bool,
+    pub end_time_dcs: Option<f64>,
+    /// `abeam_the_spot`, `ramp` (over the stern: level flight over the deck begins there),
+    /// `phase_start` (the hover, the cross or the descent began first), `end_of_recording`, or
+    /// `no_groove_entry`.
+    pub end_basis: &'static str,
+}
+
+/// A V/STOL groove flown above this altitude over the water all the way is not a final that can be
+/// graded better than `--`: it is the highest altitude of the live trajectory.
+pub(crate) const VSTOL_GROOVE_CEILING_FT: f64 = 500.0;
+
+/// Highest last turn looked for when none was found under `CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT`:
+/// the altitude above which nothing is recorded (`Track::next_sample`).
+const VSTOL_HIGH_LAST_TURN_MAX_ALTITUDE_FT: f64 = 1_100.0;
+
+/// One valid groove sample before the approach axis is known.
+#[derive(Debug, Clone, Copy)]
+struct VstolGrooveSample {
+    time: f64,
+    x: f64,
+    /// Metres to starboard of the port axis.
+    y: f64,
+    alt: f64,
+    roll_deg: f64,
+    track_angle_deg: f64,
+    inbound: bool,
+}
+
+/// A groove found in the recording, before its axis is chosen and its deviations are measured.
+#[derive(Debug, Clone)]
+struct VstolGrooveSamples {
+    entry: Option<GrooveEntryEvidence>,
+    samples: Vec<VstolGrooveSample>,
+    end_time_dcs: Option<f64>,
+    end_basis: &'static str,
+}
+
+/// The V/STOL groove of `crate::vstol_grading`, from samples in the approach frame (V/STOL: `x`
+/// astern of abeam the spot along the deck axis, `y` from the approach axis, `alt` above the
+/// water). Same pure Case I roll-out and Case III straight-in detectors as the CATOBAR groove
+/// (`replay_gate_trajectory_and_groove`). A last turn finished above 600 ft is looked for only
+/// when nothing else was found, so that it is graded as the high final it is instead of not at
+/// all.
+///
+/// The series holds the inbound samples within 10° of the approach axis and at least
+/// `TRAJECTORY_MIN_DISTANCE_M` out, at whatever altitude, from the groove entry on. Its lineup and
+/// the 10° guard are measured from the axis the groove was flown on (`ApproachAxisChoice`: the
+/// port axis, or the tramline), its slope from the one of that approach (`VstolReference::slope`).
+/// It ends abeam the spot, over the stern at the ramp, or at `phase_end_time_dcs` when the hover,
+/// the cross or the descent began before. The detectors read the lineup from the port axis on
+/// either approach: they decide outside 3/4 NM or on the bank, where 21 m change nothing. Nothing
+/// is interpolated.
+pub(crate) fn replay_vstol_groove(
+    samples: impl IntoIterator<Item = ReplaySample>,
+    reference: &VstolReference,
+    phase_end_time_dcs: Option<f64>,
+) -> VstolGrooveReplay {
+    let samples: Vec<ReplaySample> = samples.into_iter().collect();
+    let found = [
+        CASE_I_LAST_TURN_ARM_MAX_ALTITUDE_FT,
+        VSTOL_HIGH_LAST_TURN_MAX_ALTITUDE_FT,
+    ]
+    .into_iter()
+    .find_map(|last_turn_max_altitude_ft| {
+        find_vstol_groove(&samples, phase_end_time_dcs, last_turn_max_altitude_ft)
+    })
+    .unwrap_or(VstolGrooveSamples {
+        entry: None,
+        samples: Vec::new(),
+        end_time_dcs: None,
+        end_basis: "no_groove_entry",
+    });
+    measure_vstol_groove(found, reference)
+}
+
+/// Axis, slope and deviations of the groove `found`.
+fn measure_vstol_groove(
+    found: VstolGrooveSamples,
+    reference: &VstolReference,
+) -> VstolGrooveReplay {
+    let VstolGrooveSamples {
+        entry,
+        samples,
+        mut end_time_dcs,
+        mut end_basis,
+    } = found;
+    let approach_axis = entry.is_some().then(|| {
+        let inbound = || samples.iter().filter(|sample| sample.inbound);
+        ApproachAxisChoice::from_positions(
+            inbound().map(|sample| (sample.x, sample.y)),
+            reference.tramline_starboard_of_port_axis_m(),
+        )
+        .settled_by_slope(
+            inbound().map(|sample| (sample.x, sample.y, sample.alt)),
+            reference,
+        )
+    });
+    let axis_y = approach_axis
+        .as_ref()
+        .map_or(0.0, ApproachAxisChoice::starboard_of_port_axis_m);
+    let over_the_stern = approach_axis
+        .as_ref()
+        .is_some_and(ApproachAxisChoice::over_the_stern);
+    let slope = if over_the_stern {
+        reference.over_the_stern_slope()
+    } else {
+        reference.port_slope()
+    };
+    let mut series: Vec<TrajectoryDeviation> = Vec::new();
+    // Time and distance of the samples captured so far, from the first graded one on, and how many
+    // of them come up to the last graded one.
+    let mut captures: Vec<(f64, f64)> = Vec::new();
+    let mut captures_to_last_graded = 0;
+    for sample in samples {
+        let VstolGrooveSample { time, x, alt, .. } = sample;
+        // Over the stern, what follows the ramp is level flight over the deck, graded as a phase.
+        if over_the_stern && x < slope.foot_astern_of_spot_m {
+            end_time_dcs = Some(time);
+            end_basis = "ramp";
+            break;
+        }
+        let y = sample.y - axis_y;
+        let graded = sample.inbound && within_groove_lineup(y, x);
+        if graded || !series.is_empty() {
+            captures.push((time, x));
+        }
+        if !graded {
+            continue;
+        }
+        if series.len() >= MAX_TRAJECTORY_SAMPLES {
+            break;
+        }
+        captures_to_last_graded = captures.len();
+        let (gs_deviation_deg, lineup_deg) =
+            trajectory_deviation_angles_deg(slope.height_error_m(alt, x), y, x);
+        let sink_rate_mps = sink_rate_since(series.last(), alt, time);
+        series.push(TrajectoryDeviation {
+            timestamp_dcs: time,
+            distance_m: x,
+            gs_deviation_deg,
+            lineup_deg,
+            lineup_deviation_m: y,
+            track_angle_deg: sample.track_angle_deg,
+            alt_m: alt,
+            bank_deg: sample.roll_deg,
+            sink_rate_mps,
+        });
+    }
+    captures.truncate(captures_to_last_graded);
+    // One sample alone below the ceiling is the noise forgiven everywhere else.
+    let below_ceiling = series
+        .iter()
+        .filter(|sample| m_to_ft(sample.alt_m) <= VSTOL_GROOVE_CEILING_FT)
+        .count();
+    VstolGrooveReplay {
+        entry,
+        approach_axis,
+        coverage: trajectory_coverage(&captures),
+        above_ceiling: below_ceiling < 2 && series.len() > below_ceiling,
+        series,
+        slope,
+        end_time_dcs,
+        end_basis,
+    }
+}
+
+/// The groove `replay_vstol_groove` grades, its last turn finished no higher than
+/// `last_turn_max_altitude_ft`.
+///
+/// A groove that passed abeam the spot is put aside and the search starts again: a later groove
+/// replaces it, and an aircraft that flew away from the ship afterwards discards it. A pass over
+/// the ship (AI AV-8Bs, 21 December 2026: straight over it at 800 ft before the pattern) never
+/// stands for the final. The search is over once the hover, the cross or the descent has begun.
+fn find_vstol_groove(
+    samples: &[ReplaySample],
+    phase_end_time_dcs: Option<f64>,
+    last_turn_max_altitude_ft: f64,
+) -> Option<VstolGrooveSamples> {
+    let mut groove: Vec<VstolGrooveSample> = Vec::new();
+    let mut gate_samples: VecDeque<ApproachSample> = VecDeque::new();
+    let mut previous_x = f64::MAX;
+    let mut previous_time: Option<f64> = None;
+    let mut case_i = CaseIGrooveDetector::with_last_turn_below(last_turn_max_altitude_ft);
+    let mut case_iii = CaseIIIGrooveDetector::default();
+    let mut entry: Option<GrooveEntryEvidence> = None;
+    let mut finished: Option<VstolGrooveSamples> = None;
+    let mut phase_end = None;
+
+    for ReplaySample {
+        time,
+        x,
+        y,
+        alt,
+        valid,
+        skew_ms,
+        roll_deg,
+    } in samples.iter().copied()
+    {
+        // A sample no later than the one before it says nothing new, and must not start the
+        // search again.
+        if previous_time.is_some_and(|previous| time <= previous) {
+            continue;
+        }
+        phase_end = phase_end_time_dcs.filter(|phase_end| time >= *phase_end);
+        if phase_end.is_some() {
+            break;
+        }
+        let capture_gap_ms = previous_time.map_or(0.0, |previous| (time - previous) * 1_000.0);
+        previous_time = Some(time);
+        if entry.is_some() && valid && x < TRAJECTORY_MIN_DISTANCE_M {
+            finished = Some(VstolGrooveSamples {
+                entry: entry.take(),
+                samples: std::mem::take(&mut groove),
+                end_time_dcs: Some(time),
+                end_basis: "abeam_the_spot",
+            });
+            case_i = CaseIGrooveDetector::with_last_turn_below(last_turn_max_altitude_ft);
+            case_iii = CaseIIIGrooveDetector::default();
+        }
+        if x <= 0.0 {
+            previous_x = x;
+            continue;
+        }
+
+        let is_inbound = x < previous_x;
+        let lineup_deg = y.atan2(x).to_degrees();
+        gate_samples.push_back(ApproachSample {
+            time,
+            x,
+            y,
+            alt,
+            valid: valid && is_inbound,
+            in_approach: m_to_ft(alt) <= VSTOL_GROOVE_CEILING_FT,
+            lined_up: lineup_deg.abs() <= 10.0,
+            skew_ms,
+        });
+        while gate_samples
+            .front()
+            .is_some_and(|sample| time - sample.time > GATE_BUFFER_WINDOW_S)
+        {
+            gate_samples.pop_front();
+        }
+
+        let observation = CaseIGrooveObservation {
+            time_dcs: time,
+            x,
+            altitude_relative_ft: m_to_ft(alt),
+            lineup_deg,
+            bank_deg: roll_deg,
+            valid,
+            inbound: is_inbound,
+            capture_gap_ms,
+        };
+        match case_i.observe(observation) {
+            CaseIGrooveUpdate::Confirmed if entry.is_none() => {
+                let quality =
+                    groove_quality_measurement(&gate_samples).unwrap_or(GrooveQualityMeasurement {
+                        track_angle_deg: 0.0,
+                        lineup_rate_deg_per_s: 0.0,
+                        inbound_progress_mps: 0.0,
+                    });
+                entry = Some(case_i.evidence(
+                    observation,
+                    quality,
+                    "unavailable_no_exact_dcs_utc_anchor",
+                    None,
+                ));
+                groove.clear();
+            }
+            // The aircraft flew away from the ship.
+            CaseIGrooveUpdate::BranchReset => {
+                entry = None;
+                finished = None;
+                case_iii = CaseIIIGrooveDetector::default();
+                groove.clear();
+            }
+            _ => {}
+        }
+        let straight_in = CaseIIIGrooveObservation {
+            time_dcs: time,
+            x,
+            altitude_relative_ft: m_to_ft(alt),
+            lineup_deg,
+            bank_deg: roll_deg,
+            valid,
+            inbound_progress_mps: 0.0,
+        };
+        if case_iii.observe(straight_in) && entry.is_none() {
+            let quality = groove_quality_measurement(&gate_samples);
+            let straight_in = CaseIIIGrooveObservation {
+                inbound_progress_mps: quality.map_or(0.0, |q| q.inbound_progress_mps),
+                ..straight_in
+            };
+            entry = Some(case_iii.evidence(
+                straight_in,
+                quality.map_or(0.0, |q| q.track_angle_deg),
+                "unavailable_no_exact_dcs_utc_anchor",
+                None,
+            ));
+            groove.clear();
+        }
+
+        if entry.is_some() && valid && x >= TRAJECTORY_MIN_DISTANCE_M {
+            groove.push(VstolGrooveSample {
+                time,
+                x,
+                y,
+                alt,
+                roll_deg,
+                track_angle_deg: groove_quality_measurement(&gate_samples)
+                    .map_or(0.0, |quality| quality.track_angle_deg),
+                inbound: is_inbound,
+            });
+        }
+        previous_x = x;
+    }
+
+    let Some(entry) = entry else {
+        return finished;
+    };
+    Some(VstolGrooveSamples {
+        entry: Some(entry),
+        samples: groove,
+        end_time_dcs: phase_end.or(previous_time),
+        end_basis: if phase_end.is_some() {
+            "phase_start"
+        } else {
+            "end_of_recording"
+        },
+    })
 }
 
 /// Whether a DCS LQM comment opens with a `GRADE:WO` waveoff/go-around grade (e.g. `LSO:
@@ -5679,18 +6520,12 @@ mod tests {
         }
     }
 
+    /// The rule for a scored segment from 10 to 20 s.
     fn assess_source_errors(
         observations: &mut [InvalidSourceObservation],
         anchors: &[SourceCaptureAnchor],
-        gates: &GateDeviations,
     ) -> InvalidSourceCoverageSummary {
-        assess_invalid_source_observation_coverage(
-            observations,
-            anchors,
-            Some(10.0),
-            Some(20.0),
-            gates,
-        )
+        assess_invalid_source_observation_coverage(observations, anchors, Some(10.0), Some(20.0))
     }
 
     #[test]
@@ -5705,7 +6540,6 @@ mod tests {
         let summary = assess_source_errors(
             &mut observations,
             &[source_anchor(9, 9, 15.0), source_anchor(11, 11, 15.2)],
-            &GateDeviations::default(),
         );
 
         assert_eq!(summary.covered_short_gap, 1);
@@ -5732,7 +6566,6 @@ mod tests {
         let summary = assess_source_errors(
             &mut observations,
             &[source_anchor(9, 9, 15.0), source_anchor(11, 11, 15.3)],
-            &GateDeviations::default(),
         );
         assert_eq!(summary.covered_short_gap, 1);
         assert_eq!(summary.blocking, 0);
@@ -5750,7 +6583,6 @@ mod tests {
         let summary = assess_source_errors(
             &mut observations,
             &[source_anchor(9, 9, 15.0), source_anchor(11, 11, 15.301)],
-            &GateDeviations::default(),
         );
         assert_eq!(summary.covered_short_gap, 0);
         assert_eq!(summary.blocking, 1);
@@ -5781,7 +6613,6 @@ mod tests {
         let summary = assess_source_errors(
             &mut observations,
             &[source_anchor(9, 9, 15.0), source_anchor(12, 12, 15.2)],
-            &GateDeviations::default(),
         );
         assert_eq!(summary.blocking, 2);
         assert!(observations
@@ -5807,7 +6638,7 @@ mod tests {
                 0,
             ),
         ];
-        let summary = assess_source_errors(&mut observations, &[], &GateDeviations::default());
+        let summary = assess_source_errors(&mut observations, &[]);
         assert_eq!(summary.outside_segment, 2);
         assert_eq!(summary.blocking, 0);
         assert_eq!(
@@ -5823,36 +6654,81 @@ mod tests {
         }));
     }
 
-    #[test]
-    fn source_error_inside_a_valid_gate_bracket_remains_blocking() {
-        let mut observations = vec![invalid_source_observation(
+    /// A track with a 10 Hz final from 1 400 m to 100 m (times 1.1 to 3.7 s), a valid 1/2 NM
+    /// gate bracketed 2.0-2.2 s, and one invalid aircraft reading at 2.1 s between two valid
+    /// source sequences captured at 2.0 and 2.2 s.
+    fn track_with_a_source_error_inside_the_half_nm_gate(
+        carrier: &'static CarrierInfo,
+        plane: &'static AirplaneInfo,
+    ) -> Track {
+        let mut track = Track::new("pilot", carrier, plane);
+        track.groove_entry_time = Some(1.0);
+        track.gate_deviations = GateDeviations {
+            at_three_quarter_nm: Some(gate(1.2)),
+            at_half_nm: Some(gate(2.1)),
+            at_quarter_nm: Some(gate(3.0)),
+            three_quarter_quality: valid_quality(),
+            half_quality: GateQuality {
+                bracket_gap_ms: Some(200.0),
+                bracket_start_time_dcs: Some(2.0),
+                bracket_end_time_dcs: Some(2.2),
+                ..valid_quality()
+            },
+            quarter_quality: valid_quality(),
+            case_iii_straight_in: false,
+        };
+        track.trajectory_deviations = clean_final(1_400.0, 100.0);
+        track.telemetry_quality.invalid_source_observations = vec![invalid_source_observation(
             10,
-            Some(15.1),
+            Some(2.1),
             SourceObservationEntity::Aircraft,
             "read_error",
             0,
         )];
-        let gates = GateDeviations {
-            half_quality: GateQuality {
-                status: GateStatus::Valid,
-                reason: None,
-                bracket_gap_ms: Some(200.0),
-                bracket_start_time_dcs: Some(15.0),
-                bracket_end_time_dcs: Some(15.2),
-                coverage_source: None,
-            },
-            ..GateDeviations::default()
-        };
-        let summary = assess_source_errors(
-            &mut observations,
-            &[source_anchor(9, 9, 15.0), source_anchor(11, 11, 15.2)],
-            &gates,
-        );
-        assert_eq!(summary.blocking, 1);
+        track.source_capture_anchors = vec![source_anchor(9, 9, 2.0), source_anchor(11, 11, 2.2)];
+        track
+    }
+
+    #[test]
+    fn a_catobar_source_error_on_a_gate_is_judged_like_any_other_short_hole() {
+        // The CATOBAR grade is read from the continuous trajectory: one invalid reading between
+        // two valid ones 200 ms apart is a short hole there, whether or not a gate falls in it.
+        let carrier = CarrierInfo::by_type("CVN_71").unwrap();
+        let plane = AirplaneInfo::by_type("FA-18C_hornet").unwrap();
+        let mut track = track_with_a_source_error_inside_the_half_nm_gate(carrier, plane);
+        track.grading = Some(Grading::Recovered {
+            cable: Some(3),
+            cable_estimated: Some(3),
+        });
+        let result = track.finish();
         assert_eq!(
-            observations[0].verdict_effect,
-            InvalidSourceVerdictEffect::BlockingCoverageGap
+            result.telemetry_quality.completeness,
+            Completeness::Complete
         );
+        assert_eq!(
+            result.telemetry_quality.invalid_source_observations[0].verdict_effect,
+            InvalidSourceVerdictEffect::DiagnosticCoveredShortGap
+        );
+        assert_eq!(result.pass_grade, PassGrade::Ok, "{}", result.grade_reason);
+    }
+
+    #[test]
+    fn a_vstol_source_error_on_a_gate_is_judged_like_any_other_short_hole() {
+        // The V/STOL grade by episodes reads continuous series, not the gates: the same short
+        // hole inside the 1/2 NM bracket stays diagnostic, as in CATOBAR.
+        let carrier = CarrierInfo::by_type("LHA_Tarawa").unwrap();
+        let plane = AirplaneInfo::by_type("AV8BNA").unwrap();
+        let mut track = track_with_a_source_error_inside_the_half_nm_gate(carrier, plane);
+        track.grading = Some(Grading::ApproachOnly);
+        let result = track.finish();
+        assert_eq!(
+            result.telemetry_quality.invalid_source_observations[0].verdict_effect,
+            InvalidSourceVerdictEffect::DiagnosticCoveredShortGap
+        );
+        assert!(!result
+            .telemetry_quality
+            .unavailability_causes
+            .contains(&Completeness::InvalidTelemetry));
     }
 
     #[test]
@@ -5869,7 +6745,6 @@ mod tests {
         let summary = assess_source_errors(
             &mut observations,
             &[source_anchor(9, 99, 15.0), source_anchor(11, 101, 15.2)],
-            &GateDeviations::default(),
         );
         assert_eq!(summary.covered_short_gap, 1);
         assert_eq!(
@@ -5894,11 +6769,7 @@ mod tests {
             "invalid_data",
             123_456,
         )];
-        let summary = assess_source_errors(
-            &mut observations,
-            &[source_anchor(9, 99, 15.0)],
-            &GateDeviations::default(),
-        );
+        let summary = assess_source_errors(&mut observations, &[source_anchor(9, 99, 15.0)]);
         assert_eq!(summary.indeterminate, 1);
         assert_eq!(summary.blocking, 1);
         assert_eq!(
@@ -6407,6 +7278,195 @@ mod tests {
         }
     }
 
+    /// A clean final captured at 10 Hz, 50 m apart, from 1 400 m to `last_distance_m`.
+    fn clean_final_to(last_distance_m: f64) -> Vec<TrajectoryDeviation> {
+        clean_final(1_400.0, last_distance_m)
+    }
+
+    /// A clean final captured at 10 Hz from 1.1 s, 50 m apart, between two distances.
+    fn clean_final(first_distance_m: f64, last_distance_m: f64) -> Vec<TrajectoryDeviation> {
+        (0..)
+            .map(f64::from)
+            .map(|step| trajectory_point(1.1 + 0.1 * step, first_distance_m - 50.0 * step))
+            .take_while(|sample| sample.distance_m >= last_distance_m)
+            .collect()
+    }
+
+    /// Three gates, the 1/2 NM one refused in the final turn (`outside_approach_altitude`).
+    fn gates_with_a_refused_half_nm() -> GateDeviations {
+        GateDeviations {
+            at_three_quarter_nm: Some(gate(0.4)),
+            at_half_nm: Some(gate(0.8)),
+            at_quarter_nm: Some(gate(1.9)),
+            three_quarter_quality: valid_quality(),
+            half_quality: GateQuality {
+                status: GateStatus::Invalid,
+                reason: Some("outside_approach_altitude".to_string()),
+                ..valid_quality()
+            },
+            quarter_quality: valid_quality(),
+            case_iii_straight_in: false,
+        }
+    }
+
+    #[test]
+    fn catobar_coverage_reads_the_continuous_trajectory_and_falls_back_to_gates_without_one() {
+        let no_gates = GateDeviations::default();
+
+        let covered = catobar_final_coverage(&no_gates, &clean_final_to(450.0), Some(1.0));
+        assert!(covered.covered);
+        assert_eq!(covered.basis, "continuous_trajectory");
+        assert_eq!(covered.reason, "covered");
+        assert_eq!(covered.from_distance_m, Some(1_400.0));
+        assert_eq!(covered.closest_distance_m, Some(450.0));
+
+        let short = catobar_final_coverage(&no_gates, &clean_final_to(500.0), Some(1.0));
+        assert!(!short.covered);
+        assert_eq!(short.reason, "no_sample_inside_quarter_nm");
+        assert_eq!(short.closest_distance_m, Some(500.0));
+
+        // A 400 ms hole at 900 m: over the 300 ms limit wherever it falls.
+        let mut holed = clean_final_to(450.0);
+        for sample in holed.iter_mut().skip(10) {
+            sample.timestamp_dcs += 0.3;
+        }
+        let gap = catobar_final_coverage(&no_gates, &holed, Some(1.0));
+        assert!(!gap.covered);
+        assert_eq!(gap.reason, "capture_gap_over_300_ms");
+        assert!((gap.max_sample_gap_ms.unwrap() - 400.0).abs() < 1.0e-6);
+        assert_eq!(gap.max_sample_gap_at_distance_m, Some(900.0));
+
+        // A 290 ms interval is covered.
+        let mut edge = clean_final_to(450.0);
+        for sample in edge.iter_mut().skip(10) {
+            sample.timestamp_dcs += 0.19;
+        }
+        assert!(catobar_final_coverage(&no_gates, &edge, Some(1.0)).covered);
+
+        let mut repeated = clean_final_to(450.0);
+        repeated[5].timestamp_dcs = repeated[4].timestamp_dcs;
+        assert_eq!(
+            catobar_final_coverage(&no_gates, &repeated, Some(1.0)).reason,
+            "non_increasing_sample_time"
+        );
+
+        // Without a trajectory (an old report replayed), the gates decide.
+        let fallback = catobar_final_coverage(&no_gates, &[], Some(1.0));
+        assert!(!fallback.covered);
+        assert_eq!(fallback.basis, "gates");
+        assert_eq!(fallback.reason, "gates_insufficient");
+        let gates = GateDeviations {
+            at_three_quarter_nm: Some(gate(1.0)),
+            at_half_nm: Some(gate(2.0)),
+            at_quarter_nm: Some(gate(3.0)),
+            three_quarter_quality: valid_quality(),
+            half_quality: valid_quality(),
+            quarter_quality: valid_quality(),
+            case_iii_straight_in: false,
+        };
+        let fallback = catobar_final_coverage(&gates, &[], Some(0.5));
+        assert!(fallback.covered);
+        assert_eq!(fallback.reason, "gates_valid");
+    }
+
+    #[test]
+    fn a_trap_with_a_gate_refused_before_a_late_groove_entry_is_graded_on_its_trajectory() {
+        // A roll-out inside 1/2 NM (35 of the 134 local trajectories start there): the 1/2 NM
+        // gate was read in the turn and refused, and the trajectory, which starts at the
+        // roll-out, cannot bracket it. The gate no longer decides: the trajectory covers the
+        // final from the roll-out to the deck without a hole.
+        let carrier = CarrierInfo::by_type("CVN_71").unwrap();
+        let plane = AirplaneInfo::by_type("FA-18C_hornet").unwrap();
+        let mut track = Track::new("pilot", carrier, plane);
+        track.groove_entry_time = Some(1.0);
+        track.grading = Some(Grading::Recovered {
+            cable: Some(3),
+            cable_estimated: Some(3),
+        });
+        track.gate_deviations = gates_with_a_refused_half_nm();
+        track.trajectory_deviations = clean_final(900.0, 100.0);
+
+        let result = track.finish();
+        assert_eq!(
+            result.telemetry_quality.completeness,
+            Completeness::Complete
+        );
+        assert_eq!(result.pass_grade, PassGrade::Ok, "{}", result.grade_reason);
+        let coverage = result.final_coverage.expect("CATOBAR coverage");
+        assert!(coverage.covered);
+        assert_eq!(coverage.basis, "continuous_trajectory");
+        assert_eq!(coverage.from_distance_m, Some(900.0));
+        // The refused gate keeps its reason for the debrief.
+        assert_eq!(
+            result.gate_deviations.half_quality.reason.as_deref(),
+            Some("outside_approach_altitude")
+        );
+    }
+
+    #[test]
+    fn a_trap_whose_recorded_approach_stops_before_the_quarter_mile_is_not_graded() {
+        // 12 September 2026, LSO-20260912-134144: the trajectory stopped 1 083 m out and
+        // nothing was captured over the last kilometre. Valid gates cannot stand in for it.
+        let carrier = CarrierInfo::by_type("CVN_71").unwrap();
+        let plane = AirplaneInfo::by_type("FA-18C_hornet").unwrap();
+        let mut track = Track::new("pilot", carrier, plane);
+        track.groove_entry_time = Some(1.0);
+        track.grading = Some(Grading::Recovered {
+            cable: Some(3),
+            cable_estimated: Some(3),
+        });
+        track.gate_deviations = GateDeviations {
+            at_three_quarter_nm: Some(gate(1.2)),
+            at_half_nm: Some(gate(2.0)),
+            at_quarter_nm: Some(gate(3.0)),
+            three_quarter_quality: valid_quality(),
+            half_quality: valid_quality(),
+            quarter_quality: valid_quality(),
+            case_iii_straight_in: false,
+        };
+        track.trajectory_deviations = clean_final_to(1_100.0);
+
+        let result = track.finish();
+        assert_eq!(
+            result.telemetry_quality.completeness,
+            Completeness::InsufficientCoverage
+        );
+        assert_eq!(result.pass_grade.points(), None);
+        assert!(
+            result
+                .grade_reason
+                .contains("the recorded approach stopped 1100 m from the touchdown point"),
+            "{}",
+            result.grade_reason
+        );
+        assert_eq!(
+            result.final_coverage.map(|coverage| coverage.reason),
+            Some("no_sample_inside_quarter_nm")
+        );
+    }
+
+    #[test]
+    fn vstol_coverage_comes_from_the_grading_by_episodes_not_from_the_gates() {
+        let carrier = CarrierInfo::by_type("LHA_Tarawa").unwrap();
+        let plane = AirplaneInfo::by_type("AV8BNA").unwrap();
+        let mut track = Track::new("pilot", carrier, plane);
+        track.grading = Some(Grading::ApproachOnly);
+        track.gate_deviations = gates_with_a_refused_half_nm();
+        track.trajectory_deviations = clean_final(900.0, 100.0);
+        let result = track.finish();
+        assert!(result.final_coverage.is_none());
+        // No recorded sample, so no groove entry: the pass itself was not observed.
+        assert_eq!(
+            result.telemetry_quality.completeness,
+            Completeness::InsufficientCoverage
+        );
+        assert_eq!(
+            result.vstol_assessment.as_ref().map(|a| a.cause.as_str()),
+            Some("no_groove_entry")
+        );
+        assert_eq!(result.grade_points, None);
+    }
+
     #[test]
     fn continuous_trajectory_bracket_recovers_missing_required_gate_coverage() {
         let carrier = CarrierInfo::by_type("CVN_71").unwrap();
@@ -6423,14 +7483,14 @@ mod tests {
             quarter_quality: valid_quality(),
             case_iii_straight_in: false,
         };
-        track.trajectory_deviations = vec![
-            trajectory_point(1.1, 1_400.0),
-            trajectory_point(1.2, 1_380.0),
-            trajectory_point(1.9, 940.0),
-            trajectory_point(2.0, 910.0),
-            trajectory_point(2.9, 480.0),
-            trajectory_point(3.0, 450.0),
-        ];
+        // Continuous at 10 Hz from 1 400 m to 450 m: the 1/2 NM gate is bracketed by two
+        // samples 100 ms apart.
+        track.trajectory_deviations = (0..20)
+            .map(|step| {
+                let step = f64::from(step);
+                trajectory_point(1.1 + 0.1 * step, 1_400.0 - 50.0 * step)
+            })
+            .collect();
 
         let result = track.finish();
         assert_eq!(
@@ -6492,7 +7552,7 @@ mod tests {
     }
 
     #[test]
-    fn vstol_approach_only_is_graded_without_points_too() {
+    fn vstol_approach_only_earns_no_points_either() {
         let carrier = CarrierInfo::by_type("LHA_Tarawa").unwrap();
         let plane = AirplaneInfo::by_type("AV8BNA").unwrap();
         let mut track = Track::new("pilot", carrier, plane);
@@ -6509,15 +7569,16 @@ mod tests {
 
         let result = track.finish();
         assert_eq!(result.grading, Grading::ApproachOnly);
-        assert_eq!(result.pass_grade, PassGrade::Ok);
         assert_eq!(result.grade_points, None);
+        // The former gate grade read the approach OK, without points either.
+        let former = result.vstol_gate_grade.expect("former gate grade");
+        assert_eq!(former.grade, "OK");
     }
 
     #[test]
-    fn vstol_recovery_keeps_approach_average_plus_spot_bonus_when_the_bonus_changes_the_grade() {
-        // VSTOL.md: final points = averaged approach points + spot bonus, capped at 5.0. The
-        // points used to be reset to the round value of the final grade whenever the bonus moved
-        // the pass to another grade than its approach grade.
+    fn the_former_vstol_gate_grade_keeps_approach_average_plus_spot_bonus() {
+        // The V/STOL grade up to `project-derived-v7`, kept beside the production grade: points
+        // = averaged approach points + spot bonus, capped at 5.0, the grade read from them.
         let carrier_info = CarrierInfo::by_type("LHA_Tarawa").unwrap();
         let plane_info = AirplaneInfo::by_type("AV8BNA").unwrap();
         let spot = match &carrier_info.recovery {
@@ -6575,10 +7636,13 @@ mod tests {
 
             let result = track.finish();
             let case = format!("lineup {lineup_deg} deg, {past_spot_m} m past the spot");
-            assert_eq!(result.approach_grade, approach_grade, "{case}");
-            assert_eq!(result.pass_grade, final_grade, "{case}");
-            let awarded = result.grade_points.expect("a recovered pass earns points");
+            let former = result.vstol_gate_grade.expect("former gate grade");
+            assert_eq!(former.approach_grade, approach_grade.label(), "{case}");
+            assert_eq!(former.grade, final_grade.label(), "{case}");
+            let awarded = former.points.expect("a recovered pass had points");
             assert!((awarded - points).abs() < 1e-9, "{case}: {awarded}");
+            // Without any recorded sample, the production grade has nothing to grade.
+            assert_eq!(result.grade_points, None, "{case}");
         }
     }
 
@@ -6677,6 +7741,52 @@ mod tests {
                 assert!((quality.bracket_gap_ms.expect("bracket gap") - 400.0).abs() < 0.001);
             }
         }
+    }
+
+    #[test]
+    fn a_refused_gate_keeps_its_reason_when_later_retries_go_stale() {
+        // Still turning onto the axis when the gate is crossed, lined up only once the bracket
+        // with the last outside sample has grown past 300 ms.
+        let samples = VecDeque::from([approach_sample(1.0, GATE_HALF_NM + 20.0)]);
+        let mut datum = None;
+        let mut quality = GateQuality::default();
+        for k in 1..20 {
+            let mut current = approach_sample(1.0 + 0.05 * f64::from(k), GATE_HALF_NM - 5.0);
+            current.lined_up = k >= 8;
+            capture_gate_from_window(
+                &samples,
+                &current,
+                GATE_HALF_NM,
+                0.0,
+                3.5,
+                &mut datum,
+                &mut quality,
+            );
+        }
+        assert!(datum.is_none());
+        assert_eq!(quality.status, GateStatus::Invalid);
+        assert_eq!(quality.reason.as_deref(), Some("outside_approach_lineup"));
+        assert!(quality.bracket_gap_ms.expect("bracket gap") <= SAMPLE_GAP_WARNING_MS);
+    }
+
+    #[test]
+    fn a_gate_bracket_that_is_stale_from_the_start_reads_stale() {
+        let samples = VecDeque::from([approach_sample(1.0, GATE_HALF_NM + 20.0)]);
+        let mut datum = None;
+        let mut quality = GateQuality::default();
+        for time in [1.4, 1.45, 1.5] {
+            capture_gate_from_window(
+                &samples,
+                &approach_sample(time, GATE_HALF_NM - 5.0),
+                GATE_HALF_NM,
+                0.0,
+                3.5,
+                &mut datum,
+                &mut quality,
+            );
+        }
+        assert_eq!(quality.status, GateStatus::Invalid);
+        assert_eq!(quality.reason.as_deref(), Some("stale_gate_bracket"));
     }
 
     #[test]
@@ -7186,36 +8296,30 @@ mod tests {
         // (`PERSISTENCE_MIN_CONSECUTIVE_SAMPLES` in grading.rs) that now requires a spike to
         // repeat on at least one neighboring sample before it counts, ruling out a single
         // aberrant telemetry frame.
-        track.trajectory_deviations = vec![
-            TrajectoryDeviation {
-                timestamp_dcs: 2.5,
-                distance_m: 700.0,
-                gs_deviation_deg: 1.5,
-                lineup_deg: 0.0,
-                lineup_deviation_m: 0.0,
-                track_angle_deg: 0.0,
-                alt_m: 0.0,
-                bank_deg: 0.0,
-                sink_rate_mps: 0.0,
-            },
-            TrajectoryDeviation {
-                timestamp_dcs: 2.6,
-                distance_m: 690.0,
-                gs_deviation_deg: 1.5,
-                lineup_deg: 0.0,
-                lineup_deviation_m: 0.0,
-                track_angle_deg: 0.0,
-                alt_m: 0.0,
-                bank_deg: 0.0,
-                sink_rate_mps: 0.0,
-            },
-        ];
+        // The series runs on to 450 m, inside the 1/4 NM gate, without a hole, and ends
+        // inside the excursion.
+        track.trajectory_deviations = medium_excursion_to_quarter_nm();
 
-        // A 1.5 deg medium in the middle zone (weight 1.2) is (OK) under the production policy;
+        // A 1.5 deg medium peaking in the middle zone is (OK) under the production policy;
         // the baseline added a level because the series ends inside the excursion.
         let result = track.finish();
         assert_eq!(result.pass_grade, PassGrade::OkParentheses);
-        assert_eq!(result.trajectory_deviations.len(), 2);
+        assert_eq!(result.trajectory_deviations.len(), 26);
+    }
+
+    /// A 1.5 deg glideslope excursion captured at 10 Hz from 700 m to 450 m, still open when
+    /// the series ends.
+    fn medium_excursion_to_quarter_nm() -> Vec<TrajectoryDeviation> {
+        (0..26)
+            .map(|step| {
+                let step = f64::from(step);
+                TrajectoryDeviation {
+                    gs_deviation_deg: 1.5,
+                    lineup_deg: 0.0,
+                    ..trajectory_point(2.5 + 0.1 * step, 700.0 - 10.0 * step)
+                }
+            })
+            .collect()
     }
 
     #[test]
@@ -7245,14 +8349,7 @@ mod tests {
                 cable: Some(3),
                 cable_estimated: Some(3),
             });
-            track.trajectory_deviations = [(2.5, 700.0), (2.6, 690.0)]
-                .into_iter()
-                .map(|(timestamp_dcs, distance_m)| TrajectoryDeviation {
-                    gs_deviation_deg: 1.5,
-                    lineup_deg: 0.0,
-                    ..trajectory_point(timestamp_dcs, distance_m)
-                })
-                .collect();
+            track.trajectory_deviations = medium_excursion_to_quarter_nm();
             track.finish()
         };
 
@@ -7913,6 +9010,7 @@ mod tests {
         for completeness in [
             Completeness::Complete,
             Completeness::InsufficientGates,
+            Completeness::InsufficientCoverage,
             Completeness::TelemetryGap,
             Completeness::InvalidTelemetry,
             Completeness::UnconfirmedArrest,
@@ -9247,6 +10345,8 @@ mod tests {
         assert_eq!(own.grading, Grading::WaveoffUnknown);
         assert_eq!(own.pass_grade, PassGrade::OwnWaveoff);
         assert_eq!(own.grade_points, None);
+        // The reason names the initiator too, instead of saying that nobody can tell.
+        assert_eq!(own.grade_reason, "OWO: own waveoff named by the DCS LSO.");
 
         let mut lso = with_groove();
         assert!(lso.set_dcs_grading(
@@ -9256,6 +10356,7 @@ mod tests {
         assert_eq!(lso.grading, Grading::WaveoffUnknown);
         assert_eq!(lso.pass_grade, PassGrade::Waveoff);
         assert_eq!(lso.grade_points, Some(1.0));
+        assert_eq!(lso.grade_reason, "WO: waveoff ordered by the DCS LSO.");
     }
 
     #[test]
@@ -9421,6 +10522,8 @@ mod tests {
             landing_point: DVec3::zero(),
             approach_axis_port_m: 27.24,
             target_altitude_ft: 120.0,
+            ramp_astern_of_spot_m: 59.29,
+            ols_glide_slope_deg: 3.5,
         };
 
         assert_eq!(

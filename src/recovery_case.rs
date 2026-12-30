@@ -10,7 +10,9 @@
 //! - **NATOPS minima** (`natops-minima-v1`), diagnostic only (decision D6), NAVAIR 00-80T-105
 //!   §4.2/§6.4: Case III at night (sunset + 30 min to sunrise − 30 min) or with a ceiling below
 //!   1,000 ft or visibility below 5 NM; else Case I with a ceiling of 3,000 ft or more; else
-//!   Case II.
+//!   Case II. On a V/STOL ship (`natops-vstol-minima-v1`), NAVAIR 00-80T-111 §6.3 to §6.5: same
+//!   weather minima, but the night alone is Case III only without night vision devices, which LSO
+//!   cannot know ([`NatopsRule::Vstol`]).
 //!
 //! Missing inputs follow three-valued logic: one sufficient Case III reason decides even when
 //! other inputs are unknown; otherwise any unknown input gives `Indeterminate`, never a guess.
@@ -21,16 +23,18 @@ use serde::Serialize;
 use time::{Date, Duration, Month, PrimitiveDateTime, Time};
 
 use crate::cloud_presets::{CloudPresetTable, CLOUD_PRESETS};
+use crate::data::CarrierInfo;
 use crate::flown_approach::{FlownApproach, FlownApproachEvidence};
 use crate::mission_weather::{MissionWeatherQuery, MissionWeatherSnapshot};
 
 pub const ED_RULE_VERSION: &str = "dcs-ed-statement-v1";
 pub const NATOPS_RULE_VERSION: &str = "natops-minima-v1";
+pub const NATOPS_VSTOL_RULE_VERSION: &str = "natops-vstol-minima-v1";
 
 /// PROJECT-DERIVED hypothesis for ED's "dark": sun below the end of civil twilight.
 pub const DARK_SUN_ELEVATION_DEG: f64 = -6.0;
 /// NATOPS night starts this long after sunset and ends this long before sunrise (`OFFICIAL`,
-/// NAVAIR 00-80T-105 §4.2).
+/// NAVAIR 00-80T-105 §4.2; the same window counts the V/STOL night landings, 00-80T-111 §18.1.1).
 pub const NATOPS_NIGHT_MARGIN_MIN: f64 = 30.0;
 /// NATOPS "ceiling": lowest layer covering at least this much of the sky, out of 10
 /// (broken or overcast). `PROJECT-DERIVED`: 00-80T-105 does not define ceiling.
@@ -80,6 +84,9 @@ pub enum CaseReason {
     VisibilityBelow5Nm,
     CeilingAtOrAbove3000Ft,
     CeilingBelow3000Ft,
+    /// V/STOL night in Case I or II weather: Case III unaided, Case I or II with night vision
+    /// devices.
+    NightVisionAidUnknown,
     // Unknown inputs
     WeatherUnavailable,
     DynamicWeather,
@@ -149,12 +156,52 @@ pub struct RecoveryConditions {
     pub unknown_inputs: Vec<CaseReason>,
 }
 
+/// The NATOPS manual that applies to the ship.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NatopsRule {
+    /// NAVAIR 00-80T-105: any recovery at night is Case III.
+    Carrier,
+    /// NAVAIR 00-80T-111: "Case 3 [...] less than 1,000/5 or during night unaided recoveries"
+    /// (§6.5.1); Case 1 is "the preferred recovery method for day and night VMC operations"
+    /// (§6.3.1) and Case 2 is flown "during the day or during NVD recoveries" (§6.4.1).
+    Vstol,
+}
+
+impl NatopsRule {
+    pub fn for_ship(carrier: &CarrierInfo) -> Self {
+        if carrier.is_vstol() {
+            Self::Vstol
+        } else {
+            Self::Carrier
+        }
+    }
+
+    pub fn version(self) -> &'static str {
+        match self {
+            Self::Carrier => NATOPS_RULE_VERSION,
+            Self::Vstol => NATOPS_VSTOL_RULE_VERSION,
+        }
+    }
+}
+
+/// The two readings of a V/STOL night whose weather is not Case III by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct NightReadings {
+    /// With night vision devices: the case of the weather alone.
+    pub aided: OrderedCase,
+    /// Without: always Case III.
+    pub unaided: OrderedCase,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NatopsAssessment {
     pub case: OrderedCase,
     pub rule_version: &'static str,
     pub reasons: Vec<CaseReason>,
     pub unknown_inputs: Vec<CaseReason>,
+    /// Present only when the case hangs on night vision devices (V/STOL).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub night_readings: Option<NightReadings>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -185,11 +232,12 @@ pub struct RecoveryCaseReport {
     pub source: &'static str,
     pub at_attempt_start: Option<CaseAssessment>,
     pub at_groove_entry: Option<CaseAssessment>,
-    /// What the pilot flew (`crate::flown_approach`); absent for V/STOL.
+    /// What the pilot flew (`crate::flown_approach`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flown_approach: Option<FlownApproachEvidence>,
     /// `true` when the flown approach contradicts the ordered case (overhead pattern in Case III
-    /// conditions, straight-in in Case I/II conditions); `None` when either is unknown.
+    /// conditions, straight-in in Case I/II conditions); `None` when either is unknown, or when
+    /// it depends on night vision devices ([`vstol_approach_mismatch`]).
     pub mismatch: Option<bool>,
     /// `approach_does_not_match_ordered_case` when `mismatch` is true. Never a grade penalty.
     pub diagnostics: Vec<&'static str>,
@@ -202,6 +250,7 @@ impl RecoveryCaseReport {
         at_attempt_start: Option<CaseAssessment>,
         at_groove_entry: Option<CaseAssessment>,
         flown_approach: Option<FlownApproachEvidence>,
+        natops_rule: NatopsRule,
     ) -> Self {
         let (summary, source) = match (&at_groove_entry, &at_attempt_start) {
             (Some(entry), _) => (Some(entry), "groove_entry"),
@@ -209,9 +258,12 @@ impl RecoveryCaseReport {
             (None, None) => (None, "none"),
         };
         let ordered = summary.map_or(OrderedCase::Indeterminate, |a| a.ordered);
-        let mismatch = flown_approach
-            .as_ref()
-            .and_then(|flown| approach_mismatch(ordered, flown.kind));
+        let mismatch = summary
+            .zip(flown_approach.as_ref())
+            .and_then(|(assessment, flown)| match natops_rule {
+                NatopsRule::Carrier => approach_mismatch(ordered, flown.kind),
+                NatopsRule::Vstol => vstol_approach_mismatch(assessment, flown.kind),
+            });
         Self {
             ordered,
             natops_case: summary.map_or(OrderedCase::Indeterminate, |a| a.natops.case),
@@ -230,7 +282,8 @@ impl RecoveryCaseReport {
     }
 
     /// Short label for pilot-facing surfaces, e.g. `"Case III (night)"`; `None` when the case
-    /// is indeterminate.
+    /// is indeterminate. On a V/STOL ship ordered Case III for darkness alone, the case an aided
+    /// pilot may fly is named too: LSO cannot tell whether the pilot wears night vision devices.
     pub fn label(&self) -> Option<String> {
         let case = match self.ordered {
             OrderedCase::I => "Case I",
@@ -238,11 +291,26 @@ impl RecoveryCaseReport {
             OrderedCase::III => "Case III",
             OrderedCase::Indeterminate => return None,
         };
-        Some(if self.night == Some(true) {
-            format!("{case} (night)")
-        } else {
-            case.to_string()
+        Some(match (self.night, self.aided_night_case()) {
+            (Some(true), Some(aided)) => format!("{case} (night), or {aided} with NVG"),
+            (Some(true), None) => format!("{case} (night)"),
+            _ => case.to_string(),
         })
+    }
+
+    /// The case left to a pilot with night vision devices when darkness alone orders Case III.
+    /// Only a V/STOL assessment carries `night_readings` ([`NatopsRule::Vstol`]).
+    fn aided_night_case(&self) -> Option<&'static str> {
+        let summary = self
+            .at_groove_entry
+            .as_ref()
+            .or(self.at_attempt_start.as_ref())
+            .filter(|assessment| assessment.reasons == [CaseReason::Dark])?;
+        match summary.natops.night_readings?.aided {
+            OrderedCase::I => Some("Case I"),
+            OrderedCase::II => Some("Case II"),
+            OrderedCase::III | OrderedCase::Indeterminate => None,
+        }
     }
 }
 
@@ -253,6 +321,25 @@ pub fn approach_mismatch(ordered: OrderedCase, flown: FlownApproach) -> Option<b
         (OrderedCase::III, FlownApproach::OverheadPattern) => Some(true),
         (OrderedCase::I | OrderedCase::II, FlownApproach::StraightIn) => Some(true),
         _ => Some(false),
+    }
+}
+
+/// Same question on a V/STOL ship, where the night by itself forbids neither approach: straight in
+/// is the unaided recovery, the overhead pattern the aided one (NAVAIR 00-80T-111 §6.3.3, §6.5).
+/// LSO cannot tell which applies, so an overhead pattern ordered straight in for darkness alone is
+/// left unknown, and one flown under Case III weather still contradicts it. By day, and in every
+/// other combination, the common answer stands.
+pub fn vstol_approach_mismatch(assessment: &CaseAssessment, flown: FlownApproach) -> Option<bool> {
+    let common = approach_mismatch(assessment.ordered, flown)?;
+    let night = assessment.conditions.natops_night == Some(true)
+        || assessment.conditions.dark == Some(true);
+    if !night {
+        return Some(common);
+    }
+    match flown {
+        FlownApproach::StraightIn => Some(false),
+        FlownApproach::OverheadPattern if assessment.reasons == [CaseReason::Dark] => None,
+        _ => Some(common),
     }
 }
 
@@ -272,13 +359,15 @@ impl OrderedCase {
 pub fn assess_recovery_case(
     query: &MissionWeatherQuery,
     carrier_lat_lon: Option<(f64, f64)>,
+    natops_rule: NatopsRule,
 ) -> CaseAssessment {
-    assess_with_presets(query, carrier_lat_lon, &CLOUD_PRESETS)
+    assess_with_presets(query, carrier_lat_lon, natops_rule, &CLOUD_PRESETS)
 }
 
 pub fn assess_with_presets(
     query: &MissionWeatherQuery,
     carrier_lat_lon: Option<(f64, f64)>,
+    natops_rule: NatopsRule,
     presets: &CloudPresetTable,
 ) -> CaseAssessment {
     let conditions = match query {
@@ -288,7 +377,13 @@ pub fn assess_with_presets(
         MissionWeatherQuery::Unavailable(_) => unavailable_conditions(carrier_lat_lon),
     };
     let (ordered, reasons) = classify_ed(&conditions);
-    let (natops_case, natops_reasons) = classify_natops(&conditions);
+    let (natops_case, natops_reasons, night_readings) = match natops_rule {
+        NatopsRule::Carrier => {
+            let (case, reasons) = classify_natops(&conditions);
+            (case, reasons, None)
+        }
+        NatopsRule::Vstol => classify_natops_vstol(&conditions),
+    };
     let unknown = |case: OrderedCase| {
         if case == OrderedCase::Indeterminate {
             conditions.unknown_inputs.clone()
@@ -296,6 +391,10 @@ pub fn assess_with_presets(
             Vec::new()
         }
     };
+    let mut natops_unknown_inputs = unknown(natops_case);
+    if night_readings.is_some() {
+        natops_unknown_inputs.push(CaseReason::NightVisionAidUnknown);
+    }
     CaseAssessment {
         ordered,
         rule_version: ED_RULE_VERSION,
@@ -303,9 +402,10 @@ pub fn assess_with_presets(
         unknown_inputs: unknown(ordered),
         natops: NatopsAssessment {
             case: natops_case,
-            rule_version: NATOPS_RULE_VERSION,
+            rule_version: natops_rule.version(),
             reasons: natops_reasons,
-            unknown_inputs: unknown(natops_case),
+            unknown_inputs: natops_unknown_inputs,
+            night_readings,
         },
         assumptions: ASSUMPTIONS,
         conditions,
@@ -714,8 +814,34 @@ pub fn classify_ed(c: &RecoveryConditions) -> (OrderedCase, Vec<CaseReason>) {
 
 /// NATOPS minima, diagnostic only.
 pub fn classify_natops(c: &RecoveryConditions) -> (OrderedCase, Vec<CaseReason>) {
+    natops_case(c, c.natops_night)
+}
+
+/// V/STOL NATOPS minima, diagnostic only ([`NatopsRule::Vstol`]). The weather decides alone by day,
+/// and at night when it is below the Case II minima. Any other night gives `Indeterminate` with
+/// both readings.
+pub fn classify_natops_vstol(
+    c: &RecoveryConditions,
+) -> (OrderedCase, Vec<CaseReason>, Option<NightReadings>) {
+    let (weather_case, reasons) = natops_case(c, Some(false));
+    if weather_case == OrderedCase::III || c.natops_night == Some(false) {
+        return (weather_case, reasons, None);
+    }
+    let night_readings = (c.natops_night == Some(true)).then_some(NightReadings {
+        aided: weather_case,
+        unaided: OrderedCase::III,
+    });
+    (OrderedCase::Indeterminate, Vec::new(), night_readings)
+}
+
+/// The minima common to both manuals; `night_case_iii` is whether the night alone makes it
+/// Case III.
+fn natops_case(
+    c: &RecoveryConditions,
+    night_case_iii: Option<bool>,
+) -> (OrderedCase, Vec<CaseReason>) {
     let case_iii = [
-        (c.natops_night, CaseReason::NatopsNight),
+        (night_case_iii, CaseReason::NatopsNight),
         (
             ceiling_below(c.natops_ceiling, 1000.0),
             CaseReason::CeilingBelow1000Ft,
@@ -781,7 +907,7 @@ mod tests {
     const NEXT_DAY_0200: f64 = 26.0 * 3600.0;
 
     fn cases(query: &MissionWeatherQuery) -> (OrderedCase, OrderedCase) {
-        let a = assess_recovery_case(query, CARRIER);
+        let a = assess_recovery_case(query, CARRIER, NatopsRule::Carrier);
         (a.ordered, a.natops.case)
     }
 
@@ -793,7 +919,7 @@ mod tests {
             &(manual(5.0, 3000.0, 0)
                 + r#", "runtime_fog_visibility_m": 2000, "runtime_fog_thickness_m": 1000"#),
         );
-        let a = assess_recovery_case(&q, CARRIER);
+        let a = assess_recovery_case(&q, CARRIER, NatopsRule::Carrier);
         assert_eq!(a.ordered, OrderedCase::III);
         assert_eq!(a.reasons, vec![CaseReason::FogBelow5Nm]);
         assert_eq!(a.natops.case, OrderedCase::III);
@@ -810,7 +936,7 @@ mod tests {
     #[test]
     fn dense_low_overcast_is_case_iii() {
         let q = reply(NOON, &manual(9.0, 250.0, 0));
-        let a = assess_recovery_case(&q, CARRIER);
+        let a = assess_recovery_case(&q, CARRIER, NatopsRule::Carrier);
         assert_eq!(a.ordered, OrderedCase::III);
         assert_eq!(a.reasons, vec![CaseReason::DenseCloudLowCeiling]);
         assert_eq!(a.natops.case, OrderedCase::III);
@@ -819,7 +945,7 @@ mod tests {
     #[test]
     fn dense_overcast_with_rain_is_case_iii_even_high() {
         let q = reply(NOON, &manual(9.0, 2000.0, 1));
-        let a = assess_recovery_case(&q, CARRIER);
+        let a = assess_recovery_case(&q, CARRIER, NatopsRule::Carrier);
         assert_eq!(a.ordered, OrderedCase::III);
         assert_eq!(a.reasons, vec![CaseReason::DenseCloudPrecipitation]);
     }
@@ -840,7 +966,7 @@ mod tests {
     fn ceiling_of_exactly_1000_ft_with_density_7_is_case_ii() {
         // 304.8 m is 1,000 ft: neither below 1,000 nor above it.
         let q = reply(NOON, &manual(7.0, 304.8, 0));
-        let a = assess_recovery_case(&q, CARRIER);
+        let a = assess_recovery_case(&q, CARRIER, NatopsRule::Carrier);
         assert_eq!(a.conditions.ceiling, Some(Ceiling::Ft(1000.0)));
         assert_eq!(a.ordered, OrderedCase::II);
     }
@@ -880,7 +1006,7 @@ mod tests {
     #[test]
     fn night_is_case_iii_whatever_the_sky() {
         let q = reply(NEXT_DAY_0200, &manual(0.0, 1000.0, 0));
-        let a = assess_recovery_case(&q, CARRIER);
+        let a = assess_recovery_case(&q, CARRIER, NatopsRule::Carrier);
         assert_eq!(a.ordered, OrderedCase::III);
         assert_eq!(a.reasons, vec![CaseReason::Dark]);
         assert_eq!(a.natops.reasons, vec![CaseReason::NatopsNight]);
@@ -889,17 +1015,18 @@ mod tests {
     #[test]
     fn dynamic_weather_is_indeterminate_by_day_and_case_iii_at_night() {
         let dynamic = r#", "atmosphere_type": 1"#;
-        let day = assess_recovery_case(&reply(NOON, dynamic), CARRIER);
+        let day = assess_recovery_case(&reply(NOON, dynamic), CARRIER, NatopsRule::Carrier);
         assert_eq!(day.ordered, OrderedCase::Indeterminate);
         assert!(day.unknown_inputs.contains(&CaseReason::DynamicWeather));
-        let night = assess_recovery_case(&reply(NEXT_DAY_0200, dynamic), CARRIER);
+        let night =
+            assess_recovery_case(&reply(NEXT_DAY_0200, dynamic), CARRIER, NatopsRule::Carrier);
         assert_eq!(night.ordered, OrderedCase::III);
     }
 
     #[test]
     fn missing_carrier_position_is_indeterminate_by_day() {
         let q = reply(NOON, &manual(0.0, 1000.0, 0));
-        let a = assess_recovery_case(&q, None);
+        let a = assess_recovery_case(&q, None, NatopsRule::Carrier);
         assert_eq!(a.ordered, OrderedCase::Indeterminate);
         assert!(a
             .unknown_inputs
@@ -911,21 +1038,21 @@ mod tests {
         let json = r#"{"snippet_version": 1, "abs_time_s": 43200, "theatre": "Caucasus",
             "atmosphere_type": 0, "date": {"year": 2024, "month": 6, "day": 15},
             "visibility_m": 80000, "clouds": {"base_m": 1000, "density": 0, "iprecptns": 0}}"#;
-        let a = assess_recovery_case(&parse_mission_weather(json), CARRIER);
+        let a = assess_recovery_case(&parse_mission_weather(json), CARRIER, NatopsRule::Carrier);
         assert_eq!(a.ordered, OrderedCase::Indeterminate);
         assert!(a.unknown_inputs.contains(&CaseReason::MissingFogData));
         let json = json.replace(
             r#""density": 0, "iprecptns": 0"#,
             r#""density": 9, "iprecptns": 1"#,
         );
-        let a = assess_recovery_case(&parse_mission_weather(&json), CARRIER);
+        let a = assess_recovery_case(&parse_mission_weather(&json), CARRIER, NatopsRule::Carrier);
         assert_eq!(a.ordered, OrderedCase::III);
     }
 
     #[test]
     fn weather_unavailable_is_indeterminate() {
         let q = parse_mission_weather("not json");
-        let a = assess_recovery_case(&q, CARRIER);
+        let a = assess_recovery_case(&q, CARRIER, NatopsRule::Carrier);
         assert_eq!(a.ordered, OrderedCase::Indeterminate);
         assert_eq!(a.natops.case, OrderedCase::Indeterminate);
         assert_eq!(a.unknown_inputs, vec![CaseReason::WeatherUnavailable]);
@@ -937,7 +1064,7 @@ mod tests {
             r#"{"snippet_version": 1, "abs_time_s": 43200, "theatre": "Moon",
                 "atmosphere_type": 0, "date": {"year": 2024, "month": 6, "day": 15}}"#,
         );
-        let a = assess_recovery_case(&q, CARRIER);
+        let a = assess_recovery_case(&q, CARRIER, NatopsRule::Carrier);
         assert_eq!(a.conditions.dark, None);
         assert!(a.unknown_inputs.contains(&CaseReason::UnknownTheatre));
     }
@@ -979,6 +1106,7 @@ mod tests {
         let a = assess_with_presets(
             &preset_reply(NOON, "Thin", 2520.0),
             CARRIER,
+            NatopsRule::Carrier,
             &preset_table(),
         );
         assert_eq!(a.conditions.cloud_density_0_10, Some(3.0));
@@ -988,7 +1116,12 @@ mod tests {
 
     #[test]
     fn overcast_rain_preset_is_ed_case_iii_and_base_follows_the_mission() {
-        let a = assess_with_presets(&preset_reply(NOON, "Wet", 600.0), CARRIER, &preset_table());
+        let a = assess_with_presets(
+            &preset_reply(NOON, "Wet", 600.0),
+            CARRIER,
+            NatopsRule::Carrier,
+            &preset_table(),
+        );
         assert_eq!(a.conditions.precipitation, Some(true));
         assert_eq!(a.conditions.ceiling, Some(Ceiling::Ft(feet(600.0))));
         assert_eq!(a.ordered, OrderedCase::III);
@@ -1002,6 +1135,7 @@ mod tests {
         let a = assess_with_presets(
             &preset_reply(NOON, "ThinUnderBroken", 2000.0),
             CARRIER,
+            NatopsRule::Carrier,
             &preset_table(),
         );
         assert_eq!(a.conditions.natops_ceiling, None);
@@ -1014,14 +1148,29 @@ mod tests {
         let table = preset_table();
         // Unknown density, but a 1,969 ft base with no precipitation cannot be Case III and is
         // Case I whatever the density.
-        let a = assess_with_presets(&preset_reply(NOON, "NoMetar", 600.0), CARRIER, &table);
+        let a = assess_with_presets(
+            &preset_reply(NOON, "NoMetar", 600.0),
+            CARRIER,
+            NatopsRule::Carrier,
+            &table,
+        );
         assert_eq!(a.ordered, OrderedCase::I);
         assert_eq!(a.reasons, vec![CaseReason::CeilingAbove1000Ft]);
         // Under 1,000 ft the unknown density decides between Case II and Case III.
-        let a = assess_with_presets(&preset_reply(NOON, "NoMetar", 200.0), CARRIER, &table);
+        let a = assess_with_presets(
+            &preset_reply(NOON, "NoMetar", 200.0),
+            CARRIER,
+            NatopsRule::Carrier,
+            &table,
+        );
         assert_eq!(a.ordered, OrderedCase::Indeterminate);
         assert!(a.unknown_inputs.contains(&CaseReason::MissingCloudData));
-        let a = assess_with_presets(&preset_reply(NOON, "Preset999", 600.0), CARRIER, &table);
+        let a = assess_with_presets(
+            &preset_reply(NOON, "Preset999", 600.0),
+            CARRIER,
+            NatopsRule::Carrier,
+            &table,
+        );
         assert_eq!(a.ordered, OrderedCase::Indeterminate);
         assert!(a.unknown_inputs.contains(&CaseReason::UnknownPreset));
     }
@@ -1029,7 +1178,11 @@ mod tests {
     #[test]
     fn checked_in_atmos_x_preset_is_classified() {
         // "Heavy rain with thick overcast cloud layer" at a 400 m base: dense, wet, low.
-        let a = assess_recovery_case(&preset_reply(NOON, "Preset65", 400.0), CARRIER);
+        let a = assess_recovery_case(
+            &preset_reply(NOON, "Preset65", 400.0),
+            CARRIER,
+            NatopsRule::Carrier,
+        );
         assert_eq!(a.ordered, OrderedCase::III);
     }
 
@@ -1082,23 +1235,65 @@ mod tests {
 
     #[test]
     fn report_summary_prefers_groove_entry_and_labels_night() {
-        let day = assess_recovery_case(&reply(NOON, &manual(5.0, 3000.0, 0)), CARRIER);
-        let night = assess_recovery_case(&reply(NEXT_DAY_0200, &manual(5.0, 3000.0, 0)), CARRIER);
-        let report = RecoveryCaseReport::new(Some(day.clone()), Some(night), None);
+        let day = assess_recovery_case(
+            &reply(NOON, &manual(5.0, 3000.0, 0)),
+            CARRIER,
+            NatopsRule::Carrier,
+        );
+        let night = assess_recovery_case(
+            &reply(NEXT_DAY_0200, &manual(5.0, 3000.0, 0)),
+            CARRIER,
+            NatopsRule::Carrier,
+        );
+        let report =
+            RecoveryCaseReport::new(Some(day.clone()), Some(night), None, NatopsRule::Carrier);
         assert_eq!(report.source, "groove_entry");
         assert_eq!(report.ordered, OrderedCase::III);
         assert_eq!(report.night, Some(true));
         assert_eq!(report.label().as_deref(), Some("Case III (night)"));
 
-        let report = RecoveryCaseReport::new(Some(day), None, None);
+        let report = RecoveryCaseReport::new(Some(day), None, None, NatopsRule::Carrier);
         assert_eq!(report.source, "attempt_start");
         assert_eq!(report.label().as_deref(), Some("Case I"));
 
-        let report = RecoveryCaseReport::new(None, None, None);
+        let report = RecoveryCaseReport::new(None, None, None, NatopsRule::Carrier);
         assert_eq!(report.source, "none");
         assert_eq!(report.ordered, OrderedCase::Indeterminate);
         assert_eq!(report.label(), None);
         assert_eq!(report.mismatch, None);
+    }
+
+    #[test]
+    fn a_vstol_night_label_names_what_an_aided_pilot_may_fly() {
+        let label = |time, weather: &str, rule| {
+            let assessment = assess_recovery_case(&reply(time, weather), CARRIER, rule);
+            RecoveryCaseReport::new(None, Some(assessment), None, rule).label()
+        };
+        let clear = manual(5.0, 3000.0, 0);
+        assert_eq!(
+            label(NEXT_DAY_0200, &clear, NatopsRule::Vstol).as_deref(),
+            Some("Case III (night), or Case I with NVG")
+        );
+        // Ceiling between 1 000 and 3 000 ft: Case II for an aided pilot.
+        let low_ceiling = manual(7.0, 600.0, 0);
+        assert_eq!(
+            label(NEXT_DAY_0200, &low_ceiling, NatopsRule::Vstol).as_deref(),
+            Some("Case III (night), or Case II with NVG")
+        );
+        // Weather that is Case III by itself, a day, an arresting ship: unchanged.
+        let overcast = manual(9.0, 200.0, 0);
+        assert_eq!(
+            label(NEXT_DAY_0200, &overcast, NatopsRule::Vstol).as_deref(),
+            Some("Case III (night)")
+        );
+        assert_eq!(
+            label(NOON, &clear, NatopsRule::Vstol).as_deref(),
+            Some("Case I")
+        );
+        assert_eq!(
+            label(NEXT_DAY_0200, &clear, NatopsRule::Carrier).as_deref(),
+            Some("Case III (night)")
+        );
     }
 
     #[test]
@@ -1117,21 +1312,183 @@ mod tests {
 
     #[test]
     fn straight_in_in_case_i_weather_raises_the_mismatch_diagnostic() {
-        let day = assess_recovery_case(&reply(NOON, &manual(5.0, 3000.0, 0)), CARRIER);
+        let day = assess_recovery_case(
+            &reply(NOON, &manual(5.0, 3000.0, 0)),
+            CARRIER,
+            NatopsRule::Carrier,
+        );
         let flown = crate::flown_approach::FlownApproachEvidence {
             kind: FlownApproach::StraightIn,
             case_i_groove_entry_confirmed: false,
             longest_straight_segment: None,
             criteria: Default::default(),
         };
-        let report = RecoveryCaseReport::new(None, Some(day), Some(flown));
+        let report = RecoveryCaseReport::new(None, Some(day), Some(flown), NatopsRule::Carrier);
         assert_eq!(report.mismatch, Some(true));
         assert_eq!(report.diagnostics, vec![APPROACH_MISMATCH_DIAGNOSTIC]);
     }
 
+    fn vstol(query: &MissionWeatherQuery) -> CaseAssessment {
+        assess_recovery_case(query, CARRIER, NatopsRule::Vstol)
+    }
+
+    #[test]
+    fn a_v_stol_ship_has_its_own_rule() {
+        let rule = |ship: &str| NatopsRule::for_ship(CarrierInfo::by_type(ship).unwrap());
+        assert_eq!(rule("LHA_Tarawa"), NatopsRule::Vstol);
+        assert_eq!(rule("CVN_72"), NatopsRule::Carrier);
+        assert_eq!(rule("Forrestal"), NatopsRule::Carrier);
+    }
+
+    #[test]
+    fn a_v_stol_night_in_good_weather_depends_on_night_vision_devices() {
+        for (density, base_m, aided) in [
+            (0.0, 1000.0, OrderedCase::I),
+            (9.0, 1000.0, OrderedCase::I),
+            (9.0, 457.2, OrderedCase::II),
+        ] {
+            let q = reply(NEXT_DAY_0200, &manual(density, base_m, 0));
+            let a = vstol(&q);
+            assert_eq!(a.natops.case, OrderedCase::Indeterminate);
+            assert_eq!(a.natops.rule_version, "natops-vstol-minima-v1");
+            assert_eq!(
+                a.natops.night_readings,
+                Some(NightReadings {
+                    aided,
+                    unaided: OrderedCase::III
+                })
+            );
+            assert_eq!(
+                a.natops.unknown_inputs,
+                vec![CaseReason::NightVisionAidUnknown]
+            );
+            // ED's rule and the carrier's NATOPS are the same as before.
+            let carrier = assess_recovery_case(&q, CARRIER, NatopsRule::Carrier);
+            assert_eq!(a.ordered, carrier.ordered);
+            assert_eq!(a.reasons, carrier.reasons);
+            assert_eq!(carrier.natops.case, OrderedCase::III);
+            assert_eq!(carrier.natops.night_readings, None);
+        }
+    }
+
+    #[test]
+    fn a_v_stol_night_below_the_minima_is_case_iii_with_or_without_devices() {
+        let low = vstol(&reply(NEXT_DAY_0200, &manual(9.0, 250.0, 0)));
+        assert_eq!(low.natops.case, OrderedCase::III);
+        assert_eq!(low.natops.reasons, vec![CaseReason::CeilingBelow1000Ft]);
+        assert_eq!(low.natops.night_readings, None);
+        let fog = vstol(&reply(
+            NEXT_DAY_0200,
+            &(manual(0.0, 1000.0, 0)
+                + r#", "runtime_fog_visibility_m": 2000, "runtime_fog_thickness_m": 1000"#),
+        ));
+        assert_eq!(fog.natops.case, OrderedCase::III);
+        assert_eq!(fog.natops.reasons, vec![CaseReason::VisibilityBelow5Nm]);
+    }
+
+    #[test]
+    fn a_v_stol_day_reads_like_a_carrier_day() {
+        for sky in [
+            manual(5.0, 3000.0, 0),
+            manual(9.0, 457.2, 0),
+            manual(9.0, 250.0, 0),
+        ] {
+            let q = reply(NOON, &sky);
+            let a = vstol(&q);
+            let carrier = assess_recovery_case(&q, CARRIER, NatopsRule::Carrier);
+            assert_eq!(a.natops.case, carrier.natops.case, "{sky}");
+            assert_eq!(a.natops.reasons, carrier.natops.reasons, "{sky}");
+            assert_eq!(a.natops.night_readings, None, "{sky}");
+        }
+    }
+
+    #[test]
+    fn v_stol_unknown_inputs_stay_unknown() {
+        // Weather unknown at night: only the unaided reading is known.
+        let dynamic = vstol(&reply(NEXT_DAY_0200, r#", "atmosphere_type": 1"#));
+        assert_eq!(dynamic.natops.case, OrderedCase::Indeterminate);
+        assert_eq!(
+            dynamic.natops.night_readings,
+            Some(NightReadings {
+                aided: OrderedCase::Indeterminate,
+                unaided: OrderedCase::III
+            })
+        );
+        assert_eq!(
+            dynamic.natops.unknown_inputs,
+            vec![
+                CaseReason::DynamicWeather,
+                CaseReason::NightVisionAidUnknown
+            ]
+        );
+        // Day or night unknown: nothing is said about night vision devices.
+        let no_position = assess_recovery_case(
+            &reply(NOON, &manual(0.0, 1000.0, 0)),
+            None,
+            NatopsRule::Vstol,
+        );
+        assert_eq!(no_position.natops.case, OrderedCase::Indeterminate);
+        assert_eq!(no_position.natops.night_readings, None);
+        assert_eq!(
+            no_position.natops.unknown_inputs,
+            vec![CaseReason::MissingCarrierPosition]
+        );
+    }
+
+    #[test]
+    fn a_v_stol_night_contradicts_neither_approach_by_itself() {
+        use FlownApproach::*;
+        let night = vstol(&reply(NEXT_DAY_0200, &manual(0.0, 1000.0, 0)));
+        assert_eq!(night.ordered, OrderedCase::III);
+        // Night Case 1 with night vision devices, or a contradiction without: unknown.
+        assert_eq!(vstol_approach_mismatch(&night, OverheadPattern), None);
+        assert_eq!(vstol_approach_mismatch(&night, StraightIn), Some(false));
+        assert_eq!(vstol_approach_mismatch(&night, Unknown), None);
+        // Case III weather at night: no overhead pattern, with or without devices.
+        let low = vstol(&reply(NEXT_DAY_0200, &manual(9.0, 250.0, 0)));
+        assert_eq!(vstol_approach_mismatch(&low, OverheadPattern), Some(true));
+        assert_eq!(vstol_approach_mismatch(&low, StraightIn), Some(false));
+        // Dusk, night for NATOPS before ED calls it dark: an unaided straight-in is right.
+        let mut dusk = vstol(&reply(NOON, &manual(0.0, 1000.0, 0)));
+        assert_eq!(vstol_approach_mismatch(&dusk, StraightIn), Some(true));
+        assert_eq!(vstol_approach_mismatch(&dusk, OverheadPattern), Some(false));
+        dusk.conditions.natops_night = Some(true);
+        assert_eq!(vstol_approach_mismatch(&dusk, StraightIn), Some(false));
+        assert_eq!(vstol_approach_mismatch(&dusk, OverheadPattern), Some(false));
+    }
+
+    #[test]
+    fn a_v_stol_overhead_pattern_at_night_raises_no_diagnostic() {
+        let night = vstol(&reply(NEXT_DAY_0200, &manual(0.0, 1000.0, 0)));
+        let flown = crate::flown_approach::FlownApproachEvidence {
+            kind: FlownApproach::OverheadPattern,
+            case_i_groove_entry_confirmed: true,
+            longest_straight_segment: None,
+            criteria: Default::default(),
+        };
+        let report =
+            |rule| RecoveryCaseReport::new(None, Some(night.clone()), Some(flown.clone()), rule);
+        let vstol = report(NatopsRule::Vstol);
+        assert_eq!(vstol.natops_case, OrderedCase::Indeterminate);
+        assert_eq!(vstol.mismatch, None);
+        assert!(vstol.diagnostics.is_empty());
+        // The same approach on a carrier still contradicts the case.
+        assert_eq!(report(NatopsRule::Carrier).mismatch, Some(true));
+        let json = serde_json::to_value(&vstol).unwrap();
+        assert_eq!(
+            json["at_groove_entry"]["natops"]["night_readings"],
+            serde_json::json!({ "aided": "I", "unaided": "III" })
+        );
+        assert_eq!(json["flown_approach"]["kind"], "overhead_pattern");
+    }
+
     #[test]
     fn serialized_assessment_uses_case_labels() {
-        let a = assess_recovery_case(&reply(NOON, &manual(5.0, 3000.0, 0)), CARRIER);
+        let a = assess_recovery_case(
+            &reply(NOON, &manual(5.0, 3000.0, 0)),
+            CARRIER,
+            NatopsRule::Carrier,
+        );
         let json = serde_json::to_value(&a).unwrap();
         assert_eq!(json["ordered"], "I");
         assert_eq!(json["natops"]["case"], "I");

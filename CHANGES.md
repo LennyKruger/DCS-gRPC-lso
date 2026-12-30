@@ -8,6 +8,131 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Changed
 
+- V/STOL: passes that lost their points, or a part of their grade, for what the pilot flew are now
+  graded; `GRADING_VERSION` `project-derived-v13`, `VSTOL_GRADING_POLICY` `vstol-episodes-v6`. The
+  same grades come out of `grade-ab .ignore`. Tried on simulated passes only.
+  - The groove (`replay_vstol_groove`, `src/track.rs`) is graded from its entry at any height, and its
+    coverage counts every valid capture. Why: a sample left out above 500 ft or beyond 10° of the axis
+    read as a capture gap, although nothing was missing.
+  - A last turn finished between 600 and 1,100 ft is found when there is no lower one; it was `NC`.
+  - A pass over the ship followed by a departure never stands for the final.
+  - An unsteady hover, or one held away from its station, is recognised and graded, offset to port and
+    over the stern; so is a cross flown ahead of the spot by an aircraft that landed (`find_hover`,
+    `find_spot_hover`, `find_cross`, `src/vstol_phases.rs`). They used to be reported absent, at no
+    cost.
+- V/STOL: a final flown above 500 ft all the way reads `--` with its points instead of `NC`;
+  `GRADING_VERSION` `project-derived-v12`, `VSTOL_GRADING_POLICY` `vstol-episodes-v5`. Why: the 500 ft
+  guard left no groove sample to grade, although the pass was seen from end to end.
+  `replay_vstol_groove` (`src/track.rs`) measures it on the samples above the guard, unless the
+  aircraft flew away afterwards (a pass over the ship, not the final). New JSON:
+  `vstol_assessment.groove.ceiling_ft` and `flown_above_ceiling`. `grade-ab .ignore` reads the same
+  grades. Tried on simulated passes only.
+- V/STOL at night: when darkness alone orders Case III, Discord and the PNG name the case an aided
+  pilot may fly, "Case III (night), or Case I with NVG" (`RecoveryCaseReport::label`,
+  `src/recovery_case.rs`). Why: LSO cannot know whether the pilot wears night vision devices. JSON and
+  SQLite are unchanged.
+- `tools/reglages-lso.html` and `notation-appontage.html`: the drawn logo of the header is replaced
+  by the Albatross emblem, embedded so that both pages still work offline as single files. The notice
+  now draws its aircraft with the F/A-18 outlines of the settings page.
+- V/STOL: an aircraft that held neither approach axis is read from the one whose slope it followed;
+  `GRADING_VERSION` `project-derived-v11`, `VSTOL_GRADING_POLICY` `vstol-episodes-v4`. Why: over the
+  stern, 12 m kept to port of the tramline left the port axis nearest, whose higher slope turned the
+  pass into a `C`, while the same error to starboard read `--`. When the lineup error is gross (3°)
+  from both axes, `ApproachAxisChoice::settled_by_slope` (`src/vstol_grading.rs`) keeps the smallest
+  worst slope error up to the ramp. A pass that held one axis reads as before; `grade-ab .ignore` is
+  unchanged. Tried on simulated passes, and read live on three AI approaches that did not land.
+- V/STOL recovery case (no grade reads it): the NATOPS diagnostic of a V/STOL ship follows NAVAIR
+  00-80T-111 (`natops-vstol-minima-v1`, `NatopsRule`, `src/recovery_case.rs`). Why: the carrier rule
+  called every night Case III, while the V/STOL manual does so only without night vision devices,
+  which LSO cannot know. Such a night now reads `indeterminate` with both readings in
+  `natops.night_readings`; below 1,000 ft or 5 NM it stays Case III, and the day reads as before.
+  `recovery_case.flown_approach` and its SQLite column are now filled for V/STOL, from the entry of
+  the graded groove (`classify_vstol_flown_approach`, `src/flown_approach.rs`), and the mismatch
+  diagnostic no longer follows the night alone on that ship. `lso weather --carrier` picks the rule
+  from the ship type, and `lso groove-ab` shows the approach flown for V/STOL. ED's rule, the
+  displayed case and the CATOBAR output are unchanged.
+- V/STOL over the stern: own glide slope and own phases; `GRADING_VERSION` `project-derived-v10`,
+  `VSTOL_GRADING_POLICY` `vstol-episodes-v3`. Why: the only slope was 3° to 120 ft abeam the spot, so
+  a pass that followed the ship's optical landing system over the stern read `C`, and nothing flown
+  above the deck before the descent was graded. `GrooveSlope` (`src/vstol_grading.rs`) now comes down
+  to the pilot's eye 50 ft above the deck at the ramp (NAVAIR 00-80T-111 §6.5.2.1), where the groove
+  ends. No deviation is read between 3° (the manual) and 3.5° (`GT.OLS` of the DCS Tarawa). The ramp
+  (59.29 m astern of the spot), that angle and the pilot's eye (0.703 m above the aircraft origin)
+  come from the DCS files (`src/data.rs`). `detect_phases` (`src/vstol_phases.rs`) finds
+  `level_over_deck` and `hover_over_spot`, graded in place of `hover_abeam` and `cross` with their
+  tolerances. Discord, the PNG (guides, phase lines, top view), the pilot notes and the French
+  reasons follow. New JSON: `vstol_phases.level_over_deck`, `hover_over_spot`, `deck_geometry`,
+  `vstol_assessment.groove.slope`. The approach offset to port is unchanged: same grades on
+  `grade-ab .ignore` (45 AI reports) and byte-identical PNGs. Tried on simulated passes only.
+- V/STOL: the groove lineup is measured from the approach axis the aircraft flew, offset to port or
+  over the stern on the tramline; `GRADING_VERSION` `project-derived-v9`, `VSTOL_GRADING_POLICY`
+  `vstol-episodes-v2` (user decision, 28 December 2026). Why: a clean Case III pass over the stern,
+  as flown at night without NVGs (NAVAIR 00-80T-111 §6.5.2.1, §6.6), was more than 20 m from the only
+  reference and read `--` for a gross lineup error. `ApproachAxisChoice` (`src/vstol_grading.rs`)
+  keeps the axis with the smallest worst lineup angle between 463 and 50 m astern of the spot, the
+  port one on a tie or without a measurement; `replay_vstol_groove` (`src/track.rs`) then grades the
+  whole groove from it, 10° guard included. Neither the night nor the ordered case decides. New JSON
+  block `vstol_assessment.approach_axis` (axis, reason, worst angle from each axis); `gate_deviations`,
+  `trajectory_deviations`, `datums` and `vstol_gate_grade` stay measured from the port axis. The gates
+  on Discord and the PNG, the pilot notes and the PNG top view follow the axis kept, with a mention
+  when it is the tramline. `lso grade-ab` gains an `approach axis` column in its V/STOL table. No grade
+  changes on `grade-ab .ignore` (45 AI reports, all on the port axis). Tried on simulated passes only.
+- Case III AV-8B passes added to `src/vstol_simulation.rs` (`CaseThreePass`): both axes, offset at
+  several distances, real lineup errors, OLS slope; two over-the-stern PNGs in
+  `generate_vstol_chart_images`.
+- V/STOL: a single invalid source reading inside a gate bracket is judged like any other short
+  hole, as in CATOBAR: diagnostic when the two valid readings around it are at most 300 ms apart.
+  Why: since `project-derived-v8` the V/STOL grade reads continuous series, not the gates.
+  `assess_invalid_source_observation_coverage` (`src/track.rs`) no longer takes the gates; the
+  test of the former gate rule is removed, the V/STOL one now expects `diagnostic_covered_short_gap`.
+- V/STOL graded by episodes in production, `GRADING_VERSION` `project-derived-v8` (user decision,
+  21 December 2026, before any human flight). `Track::finish` (`src/track.rs`) takes grade, points
+  and reason from `vstol_assessment` (`src/vstol_grading.rs`, `verdict_effect =
+  "production_grade"`): groove, hover, cross, descent and touchdown, worst episode decides, points
+  follow the grade as in NAVAIR 00-80T-111 §16.7 (`_OK_` 5, `OK` 4, `(OK)` 3, `--` 2, `WO` 1,
+  `C` 0). Why: the former rule averaged three gates plus a spot bonus, gave `OK` with 5 points and
+  no `_OK_`, contrary to §16.7, and missed the hover, cross and descent. The spot letter stays
+  shown without bonus (root `spot_bonus_points` now absent; Discord and PNG drop the `+pt`); the
+  gates no longer decide coverage (no `insufficient_gates` in V/STOL); a pass the assessment could
+  not observe (no groove entry, groove not covered, phase hidden by a gap, contact or spot not
+  measured) gets `insufficient_coverage`, `vstol_assessment.cause` naming the reason. The former
+  grade is kept for comparison in the new JSON block `vstol_gate_grade` (policy
+  `gate-average-plus-spot-bonus-v7`). Pilot notes and `lso_notation_measured` write the V/STOL
+  groove episodes in LSO shorthand (`src/tasks/record_recovery.rs`). `vstol_phases.verdict_effect`
+  is now `phases_graded_by_vstol_episodes`; Discord field renamed `V/STOL phases (measured)`. CATOBAR
+  grading unchanged. Simulation tests rewritten against the new grade, the former one asserted in
+  `vstol_gate_grade`.
+- Debrief PNGs restyled after the ESF website's Ouija Board and greenie board (`src/draw.rs`,
+  new `src/draw/theme.rs`): navy page with a tactical grid, chamfered panels with bracket corners,
+  a header with pilot, aircraft, outcome tag and a grade badge in the greenie board tone, one
+  card per gate, an AoA legend, and a glow on the grade symbol only (a glow on the flown traces
+  was tried and removed: it made the deviations harder to read). Labels read `4.0 PTS`/`NO PTS` instead of `Grade: … (… pts)`; gate, outcome and
+  phase texts are unchanged. Text uses Orbitron and Manrope embedded from `fonts/` (SIL OFL,
+  provenance in `fonts/README.md`), drawn with `ab_glyph` so glyphs keep their side bearing;
+  `plotters` is built without its system-font backend, so the PNGs no longer depend on the fonts
+  of the server, and `font-kit` and its dependencies leave `Cargo.lock`. The approach PNG is
+  1 048 px wide; its plots stay 1 000 px, so the Tarawa sprite calibration is unchanged.
+- Pattern PNG at the same scale on both axes (896 × 1 142 px, 152 px/nm) with its ¼/½/¾ NM rings
+  at their true distance: the plot was about 14 % compressed along the ship's axis and the rings,
+  drawn as pixel circles, were about 7 % too large across and 25 % too large along that axis. The
+  ring labels now read `¼`, `½`, `¾`, ahead to starboard of the ship, away from a Case I circuit.
+- New test `generate_vstol_chart_images` (`src/vstol_simulation.rs`) renders the V/STOL
+  reference pass next to the CATOBAR images of `generate_chart_images` in `target/test-charts/`.
+- CATOBAR: the continuous trajectory, not the point gates, decides whether a pass can be graded
+  (`catobar_final_coverage`, `FinalCoverage`, `src/track.rs`; `src/grading.rs`). From groove
+  entry, it must come inside 463 m with strictly increasing times and no interval over 300 ms
+  between two samples; where it starts does not matter. A gate refused in the final turn (for
+  example before a groove entry inside 1/2 NM) no longer makes the pass `NC`. A failure gives the
+  new cause `insufficient_coverage` and a pilot reason naming where the recording stopped or the
+  hole. The 1/4 NM gate Cut and the gate `_OK_` band apply only without a trajectory (old reports
+  replayed); V/STOL keeps its three gates. New JSON block `final_coverage`
+  (`src/tasks/record_recovery.rs`). User decision: a gate adds a way to lose a well-flown pass
+  without adding information the trajectory does not already carry. No grade changes on
+  `grade-ab .ignore` or on the `tests/recordings` replays.
+- CATOBAR: a single invalid source reading bounded by two valid ones at most 300 ms apart stays
+  diagnostic even when it falls inside a gate bracket; only V/STOL, graded on its gates, still
+  blocks it there (`assess_invalid_source_observation_coverage`, `src/track.rs`). No local report
+  is affected: no CATOBAR report holds a blocking invalid reading.
 - Documentation aligned with the production CATOBAR grader. `CatobarGradingPolicy::CONVENTION`
   (`src/grading.rs`) has been the default since 15 September 2026: an episode's grade is read
   from the convention table (`convention_effective_severity`: size of the peak, correction
@@ -57,6 +182,62 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- Pilot guide `notation-harrier.html` (French, one offline file, same style as the CATOBAR guide): how
+  an AV-8B pass on the Tarawa is graded, with to-scale drawings of the two approach paths, the slopes,
+  the hover, the cross, the level flight and the descent, the touchdown readings, the grade table with
+  a small form to read one deviation, and six simulated passes. Marked as provisional values: no pilot
+  has flown with this grading yet. The CATOBAR guide is unchanged.
+- V/STOL settings: the `[grading.vstol]` tables of `lso.toml` hold the 37 tolerances of the Harrier
+  grade (groove, hover, cross, descent, touchdown, corrections, hard landing), with the compiled
+  values by default (`VstolSettings`, `src/config.rs`; `VstolGradingPolicy`, `src/vstol_grading.rs`).
+  Why: the first recorded human passes can then be graded again with other values without a new
+  build. `tools/reglages-lso.html` edits them in five drawn sections, and `lso --config <file>
+  grade-ab` adds its comparison column to the V/STOL table too. The CATOBAR tables do not change a
+  V/STOL grade, nor the reverse. The settings fingerprint changes, since it covers every setting.
+  An earlier `lso.exe` refuses a file holding these tables: deploy both together.
+- SQLite migration 11 adds `grade_reason`, the "Why This Grade" text of the Discord embed, now built
+  by one function for both (`why_this_grade`, `src/tasks/record_recovery.rs`). Why: `lso_notes` only
+  describes the approach, so a V/STOL pass graded `--` for landing far from the spot had no
+  explanation in `lso.db`. NULL for earlier rows; the dashboard has to read the new column.
+- Approach PNG: the reason of the grade is written under the gates, CATOBAR and V/STOL
+  (`shown_reason`, `src/draw.rs`). Why: it was only on Discord (and in the JSON for V/STOL), and on a
+  V/STOL pass decided by the landing nothing on the image told the pilot what cost the grade. It is
+  left out when missing evidence replaced the grade it explains by `NC`.
+- V/STOL grading by episodes, computed beside the production grade and written in the JSON
+  report as information only (`vstol_assessment`, policy `vstol-episodes-v1`;
+  `src/vstol_grading.rs`, `replay_vstol_groove` in `src/track.rs`). The groove, from a Case I
+  roll-out or a Case III straight-in to abeam spot 7.5 (or the start of the hover), is graded by
+  the CATOBAR episode engine without AoA and without a `RAMP` zone, against a reference whose
+  level segment down to 300 ft reads no deviation; continuous coverage replaces the three gates.
+  The hover, the cross and the vertical descent are graded by the same engine on their own
+  measures in metres, the touchdown by three readings (sink rate, drift, spot distance); the
+  worst decides, points follow the grade, a contact at 5 m/s or more is a Cut, `_OK_` exists.
+  Grade, points, Discord, PNG and SQLite stay the production ones (gates and spot bonus).
+  `lso grade-ab` now prints the V/STOL reports in a second table, recorded grade against this
+  one. User decisions of 21 December 2026; every value is `PROJECT-DERIVED`, waiting for human
+  flights before any switch. The engine itself gained zones and axes for the phases
+  (`GradingAxis`, `ApproachZone`, `CatobarGradingPolicy::ramp_distance_m`, `src/grading.rs`)
+  without changing any CATOBAR grade: `grade-ab .ignore`, the `tests/recordings` replays and
+  their PNGs are identical.
+- V/STOL phases shown on Discord and on the approach PNG, still without any grade
+  (`VstolPhaseReport::display_lines`, `src/vstol_phases.rs`; `draw_vstol_phases`,
+  `src/draw.rs`; `src/tasks/record_recovery.rs`): one line per phase (hover against 120 ft, cross
+  against 50 ft, descent, reading before contact, or why a phase was not identified), and a top
+  view of the track in metres of the ship's frame, from the arrival in slow flight to the contact,
+  coloured by phase, with the deck edges, spot 7.5 and the contact. Nothing goes to SQLite.
+- Continuous V/STOL recording in the ship's frame, with phases (`src/vstol_phases.rs`): the
+  existing `trajectory_deviations` stops when the aircraft stops closing, exactly where a V/STOL
+  hover begins. A separate bounded series now runs from groove entry to touchdown (height, position
+  against the spot, velocity relative to the ship, relative heading), and a pure detector finds the
+  approach, the hover abeam, the cross, the vertical descent and the touchdown, with measurements
+  for each and the speed relative to the ship at first contact
+  (`touchdown_horizontal_speed_mps` is a world-frame speed and keeps its meaning). Additive JSON
+  block `vstol_phases`, absent for CATOBAR, `schema_version` stays 9. Diagnostic only: no grade, no
+  points, no PNG, Discord or SQLite change (`lso grade-ab` output identical on the local reports).
+  Thresholds are `PROJECT-DERIVED` and set on the simulated pass only; never flown in DCS.
+  `src/vstol_simulation.rs` covers the textbook values, a high or wandering hover, drift in the
+  cross, a hard landing, any ship heading and speed, and a touchdown event that arrives early or
+  late.
 - Simulated AV-8B/Tarawa Case 1 pass (`src/vstol_simulation.rs`, tests only): a pattern built
   from the NAVAIR 00-80T-111 section 6.3 numbers is flown through the real `Track` from the
   downwind leg to the vertical landing, on a moving ship. It gives V/STOL its first end-to-end
@@ -160,6 +341,68 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Fixed
 
+- V/STOL: a landing without a DCS touchdown event is now read from the deck even when the aircraft
+  never came below 300 ft in the groove, or landed after a DCS waveoff call (`Track::next_sample`,
+  `src/track.rs`). The first was not published, the second stayed a waveoff.
+- V/STOL with the 10 Hz unary source: pattern samples are kept at least every 0.2 s, so that a
+  roll-out beyond 3/4 NM is confirmed and covered (`VSTOL_PATTERN_DATUM_SPACING_S`). At 20 Hz the
+  report is unchanged.
+- V/STOL: the hover, the descent and the contact of a final that never came below 300 ft were not
+  recorded, since the series starts at the live groove entry; its grade lost its points for
+  `contact_not_measured`. `VstolRecorder` (`src/vstol_phases.rs`) now also keeps the current stay near
+  the deck, and forgets it when the aircraft leaves. Seen and corrected on simulated passes.
+- Approach PNG, V/STOL: the trace of a go-around over the deck was stretched down to the deck like a
+  landing. Without a touchdown it now keeps the altitude flown (`terminal_altitude_scale`,
+  `src/draw.rs`). Seen on a live run with AI AV-8Bs.
+- V/STOL approach axis: an aircraft that had turned 60° away was said to be flown over the stern,
+  since the two axes were compared on samples graded from neither. Only samples within the 10° groove
+  limit of one axis now count (`within_groove_lineup`, `src/vstol_grading.rs`). Seen on the same run,
+  on a pass without points.
+- CATOBAR waveoff named by the DCS mark (`WO`, `OWO`): the reason still said nobody could tell who
+  caused it, next to a grade that named the initiator, on Discord. It now names the initiator, with
+  the V/STOL wording (`dcs_waveoff_reason`, `src/grading.rs`). No grade or point changes.
+- Approach PNG, V/STOL phases panel: a long touchdown line ran past the right edge and was cut
+  (seen on the first live `project-derived-v8` run with AI AV-8Bs). The four lines now share the
+  largest size at which the longest one fits (`src/draw.rs`).
+- A gate refused for its lineup, altitude or an invalid sample ended up labelled
+  `stale_gate_bracket`: the bracket search is retried on later samples against the same outside
+  samples, so it only widens and every retry past 300 ms read as stale. A stale retry no longer
+  replaces an earlier refusal reason (`capture_gate_from_window`, `src/track.rs`, shared with
+  CATOBAR). The gate status, hence the grade, is unchanged.
+- A V/STOL pass whose aircraft drifted far from the spot while hovering was closed as a waveoff
+  (`WO?`) before it landed: the departure rule shared with CATOBAR (distance to the touchdown
+  point regrowing by more than 150 m) took a slow hover for a go-around. All four AI passes on the
+  crosswind Tarawa of 21 December 2026 were lost that way (hover 15 m above the deck, 141 m
+  forward and 73 m to port of the spot, 2 to 3.5 m/s; later out to 420 m, then back at 59 m/s
+  reached in one sample). The rule is now held back while the aircraft stays within 60 m above
+  the deck and 600 m of the spot and is either within 10 m/s of the ship or getting closer to
+  the spot, both measured from the latest positions so it also works in replay (`holding_near_the_deck`,
+  `src/vstol_phases.rs`; `src/track.rs`). This also keeps a V/STOL aircraft landed far from the
+  spot from reading as a touch-and-go. New `criteria` `holding_*`.
+- An AI AV-8B that reached the deck fell 44 to 53 m through it and was put back on it 6 to 10 s
+  later; the landing read without a DCS event was dated at the put-back. The contact is now the
+  sample where the aircraft reached the deck, and its position gives the spot distance; the same
+  dating applies in `vstol_phases` to a DCS event received during the fall. The sample that
+  reached the deck, already falling, is left out of the readings before the contact. New
+  additive `vstol_phases.deck_fall_through` and contact basis
+  `deck_reached_before_falling_through_it` (`src/vstol_phases.rs`); the recording now stops 10 s
+  after the start of the rest on the deck, not after the contact (`src/track.rs`).
+- A V/STOL landing that DCS did not report was never recorded as a landing. In the AI capture of
+  21 December 2026 only two of eight AV-8B landings on the Tarawa emitted `Land`/`RunwayTouch`;
+  the others ended as `ApproachOnly`/`telemetry_gap` or `WO?`. When no event comes, the landing is
+  now read from the aircraft resting on the deck: ground-contact plane within 1 m of the deck,
+  inside a 0.2 m height band, within 18 m of the centerline, for 2 s without a capture gap over
+  300 ms (`VstolRecorder::settled_contact`, `src/vstol_phases.rs`; `Track::settled_on_deck`,
+  `src/track.rs`). The contact is the first sample of that rest; it gets the same 200 m admission,
+  `Recovered` outcome, spot reading and points as an event, and the track stops 10 s later. New
+  additive JSON fields `touchdown_basis` (`dcs_event` or `settled_on_deck_without_dcs_event`, also
+  the `cause`) and `vstol_phases.touchdown_source`, new `criteria`
+  `settled_height_band_m`/`settled_min_duration_s`/`deck_max_lateral_from_centerline_m`. A height
+  band rather than a rate between samples because DCS positions step 2 to 14 cm on an aircraft at
+  rest. `lso file` no longer restarts a track that already holds a recovery without an event (an
+  eventless arrest or this landing) and so keeps its chart (`src/commands/file.rs`). CATOBAR is
+  unchanged; replayed, three of the six eventless AI landings are now read (the other three are
+  closed as `WO?` before they land).
 - A recovered V/STOL pass lost the fraction of its points whenever the spot bonus moved it to
   another grade than its approach grade: an approach averaging 3.33 landed on the spot earned
   4.0 instead of 4.33, while 3.67 plus 0.75 kept its 4.42. The comparison that gives a `WO`/`OWO`
@@ -279,6 +522,13 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Security
 
+- `cargo audit` failed on 32 advisories published since August 2026, on `main` as well. 23 are gone,
+  by newer versions or because the crate is no longer pulled in: `rusqlite` 0.44 (bundled SQLite),
+  `rustls` 0.23.49, `rustls-webpki` 0.103.17, `serde_json`, `url`, `webpki-roots`, `quinn-*`.
+  `serenity` is built without its default features (webhooks only, no gateway) and the unused direct
+  `zip` dependency is removed: 314 locked packages instead of 376. The other 9
+  have no fix LSO can take (`rustls` 0.22 through `serenity`, `zip` 2 through `tacview`) and sit in
+  code LSO never calls; they join the reviewed list, with the reason, in `.cargo/audit.toml`.
 - `cargo audit` failed on RUSTSEC-2026-0285 (rustls 0.23.40: TLS 1.3 handshake messages accepted
   across encryption levels), pulled transitively by `serenity` → `reqwest`. `Cargo.lock` now
   resolves `rustls` 0.23.45 and `rustls-webpki` 0.103.15; no `Cargo.toml` change.
