@@ -5,6 +5,9 @@ This branch keeps the native CATOBAR path intact and adds a separate recovery pa
 - Aircraft: `AV8BNA`
 - Carrier: `LHA_Tarawa`
 
+Pilots can read the grading in [notation-harrier.html](notation-harrier.html) (French, illustrated,
+provisional values).
+
 ## Geometry
 
 - AV-8B reference: pilot station projected vertically onto the calibrated ground-contact plane: `(3.43, -1.89645, 0.0)` m aircraft-local.

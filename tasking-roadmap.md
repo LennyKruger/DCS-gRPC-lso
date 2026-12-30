@@ -412,8 +412,9 @@ translation, régularité, taux de descente, dérive au toucher, distance au spo
    `lso.db` (`lso_notes` ne cite que le groove, alors que c'est souvent le posé qui décide) ; régler les seuils en comparant
    `vstol_assessment` et `vstol_gate_grade` (tailles des phases en mètres, lectures du toucher,
    Cut à 5 m/s, délais des phases, critères de `vstol_phases`), les tables `[grading.vstol]` de
-   `lso.toml` et `grade-ab --config` permettant de renoter les vols enregistrés ; notice pilote
-   V/STOL, une fois les valeurs réglées. La correction de la référence de toucher et la
+   `lso.toml` et `grade-ab --config` permettant de renoter les vols enregistrés ; reprendre ensuite
+   la notice pilote [notation-harrier.html](notation-harrier.html) (valeurs, exemples, rubrique « Ce
+   qui reste à vérifier en vol ») et en retirer la mention « Valeurs provisoires ». La correction de la référence de toucher et la
    recalibration du spot restent hors de ce chantier.
 
 Points ouverts de la notation par épisodes, passée en production sans les trancher :

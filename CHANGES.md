@@ -182,6 +182,11 @@ since the `0.2.0` tag are listed under Unreleased.
 
 ### Added
 
+- Pilot guide `notation-harrier.html` (French, one offline file, same style as the CATOBAR guide): how
+  an AV-8B pass on the Tarawa is graded, with to-scale drawings of the two approach paths, the slopes,
+  the hover, the cross, the level flight and the descent, the touchdown readings, the grade table with
+  a small form to read one deviation, and six simulated passes. Marked as provisional values: no pilot
+  has flown with this grading yet. The CATOBAR guide is unchanged.
 - V/STOL settings: the `[grading.vstol]` tables of `lso.toml` hold the 37 tolerances of the Harrier
   grade (groove, hover, cross, descent, touchdown, corrections, hard landing), with the compiled
   values by default (`VstolSettings`, `src/config.rs`; `VstolGradingPolicy`, `src/vstol_grading.rs`).

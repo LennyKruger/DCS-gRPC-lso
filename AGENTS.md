@@ -1451,11 +1451,14 @@ pas de champ de nom : `profile` est réécrit tel quel s'il existait dans le fic
 (profil `unnamed`). Les autres commentaires du fichier lu ne sont pas réécrits. Les silhouettes
 sont des tracés intégrés : F/A-18 d'après le plan trois-vues NASA du F-18 HARV (domaine public),
 pont de classe Nimitz d'après « Aircraft carrier comparison.svg » (Wikimedia Commons, CC0), profil
-du navire dessiné aux dimensions de la classe. Le logo de l'en-tête, commun à cette page et à
-[notation-appontage.html](notation-appontage.html), est l'emblème Albatross de l'Expeditionary
+du navire dessiné aux dimensions de la classe. Le logo de l'en-tête, commun à cette page et aux
+deux notices ([notation-appontage.html](notation-appontage.html),
+[notation-harrier.html](notation-harrier.html)), est l'emblème Albatross de l'Expeditionary
 Strike Force fourni par l'utilisateur, intégré en WebP de 168 px (original local :
-`.ignore/logo-albatross.png`). La notice dessine ses avions avec les mêmes tracés du F/A-18 (dessus,
-profil, arrière), recopiés dans ses symboles `jet`, `profile` et `back`.
+`.ignore/logo-albatross.png`). La notice CATOBAR dessine ses avions avec les mêmes tracés du F/A-18
+(dessus, profil, arrière), recopiés dans ses symboles `jet`, `profile` et `back`. Celle du Harrier a
+les siens (`top`, `side`, `back`), tracés d'après deux plans trois-vues du domaine public : YAV-8B de
+la NASA pour le dessus et le profil, AV-8B de l'US Navy pour l'arrière.
 
 Les blocs JSON `schema` et `bench-rules` fournissent les données de l'éditeur et du banc d'essai.
 Les tests de `src/config.rs` comparent les clés, valeurs compilées, plages indépendantes et ordres
@@ -1976,6 +1979,13 @@ Ne jamais modifier silencieusement `.cargo/audit.toml`.
   commentées, avec les valeurs compilées. À relire, comme [primer.md](primer.md), après tout
   changement de règle ou de valeur compilée observable par un pilote ; elle ne nomme ni
   `lso.toml` ni ses réglages.
+- [notation-harrier.html](notation-harrier.html) : notice pilote illustrée de la notation V/STOL
+  (AV-8B sur Tarawa, même présentation, un seul fichier hors ligne, en français), marquée « Valeurs
+  provisoires » : les deux chemins, la finale, les quatre dangers, le stationnaire, la translation et
+  le palier, la descente et le contact, le barème avec un essai interactif, six passes dont la note
+  est celle que `vstol_assessment` donne sur la simulation, et ce qui reste à vérifier en vol. Mêmes
+  règles de relecture que la notice CATOBAR ; ses valeurs sont écrites dans la page, sans test qui les
+  compare aux valeurs compilées.
 
 Dans `docs/` : [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md) (administration),
 [docs/RUN_OPTIONS_NORMAL_AND_TEST.md](docs/RUN_OPTIONS_NORMAL_AND_TEST.md) (options de lancement),
